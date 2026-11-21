@@ -7,6 +7,7 @@ import {
   AcpAntigravityAdapter,
   buildCleanAgyEnv,
   buildSessionDossier,
+  composeSessionPrimingPrompt,
   evaluateAcpPermissionRequest,
   MockRuntimeAdapter,
   resolveAgyBinary,
@@ -304,6 +305,24 @@ describe('agent-runtime contracts and ACP isolation', () => {
     ]);
   });
 
+  it('composes session priming prompt with both systemPrompt and SessionDossier without duplicating already-embedded dossier JSON', () => {
+    const { store, sessionId } = createSeededTestStore();
+    const dossier = buildSessionDossier(store, sessionId);
+    store.close();
+
+    const basePrompt = 'Aristotle pedagogical mode contract';
+    const combined = composeSessionPrimingPrompt(basePrompt, dossier);
+    expect(combined).toContain(basePrompt);
+    expect(combined).toContain(dossier.sessionId);
+    expect(combined).toContain(dossier.course.code);
+    expect(combined).toContain(dossier.modeContractRules[0]!);
+    expect(combined).toContain(JSON.stringify(dossier));
+
+    // When systemPrompt already embeds compact or pretty dossier JSON, do not duplicate it
+    const alreadyEmbedded = `${basePrompt}\n${JSON.stringify(dossier)}`;
+    expect(composeSessionPrimingPrompt(alreadyEmbedded, dossier)).toBe(alreadyEmbedded);
+  });
+
   it('exercises AcpAntigravityAdapter end-to-end against a deterministic local fake ACP subprocess', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aristotle-fake-acp-'));
     const sdkEntry = path.resolve(
@@ -312,6 +331,10 @@ describe('agent-runtime contracts and ACP isolation', () => {
     );
     const fakeAgyScript = path.join(tmpDir, 'fake-agy.mjs');
     const stateLogPath = path.join(tmpDir, 'state.json');
+
+    const { store, sessionId: seededSessionId } = createSeededTestStore();
+    const dossier = buildSessionDossier(store, seededSessionId);
+    store.close();
 
     fs.writeFileSync(
       fakeAgyScript,
@@ -334,36 +357,40 @@ const logFile = ${JSON.stringify(stateLogPath)};
 const record = (entry) => {
   fs.appendFileSync(logFile, JSON.stringify(entry) + '\\n');
 };
+const noSystemPromptCap = process.env.FAKE_ACP_NO_SYSTEM_PROMPT_CAP === '1';
 
-const app = agent({ name: 'fake-antigravity' })
+const app = agent({ name: noSystemPromptCap ? 'generic-acp' : 'fake-antigravity' })
   .onRequest(AGENT_METHODS.initialize, ({ params }) => {
-    record({ event: 'initialize', clientCapabilities: params.clientCapabilities, envClean: !process.env.GEMINI_HOME && process.env.DO_NOT_TRACK === '1' });
+    record({ event: 'initialize', clientCapabilities: params.clientCapabilities, envClean: !process.env.GEMINI_HOME && process.env.DO_NOT_TRACK === '1', noSystemPromptCap });
     return {
       protocolVersion: PROTOCOL_VERSION,
-      agentInfo: { name: 'antigravity', version: '1.5.14-fake' },
+      agentInfo: { name: noSystemPromptCap ? 'generic-acp' : 'antigravity', version: '1.5.14-fake' },
       agentCapabilities: {
         promptCapabilities: { image: true },
         sessionCapabilities: { close: {}, resume: {} },
-        _meta: { antigravity: { systemPrompt: { append: true } } },
+        ...(noSystemPromptCap ? {} : { _meta: { antigravity: { systemPrompt: { append: true } } } }),
       },
     };
   })
   .onRequest(AGENT_METHODS.session_new, ({ params }) => {
+    const appendValue = params._meta?.antigravity?.systemPrompt?.append;
     record({
       event: 'session_new',
       cwd: params.cwd,
       mcpServerNames: params.mcpServers.map((s) => s.name),
-      hasSystemPromptAppend: Boolean(params._meta?.antigravity?.systemPrompt?.append),
+      hasSystemPromptAppend: Boolean(appendValue),
+      systemPromptAppend: typeof appendValue === 'string' ? appendValue : null,
+      noSystemPromptCap,
     });
-    return { sessionId: 'acp-fake-sess-1' };
+    return { sessionId: noSystemPromptCap ? 'acp-fake-sess-fallback' : 'acp-fake-sess-1' };
   })
   .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
-    const textBlock = params.prompt.find((b) => b.type === 'text');
-    const text = textBlock && textBlock.type === 'text' ? textBlock.text : '';
+    const textBlocks = params.prompt.filter((b) => b.type === 'text').map((b) => b.text);
+    const combinedText = textBlocks.join('\\n');
     const hasImage = params.prompt.some((b) => b.type === 'image');
-    record({ event: 'session_prompt', text, hasImage });
+    record({ event: 'session_prompt', text: combinedText, textBlocks, hasImage, noSystemPromptCap });
 
-    if (text.includes('CRASH_NOW')) {
+    if (combinedText.includes('CRASH_NOW')) {
       setTimeout(() => process.exit(1), 20);
       await new Promise(() => {});
     }
@@ -456,7 +483,7 @@ await conn.closed;
       const agentCwd = path.join(tmpDir, 'sessions', 's-acp-1', 'agent-cwd');
       const handle = await adapter.startSession({
         sessionId: 's-acp-1',
-        dossier: {} as never,
+        dossier,
         systemPrompt: 'Aristotle system prompt contract',
         mcpServer: {
           name: 'aristotle',
@@ -501,11 +528,20 @@ await conn.closed;
         terminal: false,
       });
 
-      const newSessEntry = logLines.find((l) => l.event === 'session_new');
+      const newSessEntry = logLines.find(
+        (l) => l.event === 'session_new' && !l.noSystemPromptCap
+      );
       expect(newSessEntry?.mcpServerNames).toEqual(['aristotle']);
       expect(newSessEntry?.hasSystemPromptAppend).toBe(true);
+      expect(newSessEntry?.systemPromptAppend).toContain('Aristotle system prompt contract');
+      expect(newSessEntry?.systemPromptAppend).toContain(dossier.sessionId);
+      expect(newSessEntry?.systemPromptAppend).toContain(dossier.course.code);
+      expect(newSessEntry?.systemPromptAppend).toContain(dossier.modeContractRules[0]!);
+      expect(newSessEntry?.systemPromptAppend).toContain(JSON.stringify(dossier));
 
-      const promptEntry = logLines.find((l) => l.event === 'session_prompt');
+      const promptEntry = logLines.find(
+        (l) => l.event === 'session_prompt' && !l.noSystemPromptCap
+      );
       expect(promptEntry?.hasImage).toBe(true);
 
       const permEntry = logLines.find((l) => l.event === 'permissions') as {
@@ -524,6 +560,65 @@ await conn.closed;
 
       // Clean endSession on already-crashed and fresh sessions
       await adapter.endSession(handle);
+
+      // Verify opening-turn framing fallback when _meta.antigravity.systemPrompt.append is unavailable
+      const fallbackAdapter = new AcpAntigravityAdapter({
+        dataRoot: tmpDir,
+        env: {
+          ...process.env,
+          ARISTOTLE_AGY_BIN: fakeAgyScript,
+          FAKE_ACP_NO_SYSTEM_PROMPT_CAP: '1',
+        },
+        probeTimeoutMs: 5_000,
+        killGraceMs: 1_000,
+      });
+
+      const fallbackCwd = path.join(tmpDir, 'sessions', 's-acp-fallback', 'agent-cwd');
+      const fallbackHandle = await fallbackAdapter.startSession({
+        sessionId: 's-acp-fallback',
+        dossier,
+        systemPrompt: 'Aristotle fallback system prompt',
+        mcpServer: {
+          name: 'aristotle',
+          transport: 'stdio',
+          command: process.execPath,
+          args: ['-v'],
+          env: { ARISTOTLE_SESSION_ID: 's-acp-fallback' },
+        },
+        agentCwd: fallbackCwd,
+      });
+
+      const fallbackEvents: RuntimeEvent[] = [];
+      await fallbackAdapter.sendTurn(
+        fallbackHandle,
+        'Explain BFS queue invariant',
+        [],
+        (ev) => fallbackEvents.push(ev)
+      );
+      expect(fallbackEvents.some((e) => e.type === 'turn_done')).toBe(true);
+
+      const updatedLogLines = fs
+        .readFileSync(stateLogPath, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+      const fallbackNewSess = updatedLogLines.find(
+        (l) => l.event === 'session_new' && l.noSystemPromptCap === true
+      );
+      expect(fallbackNewSess?.hasSystemPromptAppend).toBe(false);
+
+      const fallbackPrompt = updatedLogLines.find(
+        (l) => l.event === 'session_prompt' && l.noSystemPromptCap === true
+      ) as { text: string; textBlocks: string[] } | undefined;
+      expect(fallbackPrompt?.text).toContain('Aristotle fallback system prompt');
+      expect(fallbackPrompt?.text).toContain(dossier.sessionId);
+      expect(fallbackPrompt?.text).toContain(dossier.course.code);
+      expect(fallbackPrompt?.text).toContain(dossier.modeContractRules[0]!);
+      expect(fallbackPrompt?.text).toContain(JSON.stringify(dossier));
+      expect(fallbackPrompt?.text).toContain('Explain BFS queue invariant');
+
+      await fallbackAdapter.endSession(fallbackHandle);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

@@ -251,6 +251,32 @@ function toAcpMcpServer(config: McpServerLaunchConfig): McpServerStdio {
   };
 }
 
+/**
+ * Composes the effective session priming prompt combining `systemPrompt` and the
+ * compact serialized `SessionDossier` JSON, while avoiding duplication if
+ * `systemPrompt` already embeds the serialized dossier.
+ */
+export function composeSessionPrimingPrompt(
+  systemPrompt: string,
+  dossier: StartSessionParams['dossier'] | undefined
+): string {
+  if (!dossier || typeof dossier !== 'object') {
+    return systemPrompt;
+  }
+  const compactDossierJson = JSON.stringify(dossier);
+  if (!compactDossierJson || compactDossierJson === '{}') {
+    return systemPrompt;
+  }
+  const prettyDossierJson = JSON.stringify(dossier, null, 2);
+  if (
+    systemPrompt.includes(compactDossierJson) ||
+    systemPrompt.includes(prettyDossierJson)
+  ) {
+    return systemPrompt;
+  }
+  return `${systemPrompt}\n\n## Session Dossier (JSON)\n${compactDossierJson}`;
+}
+
 function execFileWithTimeout(
   file: string,
   args: string[],
@@ -718,6 +744,7 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
     const supportsAntigravitySystemPromptAppend = detectAntigravitySystemPromptAppend(initRes);
 
     const mcpServers: McpServerStdio[] = [toAcpMcpServer(params.mcpServer)];
+    const primingPrompt = composeSessionPrimingPrompt(params.systemPrompt, params.dossier);
 
     const systemPromptFields: {
       systemPrompt?: { mode: 'append'; content: ContentBlock[] };
@@ -729,14 +756,14 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
       systemPromptFields._meta = {
         antigravity: {
           systemPrompt: {
-            append: params.systemPrompt,
+            append: primingPrompt,
           },
         },
       };
     } else if (supportsStandardSystemPrompt) {
       systemPromptFields.systemPrompt = {
         mode: 'append',
-        content: [{ type: 'text', text: params.systemPrompt }],
+        content: [{ type: 'text', text: primingPrompt }],
       };
     } else {
       needsOpeningPromptFraming = true;
@@ -793,7 +820,7 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
       supportsStandardSystemPrompt,
       supportsAntigravitySystemPromptAppend,
       needsOpeningPromptFraming,
-      systemPrompt: params.systemPrompt,
+      systemPrompt: primingPrompt,
       ending: false,
       crashed: false,
       activeTurnListener: null,
