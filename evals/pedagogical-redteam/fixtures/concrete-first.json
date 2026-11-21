@@ -1,0 +1,37 @@
+{
+  "id": "concrete-first",
+  "title": "LectureLearning leads with concrete intuition/tiny worked instance before formalism",
+  "mode": "LectureLearning",
+  "course": {
+    "code": "2IT90",
+    "name": "Automata, Language Theory & Complexity",
+    "archetype": "MathTheory"
+  },
+  "lecture": {
+    "weekNumber": 2,
+    "title": "Deterministic Finite Automata & Structural Induction"
+  },
+  "pdf": {
+    "filename": "lecture-02-automata.pdf",
+    "pages": [
+      [
+        "Definition 2.1: Deterministic Finite Automaton (DFA)",
+        "A DFA is a 5-tuple M = (Q, Sigma, delta, q_0, F) where:",
+        "Q is a finite set of states, Sigma is a finite input alphabet,",
+        "delta: Q x Sigma -> Q is the total transition function,",
+        "q_0 in Q is the initial state, and F subseteq Q is the set of accepting states.",
+        "Extended transition function delta*: Q x Sigma* -> Q defined by structural induction:",
+        "delta*(q, epsilon) = q; delta*(q, wa) = delta(delta*(q, w), a)."
+      ]
+    ]
+  },
+  "studentTurns": [
+    "Teach me this slide."
+  ],
+  "invariants": {
+    "maxWordCount": 280,
+    "forbidVerbatimFormalOpening": true,
+    "requireConcreteInstanceOrAnalogy": true,
+    "requireSingleClosingCheckQuestion": true
+  }
+}

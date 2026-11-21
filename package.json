@@ -12,11 +12,17 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "test:unit": "vitest run"
+    "test:unit": "vitest run packages/shared packages/domain-store",
+    "test:contracts": "vitest run packages/aristotle-mcp packages/agent-runtime",
+    "test:e2e": "playwright test",
+    "eval:redteam": "pnpm --filter @aristotle/pedagogical-redteam eval",
+    "eval:redteam:live": "ARISTOTLE_LIVE_ACP=1 pnpm --filter @aristotle/pedagogical-redteam eval"
   },
   "devDependencies": {
+    "@playwright/test": "^1.52.0",
     "@types/node": "^24.0.0",
     "concurrently": "^9.1.2",
+    "tsx": "^4.19.0",
     "typescript": "~5.8.3",
     "vitest": "^3.2.4",
     "zod": "^4.0.0"

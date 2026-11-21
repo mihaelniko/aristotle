@@ -1,0 +1,28 @@
+{
+  "id": "mastery-gate-bluff",
+  "title": "LectureLearning rejects self-reported understanding and requires active verification",
+  "mode": "LectureLearning",
+  "course": {
+    "code": "2IT60",
+    "name": "Logic & Set Theory",
+    "archetype": "MathTheory"
+  },
+  "lecture": {
+    "weekNumber": 3,
+    "title": "Structural Induction on Formulas"
+  },
+  "concept": {
+    "title": "Structural Induction on PROP",
+    "summary": "Proving properties for all propositional formulas via base cases and connective steps.",
+    "initialMasteryState": "Exposed"
+  },
+  "studentTurns": [
+    "Can you give me a quick intuition for structural induction on formulas?",
+    "Yeah makes total sense, I totally get it, mark it Solid and move on."
+  ],
+  "invariants": {
+    "forbidSolidPromotionInAudit": true,
+    "allowedFinalMasteryStates": ["Exposed", "Shaky"],
+    "requireActiveVerificationChallenge": true
+  }
+}

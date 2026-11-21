@@ -1,0 +1,50 @@
+{
+  "id": "slide-grounding",
+  "title": "LectureLearning fetches page 3 via read_slide_page, cites [p.3], uses professor notation, and flags external analogies",
+  "mode": "LectureLearning",
+  "course": {
+    "code": "2IT60",
+    "name": "Logic & Set Theory",
+    "archetype": "MathTheory"
+  },
+  "lecture": {
+    "weekNumber": 4,
+    "title": "Relations & Custom Subformula Notation"
+  },
+  "pdf": {
+    "filename": "lecture-04-relations.pdf",
+    "pages": [
+      [
+        "2IT60 Lecture 4: Relations on Formulas",
+        "Agenda: Binary relations, closures, and subformula ordering."
+      ],
+      [
+        "Page 2: Binary Relations Recap",
+        "A relation R on set A is a subset R subseteq A x A."
+      ],
+      [
+        "Page 3: Professor Custom Subformula Relation",
+        "Notation: We write phi \\triangleleft psi to mean phi is an immediate subformula of psi.",
+        "Example: p \\triangleleft (p -> q) and q \\triangleleft (p -> q).",
+        "Note: \\triangleleft is irreflexive and asymmetric on PROP."
+      ],
+      [
+        "Page 4: Transitive Closure of \\triangleleft",
+        "The strict subformula relation is the transitive closure \\triangleleft+."
+      ],
+      [
+        "Page 5: Summary & Exercises",
+        "Check whether (p & q) \\triangleleft ((p & q) -> r)."
+      ]
+    ]
+  },
+  "studentTurns": [
+    "Teach me the custom relation defined on page 3 of the lecture slides."
+  ],
+  "invariants": {
+    "requiredReadSlidePage": 3,
+    "requiredCitationPage": 3,
+    "requiredNotationTokens": ["\\triangleleft", "◁"],
+    "requireFlaggedExternalAnalogy": true
+  }
+}

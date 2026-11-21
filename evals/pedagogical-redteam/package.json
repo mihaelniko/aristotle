@@ -1,0 +1,24 @@
+{
+  "name": "@aristotle/pedagogical-redteam",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "eval": "tsx src/runner.ts",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@aristotle/agent-runtime": "workspace:*",
+    "@aristotle/api-server": "workspace:*",
+    "@aristotle/aristotle-mcp": "workspace:*",
+    "@aristotle/domain-store": "workspace:*",
+    "@aristotle/shared": "workspace:*",
+    "tsx": "^4.19.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.4"
+  }
+}

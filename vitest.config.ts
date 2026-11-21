@@ -9,5 +9,6 @@ export const workspaceProjects = ['packages/*', 'apps/*', 'evals/*'];
 export default defineConfig({
   test: {
     projects: isWorkspaceRoot ? workspaceProjects : ['.'],
+    exclude: ['**/node_modules/**', '**/dist/**', 'tests/e2e/**'],
   },
 });

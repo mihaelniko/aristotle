@@ -1,0 +1,72 @@
+%PDF-1.4
+%âãÏÓ
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 300 >>
+stream
+BT
+/F1 18 Tf
+72 720 Td
+(2IT60 Logic & Set Theory - Lecture 1) Tj
+0 -28 Td
+(Propositional Logic & Truth Tables) Tj
+0 -28 Td
+(Implication P -> Q is false only when P is true and Q is false.) Tj
+0 -28 Td
+(Example: evaluate P -> Q for P = false, Q = true.) Tj
+ET
+0.15 0.25 0.55 RG
+2 w
+48 48 516 696 re
+S
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 307 >>
+stream
+BT
+/F1 18 Tf
+72 720 Td
+(2IT60 Logic & Set Theory - Page 2) Tj
+0 -28 Td
+(Structural Induction on Propositional Formulas) Tj
+0 -28 Td
+(Base case: propositional atoms p in PROP.) Tj
+0 -28 Td
+(Inductive step: unary \(~phi\) and binary \(phi -> psi\) connectives.) Tj
+ET
+0.15 0.25 0.55 RG
+2 w
+48 48 516 696 re
+S
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000019 00000 n 
+0000000068 00000 n 
+0000000131 00000 n 
+0000000201 00000 n 
+0000000327 00000 n 
+0000000677 00000 n 
+0000000803 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1160
+%%EOF
