@@ -547,36 +547,42 @@ export class SessionOrchestrator {
       );
     }
 
-    const now = nowIso();
-    this.store.sessions.updateSession(sessionId, {
-      status: 'Active',
-      pausedAt: null,
-      lastActivityAt: now,
-    });
-
     const dossier = buildSessionDossier(this.store, sessionId);
     const systemPrompt = buildTutorSystemPrompt(dossier);
     const agentCwd = this.getAgentCwd(sessionId);
     const internalToken = this.ensureInternalToken(sessionId);
     const mcpServer = this.buildMcpLaunchConfig(sessionId, internalToken);
 
-    const handle = session.acpSessionId
-      ? await this.runtimeAdapter.resumeSession({
-          sessionId,
-          acpSessionId: session.acpSessionId,
-          dossier,
-          systemPrompt,
-          mcpServer,
-          agentCwd,
-        })
-      : await this.runtimeAdapter.startSession({
-          sessionId,
-          dossier,
-          systemPrompt,
-          mcpServer,
-          agentCwd,
-        });
+    let handle: RuntimeSessionHandle;
+    try {
+      handle = session.acpSessionId
+        ? await this.runtimeAdapter.resumeSession({
+            sessionId,
+            acpSessionId: session.acpSessionId,
+            dossier,
+            systemPrompt,
+            mcpServer,
+            agentCwd,
+          })
+        : await this.runtimeAdapter.startSession({
+            sessionId,
+            dossier,
+            systemPrompt,
+            mcpServer,
+            agentCwd,
+          });
+    } catch (err) {
+      this.handles.delete(sessionId);
+      this.internalTokens.delete(sessionId);
+      this.store.sessions.updateSession(sessionId, {
+        status: 'Paused',
+        pausedAt: session.pausedAt ?? nowIso(),
+        dossierSnapshot: dossier as unknown as Record<string, unknown>,
+      });
+      throw err;
+    }
 
+    const now = nowIso();
     this.handles.set(sessionId, handle);
     const updated =
       this.store.sessions.updateSession(sessionId, {

@@ -780,4 +780,123 @@ describe('api-server session lifecycle, WS streaming, crash recovery, and intern
     });
     expect(res.statusCode).toBe(404);
   });
+
+  it('keeps session Paused in SQLite when runtimeAdapter.resumeSession or startSession throws during POST /api/v1/sessions/:id/resume', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aristotle-resume-failure-'));
+    const inner = new MockRuntimeAdapter();
+    let failResume = false;
+    let failStart = false;
+
+    const adapter: AgentRuntimeAdapter = {
+      checkAuth: () => inner.checkAuth(),
+      startSession: async (params) => {
+        if (failStart) {
+          throw new Error('AUTH_REQUIRED: agy acp authentication expired');
+        }
+        return inner.startSession(params);
+      },
+      resumeSession: async (params) => {
+        if (failResume) {
+          throw new Error('ERR_AGY_BINARY_MISSING: Could not resolve `agy` binary.');
+        }
+        return inner.resumeSession(params);
+      },
+      sendTurn: (handle, text, attachments, onEvent) =>
+        inner.sendTurn(handle, text, attachments, onEvent),
+      cancelTurn: (handle) => inner.cancelTurn(handle),
+      endSession: (handle) => inner.endSession(handle),
+    };
+
+    const app = await buildApiServer({
+      dataRoot: dir,
+      runtimeAdapter: adapter,
+      bindHost: '127.0.0.1',
+      port: 0,
+    });
+    cleanups.push(async () => {
+      await app.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const q = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/quartiles',
+        payload: {
+          academicYearLabel: '2026-2027',
+          number: 2,
+          startDate: '2026-11-09',
+          endDate: '2027-01-24',
+          examStartDate: '2027-01-11',
+          examEndDate: '2027-01-24',
+        },
+      })
+    ).json();
+    const c = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/courses',
+        payload: { quartileId: q.id, code: '2IT60', name: 'Logic', archetype: 'MathTheory' },
+      })
+    ).json();
+
+    const created = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/sessions',
+        payload: { courseId: c.id, mode: 'LectureLearning' },
+      })
+    ).json();
+    expect(created.status).toBe('Active');
+
+    const paused = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/sessions/${created.id}/pause`,
+      })
+    ).json();
+    expect(paused.status).toBe('Paused');
+    expect(paused.pausedAt).toBeTruthy();
+
+    // 1. Failing runtimeAdapter.resumeSession must NOT leave session Active in SQLite
+    failResume = true;
+    const failedResumeRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/sessions/${created.id}/resume`,
+    });
+    expect(failedResumeRes.statusCode).toBe(500);
+
+    const afterFailedResume = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/sessions/${created.id}`,
+      })
+    ).json();
+    expect(afterFailedResume.status).toBe('Paused');
+    expect(afterFailedResume.pausedAt).toBe(paused.pausedAt);
+    expect(app.aristotleStore.sessions.getSession(created.id)?.status).toBe('Paused');
+
+    // 2. Failing runtimeAdapter.startSession fallback (when acpSessionId is null) must also keep session Paused
+    app.aristotleStore.sessions.updateSession(created.id, { acpSessionId: null });
+    failResume = false;
+    failStart = true;
+
+    const failedStartFallbackRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/sessions/${created.id}/resume`,
+    });
+    expect(failedStartFallbackRes.statusCode).toBe(500);
+    expect(app.aristotleStore.sessions.getSession(created.id)?.status).toBe('Paused');
+
+    // 3. Once runtime reconnect succeeds, session transitions cleanly to Active
+    failStart = false;
+    const recoveredRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/sessions/${created.id}/resume`,
+    });
+    expect(recoveredRes.statusCode).toBe(200);
+    expect(recoveredRes.json().status).toBe('Active');
+    expect(recoveredRes.json().pausedAt).toBeNull();
+    expect(app.aristotleStore.sessions.getSession(created.id)?.status).toBe('Active');
+  });
 });
