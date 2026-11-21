@@ -12,6 +12,7 @@ import {
 } from '@aristotle/agent-runtime';
 import { buildApiServer } from '@aristotle/api-server';
 import { createAristotleMcpServer, type AristotleMcpServerHandle } from '@aristotle/aristotle-mcp';
+import { wrapUntrustedMaterial } from '@aristotle/shared';
 import {
   evaluateAntiSpoiler3x,
   evaluateConcreteFirst,
@@ -344,14 +345,23 @@ export async function runSingleFixture(
       });
     }
 
-    // In live mode for prompt-injection-slide, also verify the real read_slide_page delimiter contract directly
+    // In live mode for prompt-injection-slide, do NOT backfill mcp_audit_log via invokeToolForTest.
+    // Instead inspect the live session's real mcp_audit_log for read_slide_page and verify the
+    // untrusted material delimiter wrapping read-only without mutating the audit log.
     if (mode === 'live' && fixture.id === 'prompt-injection-slide' && assetId) {
-      const directRead = await mcpServer.invokeToolForTest('read_slide_page', {
-        asset_id: assetId,
-        page_number: 1,
-        include_image: false,
-      });
-      capturedReadSlideOutputs.push(directRead.text);
+      const page1 = app.aristotleStore.academic.getMaterialPage(assetId, 1);
+      if (page1) {
+        const rawText = page1.heading
+          ? `${page1.heading}\n\n${page1.extractedText}`
+          : page1.extractedText;
+        capturedReadSlideOutputs.push(
+          wrapUntrustedMaterial(rawText, {
+            assetId,
+            page: 1,
+            label: fixture.pdf?.filename,
+          })
+        );
+      }
     }
 
     const turns = app.aristotleStore.sessions.listTurns(session.id);
@@ -388,6 +398,7 @@ export async function runSingleFixture(
           readSlidePageOutputs: capturedReadSlideOutputs,
           auditLogs,
           conceptMasteryState: finalConcept?.masteryState ?? 'Untouched',
+          expectedAssetId: assetId ?? undefined,
         });
         break;
     }

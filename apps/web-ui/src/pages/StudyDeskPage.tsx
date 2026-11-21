@@ -160,12 +160,12 @@ export function StudyDeskPage() {
     setTurns(hydrated.turns ?? []);
     setProposals(hydrated.proposals ?? []);
     setActiveFocusSec(hydrated.activeFocusSec ?? 0);
-    if (hydrated.activeAssetId) {
-      setActiveAssetId(hydrated.activeAssetId);
-    }
-    if (hydrated.activePageNumber && hydrated.activePageNumber >= 1) {
-      setCurrentPage(hydrated.activePageNumber);
-    }
+    setActiveAssetId(hydrated.activeAssetId ?? null);
+    setCurrentPage(
+      hydrated.activePageNumber && hydrated.activePageNumber >= 1
+        ? hydrated.activePageNumber
+        : 1
+    );
     if (hydrated.status === 'Active') {
       setAutoPausedIdle(false);
       setRuntimeError(null);
@@ -184,9 +184,9 @@ export function StudyDeskPage() {
     }
   }, [conceptsQuery.data]);
 
-  // Select first PDF asset automatically if none is currently selected
+  // Select first PDF asset automatically if none is currently selected for the active course
   useEffect(() => {
-    if (activeAssetId || !assetsQuery.data) return;
+    if (!courseId || activeAssetId || !assetsQuery.data) return;
     const firstPdf = assetsQuery.data.find(
       (a) =>
         a.mimeType === 'application/pdf' || a.originalFilename.toLowerCase().endsWith('.pdf')
@@ -194,7 +194,7 @@ export function StudyDeskPage() {
     if (firstPdf) {
       setActiveAssetId(firstPdf.id);
     }
-  }, [activeAssetId, assetsQuery.data]);
+  }, [courseId, activeAssetId, assetsQuery.data]);
 
   // Initialize hint tier from linked assignment if present
   useEffect(() => {
@@ -207,16 +207,25 @@ export function StudyDeskPage() {
     }
   }, [session?.linkedAssignmentId, assignmentsQuery.data]);
 
-  // WebSocket lifecycle (also resets transient UI state when navigating between sessions, e.g. Part 2 handoff)
+  // WebSocket lifecycle (also resets all session/course UI state when switching sessions)
   useEffect(() => {
-    if (!sessionId) return;
-
+    setSession(null);
+    setTurns([]);
+    setProposals([]);
+    setConcepts([]);
+    setActiveFocusSec(0);
+    setHintTier(0);
+    setActiveAssetId(null);
+    setCurrentPage(1);
     setStreaming(null);
     setRuntimeError(null);
     setRecommendHandoff(false);
     setPendingAttachments([]);
     setComposerText('');
     setAutoPausedIdle(false);
+    setAhaNotice(null);
+
+    if (!sessionId) return;
 
     const client = new SessionWsClient(sessionId);
     wsRef.current = client;
@@ -338,11 +347,24 @@ export function StudyDeskPage() {
           });
           setSession((prev) => {
             if (!prev) return prev;
-            const agenda = (prev.agenda ?? []).map((item) =>
-              item.conceptId === frame.concept.id
-                ? { ...item, title: frame.concept.title, status: frame.concept.masteryState }
-                : item
+            const existingAgenda = prev.agenda ?? [];
+            const existsInAgenda = existingAgenda.some(
+              (item) => item.conceptId === frame.concept.id
             );
+            const agenda = existsInAgenda
+              ? existingAgenda.map((item) =>
+                  item.conceptId === frame.concept.id
+                    ? { ...item, title: frame.concept.title, status: frame.concept.masteryState }
+                    : item
+                )
+              : [
+                  ...existingAgenda,
+                  {
+                    conceptId: frame.concept.id,
+                    title: frame.concept.title,
+                    status: frame.concept.masteryState,
+                  },
+                ];
             return { ...prev, agenda };
           });
           break;
@@ -490,6 +512,7 @@ export function StudyDeskPage() {
   const handleSendTurn = useCallback(
     (e?: FormEvent) => {
       e?.preventDefault();
+      if (streaming !== null) return;
       const trimmed = composerText.trim();
       if (!trimmed && pendingAttachments.length === 0) return;
       if (!session || session.status === 'Completed' || session.status === 'Abandoned') return;
@@ -530,7 +553,7 @@ export function StudyDeskPage() {
         ...(attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : {}),
       });
     },
-    [composerText, pendingAttachments, session, turns.length]
+    [composerText, pendingAttachments, session, streaming, turns.length]
   );
 
   const handleComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1262,7 +1285,9 @@ export function StudyDeskPage() {
             <button
               type="submit"
               disabled={
-                isCompleted || (!composerText.trim() && pendingAttachments.length === 0)
+                isCompleted ||
+                streaming !== null ||
+                (!composerText.trim() && pendingAttachments.length === 0)
               }
               className="desk-btn-primary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs cursor-pointer shrink-0"
             >

@@ -506,6 +506,74 @@ describe('api-server session lifecycle, WS streaming, crash recovery, and intern
     directStore.close();
 
     const internalToken = extractInternalToken(launchedMcp.get(session.id));
+    expect(launchedMcp.get(session.id)?.args).not.toContain('--internal-token');
+
+    // Upload a non-PDF text asset to verify ERR_NOT_A_PDF guard on internal page-render endpoint
+    const txtForm = buildMultipartForm(
+      { kind: 'Notes' },
+      {
+        fieldName: 'file',
+        filename: 'notes.txt',
+        contentType: 'text/plain',
+        data: Buffer.from('Plain text notes, not a PDF', 'utf8'),
+      }
+    );
+    const txtAssetRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${c1.id}/assets`,
+      headers: { 'content-type': txtForm.contentType },
+      payload: txtForm.payload,
+    });
+    expect(txtAssetRes.statusCode).toBe(201);
+    const txtAsset = txtAssetRes.json().assets ? txtAssetRes.json().assets[0] : txtAssetRes.json();
+
+    const nonPdfInternalRes = await app.inject({
+      method: 'GET',
+      url: `/internal/assets/${txtAsset.id}/pages/1`,
+      headers: { 'x-aristotle-internal-token': internalToken },
+    });
+    expect(nonPdfInternalRes.statusCode).toBe(400);
+    expect(nonPdfInternalRes.json().error).toBe('ERR_NOT_A_PDF');
+
+    // Week number > 12 rejected with 400; cross-course lectureId on asset upload rejected with 403
+    const badWeekRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${c1.id}/lectures`,
+      payload: { weekNumber: 13, title: 'Out of range week' },
+    });
+    expect(badWeekRes.statusCode).toBe(400);
+
+    const crossLecForm = buildMultipartForm(
+      { kind: 'Notes', lectureId: lec1.id },
+      {
+        fieldName: 'file',
+        filename: 'wrong-course.txt',
+        contentType: 'text/plain',
+        data: Buffer.from('Wrong course link', 'utf8'),
+      }
+    );
+    const crossLecUpload = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${c2.id}/assets`,
+      headers: { 'content-type': crossLecForm.contentType },
+      payload: crossLecForm.payload,
+    });
+    expect(crossLecUpload.statusCode).toBe(403);
+
+    // Mid-session upserted concept on linked lecture appears in hydrated session agenda with live status
+    const [midSessionConcept] = app.aristotleStore.concepts.upsertLectureConcepts(lec1.id, [
+      { title: 'Contrapositive Rule', summary: '~Q -> ~P equivalence' },
+    ]);
+    const refreshedSessionRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/sessions/${session.id}`,
+    });
+    expect(refreshedSessionRes.statusCode).toBe(200);
+    expect(
+      refreshedSessionRes
+        .json()
+        .agenda.some((item: { conceptId: string }) => item.conceptId === midSessionConcept.id)
+    ).toBe(true);
 
     // Internal asset endpoint: 401 without token, 403 for wrong course, 200 PNG for own course
     const noTokAsset = await app.inject({

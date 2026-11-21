@@ -235,4 +235,33 @@ describe('VaultService (SHA-256 storage, 100 MiB size cap, ZIP extraction & zip-
       })
     ).rejects.toThrow(/ERR_ZIP_BOMB/);
   });
+
+  it('aborts streaming ZIP extraction with ERR_ZIP_BOMB when actual inflated bytes exceed cap despite spoofed header originalSize', async () => {
+    const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aristotle-vault-zipbomb-'));
+    tmpDirs.push(dataRoot);
+
+    // 256 KiB of zeros compresses down to ~300 bytes with DEFLATE
+    const hugePayload = Buffer.alloc(256 * 1024, 0x00);
+    const rawZip = Buffer.from(zipSync({ 'bomb.txt': hugePayload }, { level: 9 }));
+
+    // Spoof uncompressed size (originalSize) in local file header (offset 22) and central directory header (PK\x01\x02 + 24) to 10 bytes
+    expect(rawZip.readUInt32LE(0)).toBe(0x04034b50);
+    rawZip.writeUInt32LE(10, 22);
+    const cdOffset = rawZip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    expect(cdOffset).toBeGreaterThan(0);
+    rawZip.writeUInt32LE(10, cdOffset + 24);
+
+    const vault = new VaultService({ dataRoot, maxFileBytes: 64 * 1024 });
+    await expect(
+      vault.extractAndStoreZip({
+        year: '2025-2026',
+        quartile: 'Q1',
+        courseCode: '2IT90',
+        zipData: rawZip,
+      })
+    ).rejects.toThrow(/ERR_ZIP_BOMB/);
+
+    // Verify no files were written to vault
+    expect(fs.existsSync(path.join(dataRoot, 'vault'))).toBe(false);
+  });
 });

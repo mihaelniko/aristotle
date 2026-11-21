@@ -294,8 +294,21 @@ describe('domain-store repositories, DAG cycles, proposals, and Markdown export'
     expect(slices[0].activeSec).toBe(240);
     expect(slices[0].activityType).toBe('Assignment');
 
-    // Idle timeout exceeded -> auto-pause, no time added
-    const hbIdle = store.sessions.recordFocusHeartbeat(session.id, '2026-11-21T09:15:00Z', false);
+    // Active interaction after an unpolled idle gap discards the gap and keeps session Active
+    const hbActiveAfterIdle = store.sessions.recordFocusHeartbeat(
+      session.id,
+      '2026-11-21T09:15:00Z',
+      true
+    );
+    expect(hbActiveAfterIdle.autoPaused).toBe(false);
+    expect(hbActiveAfterIdle.deltaSec).toBe(0);
+    expect(hbActiveAfterIdle.activeFocusSec).toBe(240);
+    expect(hbActiveAfterIdle.session.status).toBe('Active');
+    expect(hbActiveAfterIdle.session.pausedAt).toBeNull();
+    expect(hbActiveAfterIdle.session.lastActivityAt).toBe('2026-11-21T09:15:00Z');
+
+    // Non-interactive heartbeat after idle timeout exceeded -> auto-pause, no time added
+    const hbIdle = store.sessions.recordFocusHeartbeat(session.id, '2026-11-21T09:26:00Z', false);
     expect(hbIdle.autoPaused).toBe(true);
     expect(hbIdle.deltaSec).toBe(0);
     expect(store.sessions.getSession(session.id)?.status).toBe('Paused');
@@ -444,6 +457,92 @@ describe('domain-store repositories, DAG cycles, proposals, and Markdown export'
     const updatedCourse = store.academic.getCourse(course.id);
     expect(updatedCourse?.gradingRules.components).toHaveLength(1);
     expect(updatedCourse?.gradingRules.passThresholds[0].minGrade).toBe(5.0);
+
+    // Cross-course mutation bypass must be blocked with ERR_CROSS_COURSE_DENIED
+    const otherCourse = store.academic.createCourse({
+      quartileId: course.quartileId,
+      code: '2IL50',
+      name: 'Data Structures',
+      archetype: 'ProgrammingSystems',
+    });
+    const otherExam = store.academic.createExam({
+      courseId: otherCourse.id,
+      kind: 'Final',
+      title: '2IL50 Final',
+      examAt: '2027-01-20T09:00:00Z',
+    });
+    const otherAssign = store.academic.createAssignment({
+      courseId: otherCourse.id,
+      title: '2IL50 Lab 1',
+    });
+    const otherLec = store.academic.createLecture({
+      courseId: otherCourse.id,
+      weekNumber: 1,
+      title: '2IL50 Trees',
+    });
+    const otherMilestone = store.academic.createDblMilestone({
+      courseId: otherCourse.id,
+      title: '2IL50 Milestone 1',
+    });
+
+    const pBadCourseId = store.sessions.createProposal({
+      sessionId: session.id,
+      courseId: course.id,
+      kind: 'Exam',
+      summaryText: 'Cross-course courseId spoof',
+      payload: { courseId: otherCourse.id, title: 'Spoofed Exam', examAt: '2027-01-10T09:00:00Z' },
+    });
+    expect(() => store.sessions.resolveProposal(pBadCourseId.id, { action: 'Confirm' })).toThrow(
+      /ERR_CROSS_COURSE_DENIED/
+    );
+
+    const pBadExamId = store.sessions.createProposal({
+      sessionId: session.id,
+      courseId: course.id,
+      kind: 'Exam',
+      summaryText: 'Cross-course examId spoof',
+      payload: { examId: otherExam.id, title: 'Hijacked' },
+    });
+    expect(() => store.sessions.resolveProposal(pBadExamId.id, { action: 'Confirm' })).toThrow(
+      /ERR_CROSS_COURSE_DENIED/
+    );
+    expect(store.academic.getExam(otherExam.id)?.title).toBe('2IL50 Final');
+
+    const pBadAssignId = store.sessions.createProposal({
+      sessionId: session.id,
+      courseId: course.id,
+      kind: 'Assignment',
+      summaryText: 'Cross-course assignmentId spoof',
+      payload: { assignment_id: otherAssign.id, title: 'Hijacked' },
+    });
+    expect(() => store.sessions.resolveProposal(pBadAssignId.id, { action: 'Confirm' })).toThrow(
+      /ERR_CROSS_COURSE_DENIED/
+    );
+    expect(store.academic.getAssignment(otherAssign.id)?.title).toBe('2IL50 Lab 1');
+
+    const pBadLecId = store.sessions.createProposal({
+      sessionId: session.id,
+      courseId: course.id,
+      kind: 'LectureUpdate',
+      summaryText: 'Cross-course lectureId spoof',
+      payload: { lecture_id: otherLec.id, title: 'Hijacked' },
+    });
+    expect(() => store.sessions.resolveProposal(pBadLecId.id, { action: 'Confirm' })).toThrow(
+      /ERR_CROSS_COURSE_DENIED/
+    );
+    expect(store.academic.getLecture(otherLec.id)?.title).toBe('2IL50 Trees');
+
+    const pBadMilestoneId = store.sessions.createProposal({
+      sessionId: session.id,
+      courseId: course.id,
+      kind: 'DblMilestone',
+      summaryText: 'Cross-course milestoneId spoof',
+      payload: { milestone_id: otherMilestone.id, title: 'Hijacked' },
+    });
+    expect(() => store.sessions.resolveProposal(pBadMilestoneId.id, { action: 'Confirm' })).toThrow(
+      /ERR_CROSS_COURSE_DENIED/
+    );
+    expect(store.academic.getDblMilestone(otherMilestone.id)?.title).toBe('2IL50 Milestone 1');
 
     store.close();
   });

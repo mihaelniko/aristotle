@@ -107,7 +107,7 @@ const UpdateCourseBodySchema = z.object({
 });
 
 const CreateLectureBodySchema = z.object({
-  weekNumber: z.number().int().min(1),
+  weekNumber: z.number().int().min(1).max(12),
   title: z.string().min(1),
   scheduledAt: z.string().nullable().optional(),
   status: LectureStatusSchema.optional(),
@@ -119,7 +119,7 @@ const CreateLectureBodySchema = z.object({
 });
 
 const UpdateLectureBodySchema = z.object({
-  weekNumber: z.number().int().min(1).optional(),
+  weekNumber: z.number().int().min(1).max(12).optional(),
   title: z.string().min(1).optional(),
   scheduledAt: z.string().nullable().optional(),
   status: LectureStatusSchema.optional(),
@@ -772,6 +772,34 @@ export async function registerAcademicRoutes(
       }
       const lectureId = fields.lectureId?.trim() || null;
       const examId = fields.examId?.trim() || null;
+
+      if (lectureId) {
+        const lecture = deps.store.academic.getLecture(lectureId);
+        if (!lecture) {
+          throw new HttpError(404, 'ERR_LECTURE_NOT_FOUND', `Lecture '${lectureId}' not found.`);
+        }
+        if (lecture.courseId !== course.id) {
+          throw new HttpError(
+            403,
+            'ERR_CROSS_COURSE_DENIED',
+            `Lecture '${lectureId}' does not belong to course '${course.id}'.`
+          );
+        }
+      }
+
+      if (examId) {
+        const exam = deps.store.academic.getExam(examId);
+        if (!exam) {
+          throw new HttpError(404, 'ERR_EXAM_NOT_FOUND', `Exam '${examId}' not found.`);
+        }
+        if (exam.courseId !== course.id) {
+          throw new HttpError(
+            403,
+            'ERR_CROSS_COURSE_DENIED',
+            `Exam '${examId}' does not belong to course '${course.id}'.`
+          );
+        }
+      }
 
       const storedMetas: StoredFileMeta[] = [];
       for (const file of uploadedFiles) {

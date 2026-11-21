@@ -276,6 +276,39 @@ function buildLiveDossier(ctx: HandlerContext): SessionDossier {
     .filter((spot) => !spot.courseCode || spot.courseCode === course.code)
     .map((spot) => `[${spot.domain}] ${spot.description}`);
 
+  const assignment = session.linkedAssignmentId
+    ? store.academic.getAssignment(session.linkedAssignmentId)
+    : null;
+  const linkedAssignment: SessionDossier['linkedAssignment'] = assignment
+    ? {
+        id: assignment.id,
+        title: assignment.title,
+        hintTiers: { ...assignment.hintTiers },
+      }
+    : undefined;
+
+  const resolvedLinkedLectures = session.linkedLectureIds
+    .map((lectureId) => store.academic.getLecture(lectureId))
+    .filter((lec): lec is NonNullable<typeof lec> => Boolean(lec))
+    .map((lec) => ({
+      id: lec.id,
+      weekNumber: lec.weekNumber,
+      title: lec.title,
+    }));
+  const linkedLectures: SessionDossier['linkedLectures'] =
+    resolvedLinkedLectures.length > 0 ? resolvedLinkedLectures : undefined;
+
+  const resolvedExamId = examId ?? session.linkedExamId;
+  const exam = resolvedExamId ? store.academic.getExam(resolvedExamId) : null;
+  const linkedExam: SessionDossier['linkedExam'] = exam
+    ? {
+        id: exam.id,
+        title: exam.title,
+        kind: exam.kind,
+        allowedAids: exam.allowedAids,
+      }
+    : undefined;
+
   const dossier: SessionDossier = {
     schemaVersion: 1,
     sessionId: session.id,
@@ -315,6 +348,9 @@ function buildLiveDossier(ctx: HandlerContext): SessionDossier {
       upcomingDeadlines14d,
       topCatchUpItems,
     },
+    ...(linkedAssignment ? { linkedAssignment } : {}),
+    ...(linkedLectures ? { linkedLectures } : {}),
+    ...(linkedExam ? { linkedExam } : {}),
     ...(examId && attemptId
       ? {
           examLockContext: {
@@ -1107,6 +1143,60 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
         );
       }
 
+      const pickPayloadId = (...keys: string[]): string | null => {
+        for (const k of keys) {
+          const val = parsed.payload[k];
+          if (typeof val === 'string' && val.trim().length > 0) {
+            return val.trim();
+          }
+        }
+        return null;
+      };
+
+      const targetExamId = pickPayloadId('exam_id', 'examId');
+      if (targetExamId) {
+        const existingExam = ctx.runtime.store.academic.getExam(targetExamId);
+        if (existingExam && existingExam.courseId !== ctx.session.courseId) {
+          throw new McpToolError(
+            'ERR_CROSS_COURSE_DENIED',
+            `Exam '${targetExamId}' does not belong to the active session course.`
+          );
+        }
+      }
+
+      const targetAssignmentId = pickPayloadId('assignment_id', 'assignmentId');
+      if (targetAssignmentId) {
+        const existingAssignment = ctx.runtime.store.academic.getAssignment(targetAssignmentId);
+        if (existingAssignment && existingAssignment.courseId !== ctx.session.courseId) {
+          throw new McpToolError(
+            'ERR_CROSS_COURSE_DENIED',
+            `Assignment '${targetAssignmentId}' does not belong to the active session course.`
+          );
+        }
+      }
+
+      const targetLectureId = pickPayloadId('lecture_id', 'lectureId');
+      if (targetLectureId) {
+        const existingLecture = ctx.runtime.store.academic.getLecture(targetLectureId);
+        if (existingLecture && existingLecture.courseId !== ctx.session.courseId) {
+          throw new McpToolError(
+            'ERR_CROSS_COURSE_DENIED',
+            `Lecture '${targetLectureId}' does not belong to the active session course.`
+          );
+        }
+      }
+
+      const targetMilestoneId = pickPayloadId('milestone_id', 'milestoneId');
+      if (targetMilestoneId) {
+        const existingMilestone = ctx.runtime.store.academic.getDblMilestone(targetMilestoneId);
+        if (existingMilestone && existingMilestone.courseId !== ctx.session.courseId) {
+          throw new McpToolError(
+            'ERR_CROSS_COURSE_DENIED',
+            `DBL milestone '${targetMilestoneId}' does not belong to the active session course.`
+          );
+        }
+      }
+
       const proposal = ctx.runtime.store.sessions.createProposal({
         sessionId: ctx.session.id,
         courseId: ctx.session.courseId,
@@ -1321,6 +1411,12 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
     inputSchema: RecordExamPostmortemSchema,
     async handler(args, ctx) {
       const parsed = RecordExamPostmortemSchema.parse(args);
+      if (ctx.attemptId !== null && parsed.attempt_id !== ctx.attemptId) {
+        throw new McpToolError(
+          'ERR_SESSION_SCOPE_MISMATCH',
+          `Exam attempt ${parsed.attempt_id} does not match the active session attempt ${ctx.attemptId}.`
+        );
+      }
       const attempt = ctx.runtime.store.academic.getExamAttempt(parsed.attempt_id);
       if (!attempt) {
         throw new McpToolError(

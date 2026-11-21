@@ -82,6 +82,10 @@ export async function registerInternalRoutes(
         );
       }
 
+      if (asset.mimeType !== 'application/pdf') {
+        throw new HttpError(400, 'ERR_NOT_A_PDF', `Asset '${asset.id}' is not a PDF document.`);
+      }
+
       const query = parseQuery(PageRenderQuerySchema, request.query);
       let crop: CropRect | undefined;
       if (

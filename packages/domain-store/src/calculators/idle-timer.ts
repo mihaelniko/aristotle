@@ -9,6 +9,14 @@ export function computeActiveFocusIncrement(
   idleTimeoutSec: number,
   isPaused: boolean
 ): ActiveFocusIncrementResult {
+  if (
+    !Number.isFinite(prevActivityAtMs) ||
+    !Number.isFinite(nowMs) ||
+    !Number.isFinite(idleTimeoutSec)
+  ) {
+    return { deltaSec: 0, autoPaused: false };
+  }
+
   if (isPaused || nowMs <= prevActivityAtMs) {
     return { deltaSec: 0, autoPaused: false };
   }

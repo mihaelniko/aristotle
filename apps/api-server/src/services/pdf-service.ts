@@ -9,6 +9,7 @@ export const MIN_RENDER_DPI = 72;
 export const MAX_RENDER_DPI = 300;
 const MAX_HEADING_LENGTH = 120;
 const EXEC_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+const EXEC_TIMEOUT_MS = 30_000;
 
 export type PdfErrorCode =
   | 'ERR_PDF_NOT_FOUND'
@@ -86,6 +87,7 @@ function runExecFile(
       {
         encoding: 'utf8',
         maxBuffer: EXEC_MAX_BUFFER_BYTES,
+        timeout: EXEC_TIMEOUT_MS,
         windowsHide: true,
       },
       (error, stdout, stderr) => {

@@ -249,8 +249,6 @@ export class SessionOrchestrator {
         this.dataRoot,
         '--api-url',
         apiUrl,
-        '--internal-token',
-        internalToken,
       ],
       env: {
         ARISTOTLE_API_URL: apiUrl,
@@ -332,6 +330,40 @@ export class SessionOrchestrator {
   private toHydratedDto(session: StudySession): HydratedSessionResponse {
     const turns = this.store.sessions.listTurns(session.id);
     const proposals = this.store.sessions.listProposals(session.id);
+    const graph = this.store.concepts.getConceptGraph(session.courseId);
+    const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+    const seenConceptIds = new Set<string>();
+    const reconciledAgenda: SessionAgendaItemDto[] = [];
+
+    for (const item of session.agenda) {
+      const liveNode = nodeById.get(item.conceptId);
+      seenConceptIds.add(item.conceptId);
+      reconciledAgenda.push({
+        conceptId: item.conceptId,
+        title: liveNode?.title ?? item.title,
+        status: liveNode?.masteryState ?? item.status,
+      });
+    }
+
+    const linkedLectureSet = new Set(session.linkedLectureIds);
+    const additionalNodes =
+      linkedLectureSet.size > 0
+        ? graph.nodes.filter((n) => n.lectureId !== null && linkedLectureSet.has(n.lectureId))
+        : session.agenda.length === 0
+          ? graph.nodes.slice(0, 12)
+          : [];
+
+    for (const node of additionalNodes) {
+      if (!seenConceptIds.has(node.id)) {
+        seenConceptIds.add(node.id);
+        reconciledAgenda.push({
+          conceptId: node.id,
+          title: node.title,
+          status: node.masteryState,
+        });
+      }
+    }
+
     return {
       id: session.id,
       courseId: session.courseId,
@@ -353,7 +385,7 @@ export class SessionOrchestrator {
       linkedAttemptId: session.linkedAttemptId,
       activeAssetId: session.activeAssetId,
       activePageNumber: session.activePageNumber,
-      agenda: session.agenda,
+      agenda: reconciledAgenda,
       turns,
       proposals,
       summaryMd: session.summaryMd,
@@ -731,8 +763,9 @@ export class SessionOrchestrator {
     this.activeTurnSessions.add(sessionId);
     try {
       // Record active focus interaction on turn submission
+      const prevStatus = session.status;
       const hb = this.store.sessions.recordFocusHeartbeat(sessionId, nowIso(), true);
-      if (hb.deltaSec > 0 || hb.autoPaused) {
+      if (hb.deltaSec > 0 || hb.autoPaused || hb.session.status !== prevStatus) {
         this.broadcast(sessionId, {
           type: 'timer.tick',
           activeFocusSec: hb.activeFocusSec,

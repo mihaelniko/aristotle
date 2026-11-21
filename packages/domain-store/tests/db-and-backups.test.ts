@@ -193,6 +193,30 @@ describe('domain-store DB & backups', () => {
     db.close();
   });
 
+  it('never prunes unrelated .sqlite files or the live database when backupDir matches db directory', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aristotle-bak-safe-'));
+    tmpDirs.push(dir);
+    // Live DB path itself matches aristotle-*.sqlite inside backupDir!
+    const liveDbPath = path.join(dir, 'aristotle-0000-live.sqlite');
+    const unrelatedDbPath = path.join(dir, 'other-app.sqlite');
+    const plainDbPath = path.join(dir, 'aristotle.sqlite');
+    fs.writeFileSync(unrelatedDbPath, 'unrelated');
+    fs.writeFileSync(plainDbPath, 'plain');
+
+    const db = openAristotleDb(liveDbPath);
+    runRollingBackup(db, dir, 1, '2026-11-21-000001');
+    const res = runRollingBackup(db, dir, 1, '2026-11-21-000002');
+
+    expect(res.retainedCount).toBe(1);
+    expect(res.prunedFiles).toEqual([path.join(dir, 'aristotle-2026-11-21-000001.sqlite')]);
+    expect(fs.existsSync(liveDbPath)).toBe(true);
+    expect(fs.existsSync(unrelatedDbPath)).toBe(true);
+    expect(fs.existsSync(plainDbPath)).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'aristotle-2026-11-21-000002.sqlite'))).toBe(true);
+
+    db.close();
+  });
+
   it('generates RFC 4122 v4 UUIDs and ISO-8601 UTC timestamps in ids.ts', () => {
     const id1 = newId();
     const id2 = newId();

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SessionDossierSchema } from '@aristotle/shared';
+import { buildTutorSystemPrompt, SessionDossierSchema } from '@aristotle/shared';
 import { describe, expect, it } from 'vitest';
 import {
   AcpAntigravityAdapter,
@@ -9,6 +9,7 @@ import {
   buildSessionDossier,
   composeSessionPrimingPrompt,
   evaluateAcpPermissionRequest,
+  extractPermissionInputFromAcp,
   MockRuntimeAdapter,
   resolveAgyBinary,
   selectAcpPermissionOptionId,
@@ -52,7 +53,58 @@ describe('agent-runtime contracts and ACP isolation', () => {
       'HW3 Graph Traversal',
     ]);
     expect(dossier.openCourseContext.topCatchUpItems.length).toBe(2);
+    expect(dossier.linkedLectures).toEqual([
+      expect.objectContaining({
+        weekNumber: 3,
+        title: 'Breadth-First Search & Shortest Paths',
+      }),
+    ]);
     store.close();
+  });
+
+  it('populates linkedAssignment, linkedLectures, and linkedExam (including ExamPrepCoached without attempt) and surfaces UUIDs in buildTutorSystemPrompt', () => {
+    // 1. ExamPrepCoached without an exam attempt must still populate linkedExam
+    const coached = createSeededTestStore({
+      mode: 'ExamPrepCoached',
+      allowedAids: 'FormulaSheet',
+    });
+    const coachedDossier = buildSessionDossier(coached.store, coached.sessionId);
+    expect(coachedDossier.examLockContext).toBeUndefined();
+    expect(coachedDossier.linkedExam).toEqual({
+      id: coached.examId,
+      title: '2IL50 Midterm Exam',
+      kind: 'Midterm',
+      allowedAids: 'FormulaSheet',
+    });
+    expect(coachedDossier.linkedLectures).toEqual([
+      {
+        id: coached.lectureId,
+        weekNumber: 3,
+        title: 'Breadth-First Search & Shortest Paths',
+      },
+    ]);
+    const coachedPrompt = buildTutorSystemPrompt(coachedDossier);
+    expect(coachedPrompt).toContain(`exam_id="${coached.examId}"`);
+    expect(coachedPrompt).toContain(`lecture_id="${coached.lectureId}"`);
+    coached.store.close();
+
+    // 2. AssignmentCoach populates linkedAssignment with id, title, and hintTiers
+    const assignSeed = createSeededTestStore({ mode: 'AssignmentCoach' });
+    const hw = assignSeed.store.academic.listAssignments(assignSeed.courseId)[0]!;
+    assignSeed.store.academic.updateAssignmentHintTier(hw.id, 'Q1', 2);
+    assignSeed.store.sessions.updateSession(assignSeed.sessionId, {
+      linkedAssignmentId: hw.id,
+    });
+    const assignDossier = buildSessionDossier(assignSeed.store, assignSeed.sessionId);
+    expect(assignDossier.linkedAssignment).toEqual({
+      id: hw.id,
+      title: hw.title,
+      hintTiers: { Q1: 2 },
+    });
+    expect(Buffer.byteLength(JSON.stringify(assignDossier), 'utf8')).toBeLessThanOrEqual(12_288);
+    const assignPrompt = buildTutorSystemPrompt(assignDossier);
+    expect(assignPrompt).toContain(`assignment_id="${hw.id}"`);
+    assignSeed.store.close();
   });
 
   it('enforces allowedAids material filtering in ExamPrepTimedSimulation before and after submission', () => {
@@ -113,18 +165,40 @@ describe('agent-runtime contracts and ACP isolation', () => {
   });
 
   it('handles evaluateAcpPermissionRequest edge cases and rejects spoofing attempts', () => {
-    // Namespaced MCP tool identifiers scoped to aristotle + valid tool
+    // Namespaced MCP tool identifiers scoped to aristotle + valid tool (including single-underscore agy naming)
     expect(evaluateAcpPermissionRequest({ toolName: 'mcp__aristotle__get_session_dossier' })).toBe('allow');
+    expect(evaluateAcpPermissionRequest({ toolName: 'mcp_aristotle_read_slide_page' })).toBe('allow');
     expect(evaluateAcpPermissionRequest({ toolName: 'aristotle/read_slide_page' })).toBe('allow');
     expect(evaluateAcpPermissionRequest({ toolName: 'aristotle:log_aha_moment' })).toBe('allow');
 
     // Invalid tool name even under aristotle server -> deny
     expect(evaluateAcpPermissionRequest({ serverName: 'aristotle', toolName: 'run_command' })).toBe('deny');
     expect(evaluateAcpPermissionRequest({ toolName: 'mcp__aristotle__exec_shell' })).toBe('deny');
+    expect(evaluateAcpPermissionRequest({ toolName: 'mcp_aristotle_exec_shell' })).toBe('deny');
 
     // Valid tool name under wrong server -> deny
     expect(evaluateAcpPermissionRequest({ serverName: 'rogue', toolName: 'read_slide_page' })).toBe('deny');
     expect(evaluateAcpPermissionRequest({ toolName: 'mcp__other__read_slide_page' })).toBe('deny');
+    expect(evaluateAcpPermissionRequest({ toolName: 'mcp_other_read_slide_page' })).toBe('deny');
+
+    // Top-level params._meta server attribution in extractPermissionInputFromAcp
+    const fromTopLevelMeta = extractPermissionInputFromAcp({
+      sessionId: 's-1',
+      toolCall: { toolCallId: 'tc-meta-1', name: 'read_slide_page' },
+      options: [],
+      _meta: { mcpServer: 'aristotle' },
+    });
+    expect(fromTopLevelMeta.serverName).toBe('aristotle');
+    expect(evaluateAcpPermissionRequest(fromTopLevelMeta)).toBe('allow');
+
+    const fromTopLevelOther = extractPermissionInputFromAcp({
+      sessionId: 's-1',
+      toolCall: { toolCallId: 'tc-meta-2', name: 'read_slide_page' },
+      options: [],
+      _meta: { antigravity: { mcpServer: 'rogue' } },
+    });
+    expect(fromTopLevelOther.serverName).toBe('rogue');
+    expect(evaluateAcpPermissionRequest(fromTopLevelOther)).toBe('deny');
 
     // Spoofed title on a host tool -> deny
     expect(

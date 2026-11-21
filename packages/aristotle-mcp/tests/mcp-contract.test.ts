@@ -379,6 +379,36 @@ describe('aristotle-mcp contract and mode security', () => {
     expect(dossier.isError).toBe(false);
     expect((dossier.structured as Record<string, unknown>).sessionId).toBe(fx.sessionId);
     expect((dossier.structured as Record<string, unknown>).mode).toBe('LectureLearning');
+    expect((dossier.structured as Record<string, unknown>).linkedLectures).toEqual([
+      expect.objectContaining({ id: fx.lectureId, weekNumber: 1 }),
+    ]);
+
+    // AssignmentCoach dossier includes linkedAssignment with hintTiers
+    const fxAssign = await makeFixture({ mode: 'AssignmentCoach' });
+    fxAssign.store.academic.updateAssignmentHintTier(fxAssign.assignmentId, 'Ex 1', 1);
+    const assignDossier = await fxAssign.call('get_session_dossier', {});
+    expect(assignDossier.isError).toBe(false);
+    expect((assignDossier.structured as Record<string, unknown>).linkedAssignment).toEqual(
+      expect.objectContaining({
+        id: fxAssign.assignmentId,
+        hintTiers: { 'Ex 1': 1 },
+      })
+    );
+
+    // ExamPrepCoached dossier ALWAYS includes linkedExam even when no exam attempt is linked
+    const fxCoached = await makeFixture({ mode: 'ExamPrepCoached' });
+    fxCoached.store.sessions.updateSession(fxCoached.sessionId, { linkedAttemptId: null });
+    fxCoached.store.db.raw.prepare('DELETE FROM exam_attempts WHERE id = ?').run(fxCoached.attemptId!);
+    const coachedDossier = await fxCoached.call('get_session_dossier', {});
+    expect(coachedDossier.isError).toBe(false);
+    expect((coachedDossier.structured as Record<string, unknown>).examLockContext).toBeUndefined();
+    expect((coachedDossier.structured as Record<string, unknown>).linkedExam).toEqual(
+      expect.objectContaining({
+        id: fxCoached.examId,
+        kind: 'Final',
+        allowedAids: 'ClosedBook',
+      })
+    );
   });
 
   it('supports log_aha_moment, update_learner_profile, add_catchup_item, upsert_lecture_concepts, and finalize_session_wrapup', async () => {
@@ -510,6 +540,77 @@ describe('aristotle-mcp contract and mode security', () => {
     expect(crossCatchup.errorCode).toBe('ERR_CROSS_COURSE_DENIED');
 
     expect(fx.countAuditRows(undefined, false)).toBe(6);
+
+    // Cross-course entity IDs in propose_academic_update must be rejected
+    const otherMilestone = fx.store.academic.createDblMilestone({
+      courseId: fx.otherCourseId,
+      title: 'Other Course Sprint 1',
+    });
+
+    const crossPropExam = await fx.call('propose_academic_update', {
+      kind: 'Exam',
+      summary_text: 'Mutate other course exam',
+      payload: { exam_id: fx.otherExamId, title: 'Hijacked Exam' },
+    });
+    expect(crossPropExam.isError).toBe(true);
+    expect(crossPropExam.errorCode).toBe('ERR_CROSS_COURSE_DENIED');
+
+    const crossPropAssign = await fx.call('propose_academic_update', {
+      kind: 'Assignment',
+      summary_text: 'Mutate other course assignment',
+      payload: { assignmentId: fx.otherAssignmentId, title: 'Hijacked Assignment' },
+    });
+    expect(crossPropAssign.isError).toBe(true);
+    expect(crossPropAssign.errorCode).toBe('ERR_CROSS_COURSE_DENIED');
+
+    const crossPropLec = await fx.call('propose_academic_update', {
+      kind: 'LectureUpdate',
+      summary_text: 'Mutate other course lecture',
+      payload: { lecture_id: fx.otherLectureId, title: 'Hijacked Lecture' },
+    });
+    expect(crossPropLec.isError).toBe(true);
+    expect(crossPropLec.errorCode).toBe('ERR_CROSS_COURSE_DENIED');
+
+    const crossPropDbl = await fx.call('propose_academic_update', {
+      kind: 'DblMilestone',
+      summary_text: 'Mutate other course milestone',
+      payload: { milestone_id: otherMilestone.id, title: 'Hijacked Milestone' },
+    });
+    expect(crossPropDbl.isError).toBe(true);
+    expect(crossPropDbl.errorCode).toBe('ERR_CROSS_COURSE_DENIED');
+    expect(fx.countPendingProposals()).toBe(0);
+    expect(fx.countAuditRows('propose_academic_update', false)).toBe(4);
+  });
+
+  it('enforces ERR_SESSION_SCOPE_MISMATCH in record_exam_postmortem when attempt_id differs from active session attempt', async () => {
+    const fx = await makeFixture({
+      mode: 'ExamPrepTimedSimulation',
+      allowedAids: 'ClosedBook',
+      attemptSubmitted: true,
+    });
+
+    const secondAttempt = fx.store.academic.createExamAttempt({
+      examId: fx.examId!,
+      provenance: 'PastExam',
+      mode: 'TimedSimulation',
+      status: 'Submitted',
+      durationLimitSec: 3600,
+    });
+
+    const mismatch = await fx.call('record_exam_postmortem', {
+      attempt_id: secondAttempt.id,
+      score_obtained: 8,
+      score_max: 10,
+      graded_items: [
+        { question_ref: 'Q1', points_awarded: 8, points_possible: 10, feedback_md: 'Good.' },
+      ],
+      error_tags: [],
+    });
+
+    expect(mismatch.isError).toBe(true);
+    expect(mismatch.errorCode).toBe('ERR_SESSION_SCOPE_MISMATCH');
+    expect(fx.countAuditRows('record_exam_postmortem', false)).toBe(1);
+    expect(fx.store.academic.getExamAttempt(secondAttempt.id)?.status).toBe('Submitted');
   });
 
   it('enforces the exact 18x7 Mode x Tool permission matrix in checkToolPermission', () => {

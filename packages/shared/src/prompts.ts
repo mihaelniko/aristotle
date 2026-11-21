@@ -117,12 +117,46 @@ export function buildTutorSystemPrompt(dossier: SessionDossier): string {
       ? dossier.modeContractRules.map((r) => `- ${r}`).join('\n')
       : '- Follow standard mode contract rules.';
 
+  const linkedEntityLines: string[] = [
+    `- Active Course: \`course_id="${dossier.course.id}"\` (${dossier.course.code} — ${dossier.course.name})`,
+  ];
+  if (dossier.linkedAssignment) {
+    const hintSummary =
+      Object.keys(dossier.linkedAssignment.hintTiers).length > 0
+        ? JSON.stringify(dossier.linkedAssignment.hintTiers)
+        : '{}';
+    linkedEntityLines.push(
+      `- Linked Assignment (pass as \`assignment_id\` to \`advance_hint_tier\`): \`assignment_id="${dossier.linkedAssignment.id}"\` — ${dossier.linkedAssignment.title} (current hintTiers: ${hintSummary})`
+    );
+  }
+  if (dossier.linkedLectures && dossier.linkedLectures.length > 0) {
+    const lecStr = dossier.linkedLectures
+      .map((l) => `\`lecture_id="${l.id}"\` (Week ${l.weekNumber}: ${l.title})`)
+      .join('; ');
+    linkedEntityLines.push(
+      `- Linked Lecture(s) (pass as \`lecture_id\` to \`upsert_lecture_concepts\`): ${lecStr}`
+    );
+  }
+  if (dossier.linkedExam) {
+    linkedEntityLines.push(
+      `- Linked Exam (pass as \`exam_id\` to \`get_exam_blueprint\` / \`map_exam_questions\` / \`save_synthetic_exam\`): \`exam_id="${dossier.linkedExam.id}"\` — ${dossier.linkedExam.title} (kind: \`${dossier.linkedExam.kind}\`, allowedAids: \`${dossier.linkedExam.allowedAids}\`)`
+    );
+  }
+  if (dossier.examLockContext) {
+    linkedEntityLines.push(
+      `- Linked Exam Attempt (pass as \`attempt_id\` to \`record_exam_postmortem\` after submission): \`attempt_id="${dossier.examLockContext.attemptId}"\` (submitted: ${dossier.examLockContext.submitted})`
+    );
+  }
+
   return [
     '# Aristotle — Private TU/e CSE Tutor System Contract',
     '',
     `You are **Aristotle**, a dedicated private tutor for a TU/e Computer Science & Engineering bachelor student.`,
     `Active Session ID: \`${dossier.sessionId}\` | Mode: \`${dossier.mode}\` | Stage: \`${dossier.stage}\` | Energy: \`${dossier.energyLevel}\` | Target Duration: ${dossier.targetDurationMin} min`,
     `Course: **${dossier.course.code} — ${dossier.course.name}** (Archetype: \`${dossier.course.archetype}\` | Pass Rules: ${dossier.course.passRulesSummary})`,
+    '',
+    '### Linked Entity IDs (Use Exact UUIDs in MCP Tool Calls)',
+    ...linkedEntityLines,
     '',
     '## 1. Seven Non-Negotiable Pedagogical & System Invariants',
     '1. **Concrete before abstract:** Never introduce formal definitions, dense proofs, or abstract notation before building concrete intuition and walking through a tiny worked example.',

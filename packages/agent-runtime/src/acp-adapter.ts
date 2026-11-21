@@ -47,6 +47,7 @@ const STRIPPED_AGY_ENV_KEYS = [
 
 const SCOPED_ARISTOTLE_TOOL_PATTERNS = [
   /^mcp__aristotle__([a-z0-9_]+)$/i,
+  /^mcp_aristotle_([a-z0-9_]+)$/i,
   /^aristotle\/([a-z0-9_]+)$/i,
   /^aristotle:([a-z0-9_]+)$/i,
   /^aristotle\.([a-z0-9_]+)$/i,
@@ -203,36 +204,42 @@ export function selectAcpPermissionOptionId(
   return null;
 }
 
-function extractPermissionInputFromAcp(
+function extractServerNameFromMeta(meta: unknown): string | undefined {
+  if (!meta || typeof meta !== 'object') {
+    return undefined;
+  }
+  const record = meta as Record<string, unknown>;
+  const directServer = record.serverName ?? record.mcpServer ?? record.server;
+  if (typeof directServer === 'string' && directServer.trim().length > 0) {
+    return directServer.trim();
+  }
+  const mcpMeta = record.mcp;
+  if (mcpMeta && typeof mcpMeta === 'object') {
+    const nested =
+      (mcpMeta as Record<string, unknown>).serverName ??
+      (mcpMeta as Record<string, unknown>).server;
+    if (typeof nested === 'string' && nested.trim().length > 0) {
+      return nested.trim();
+    }
+  }
+  const agyMeta = record.antigravity;
+  if (agyMeta && typeof agyMeta === 'object') {
+    const nested =
+      (agyMeta as Record<string, unknown>).mcpServer ??
+      (agyMeta as Record<string, unknown>).serverName;
+    if (typeof nested === 'string' && nested.trim().length > 0) {
+      return nested.trim();
+    }
+  }
+  return undefined;
+}
+
+export function extractPermissionInputFromAcp(
   params: RequestPermissionRequest
 ): AcpPermissionRequestInput {
   const tc = params.toolCall;
-  const meta = tc._meta ?? undefined;
-  let serverName: string | undefined;
-
-  if (meta && typeof meta === 'object') {
-    const directServer = meta.serverName ?? meta.mcpServer ?? meta.server;
-    if (typeof directServer === 'string' && directServer.trim().length > 0) {
-      serverName = directServer.trim();
-    } else {
-      const mcpMeta = meta.mcp;
-      if (mcpMeta && typeof mcpMeta === 'object') {
-        const nested = (mcpMeta as Record<string, unknown>).serverName ??
-          (mcpMeta as Record<string, unknown>).server;
-        if (typeof nested === 'string' && nested.trim().length > 0) {
-          serverName = nested.trim();
-        }
-      }
-      const agyMeta = meta.antigravity;
-      if (!serverName && agyMeta && typeof agyMeta === 'object') {
-        const nested = (agyMeta as Record<string, unknown>).mcpServer ??
-          (agyMeta as Record<string, unknown>).serverName;
-        if (typeof nested === 'string' && nested.trim().length > 0) {
-          serverName = nested.trim();
-        }
-      }
-    }
-  }
+  const serverName =
+    extractServerNameFromMeta(tc._meta) ?? extractServerNameFromMeta(params._meta);
 
   return {
     serverName,

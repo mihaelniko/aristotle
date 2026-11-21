@@ -885,6 +885,25 @@ export function createSessionRepo(db: AristotleDb, deps: SessionRepoDeps): Sessi
       );
 
       if (increment.autoPaused) {
+        if (activeInteraction) {
+          // Discard unpolled idle gap, refresh last_activity_at, and keep session Active
+          db.raw
+            .prepare(
+              `UPDATE study_sessions SET
+                status = 'Active', paused_at = NULL, last_activity_at = ?, updated_at = ?
+              WHERE id = ?`
+            )
+            .run(nowIsoStr, nowIsoStr, sessionId);
+
+          const activeSession = getSession(sessionId)!;
+          return {
+            session: activeSession,
+            deltaSec: 0,
+            autoPaused: false,
+            activeFocusSec: activeSession.activeFocusSec,
+          };
+        }
+
         db.raw
           .prepare(
             `UPDATE study_sessions SET
@@ -1136,7 +1155,14 @@ export function createSessionRepo(db: AristotleDb, deps: SessionRepoDeps): Sessi
     proposal: SessionProposal,
     payload: Record<string, unknown>
   ): string | null {
-    const courseId = asString(pickField(payload, 'courseId', 'course_id')) ?? proposal.courseId;
+    const payloadCourseId = asString(pickField(payload, 'courseId', 'course_id'));
+    if (payloadCourseId !== undefined && payloadCourseId !== proposal.courseId) {
+      throw new SessionDomainError(
+        'ERR_CROSS_COURSE_DENIED',
+        `Proposal payload course '${payloadCourseId}' does not match proposal course '${proposal.courseId}'.`
+      );
+    }
+    const courseId = proposal.courseId;
 
     switch (proposal.kind) {
       case 'Exam': {
@@ -1154,19 +1180,28 @@ export function createSessionRepo(db: AristotleDb, deps: SessionRepoDeps): Sessi
         const passThreshold = asNumber(pickField(payload, 'passThreshold', 'pass_threshold'));
         const rampUpLeadDays = asNumber(pickField(payload, 'rampUpLeadDays', 'ramp_up_lead_days'));
 
-        if (examId && deps.academic.getExam(examId)) {
-          const updated = deps.academic.updateExam(examId, {
-            kind,
-            title,
-            ...(examAt ? { examAt } : {}),
-            ...(durationMinutes !== undefined ? { durationMinutes } : {}),
-            ...(allowedAids ? { allowedAids } : {}),
-            ...(formatTags ? { formatTags } : {}),
-            ...(passThreshold !== undefined ? { passThreshold } : {}),
-            ...(rampUpLeadDays !== undefined ? { rampUpLeadDays } : {}),
-            manualOverride: true,
-          });
-          return updated?.id ?? examId;
+        if (examId) {
+          const existingExam = deps.academic.getExam(examId);
+          if (existingExam) {
+            if (existingExam.courseId !== courseId) {
+              throw new SessionDomainError(
+                'ERR_CROSS_COURSE_DENIED',
+                `Exam '${examId}' belongs to a different course than proposal course '${courseId}'.`
+              );
+            }
+            const updated = deps.academic.updateExam(examId, {
+              kind,
+              title,
+              ...(examAt ? { examAt } : {}),
+              ...(durationMinutes !== undefined ? { durationMinutes } : {}),
+              ...(allowedAids ? { allowedAids } : {}),
+              ...(formatTags ? { formatTags } : {}),
+              ...(passThreshold !== undefined ? { passThreshold } : {}),
+              ...(rampUpLeadDays !== undefined ? { rampUpLeadDays } : {}),
+              manualOverride: true,
+            });
+            return updated?.id ?? examId;
+          }
         }
 
         const created = deps.academic.createExam({
@@ -1195,17 +1230,26 @@ export function createSessionRepo(db: AristotleDb, deps: SessionRepoDeps): Sessi
         const status = asString(pickField(payload, 'status')) as AssignmentStatus | undefined;
         const notes = asString(pickField(payload, 'notes'));
 
-        if (assignmentId && deps.academic.getAssignment(assignmentId)) {
-          const updated = deps.academic.updateAssignment(assignmentId, {
-            title,
-            ...(dueAt !== undefined ? { dueAt } : {}),
-            ...(weightPct !== undefined ? { weightPct } : {}),
-            ...(platform ? { platform } : {}),
-            ...(status ? { status } : {}),
-            ...(notes !== undefined ? { notes } : {}),
-            manualOverride: true,
-          });
-          return updated?.id ?? assignmentId;
+        if (assignmentId) {
+          const existingAssignment = deps.academic.getAssignment(assignmentId);
+          if (existingAssignment) {
+            if (existingAssignment.courseId !== courseId) {
+              throw new SessionDomainError(
+                'ERR_CROSS_COURSE_DENIED',
+                `Assignment '${assignmentId}' belongs to a different course than proposal course '${courseId}'.`
+              );
+            }
+            const updated = deps.academic.updateAssignment(assignmentId, {
+              title,
+              ...(dueAt !== undefined ? { dueAt } : {}),
+              ...(weightPct !== undefined ? { weightPct } : {}),
+              ...(platform ? { platform } : {}),
+              ...(status ? { status } : {}),
+              ...(notes !== undefined ? { notes } : {}),
+              manualOverride: true,
+            });
+            return updated?.id ?? assignmentId;
+          }
         }
 
         const created = deps.academic.createAssignment({
@@ -1231,18 +1275,27 @@ export function createSessionRepo(db: AristotleDb, deps: SessionRepoDeps): Sessi
         const slideEndPage = asNumber(pickField(payload, 'slideEndPage', 'slide_end_page'));
         const notes = asString(pickField(payload, 'notes'));
 
-        if (lectureId && deps.academic.getLecture(lectureId)) {
-          const updated = deps.academic.updateLecture(lectureId, {
-            ...(weekNumber !== undefined ? { weekNumber } : {}),
-            ...(scheduledAt !== undefined ? { scheduledAt } : {}),
-            ...(title !== undefined ? { title } : {}),
-            ...(status ? { status } : {}),
-            ...(slideStartPage !== undefined ? { slideStartPage } : {}),
-            ...(slideEndPage !== undefined ? { slideEndPage } : {}),
-            ...(notes !== undefined ? { notes } : {}),
-            manualOverride: true,
-          });
-          return updated?.id ?? lectureId;
+        if (lectureId) {
+          const existingLecture = deps.academic.getLecture(lectureId);
+          if (existingLecture) {
+            if (existingLecture.courseId !== courseId) {
+              throw new SessionDomainError(
+                'ERR_CROSS_COURSE_DENIED',
+                `Lecture '${lectureId}' belongs to a different course than proposal course '${courseId}'.`
+              );
+            }
+            const updated = deps.academic.updateLecture(lectureId, {
+              ...(weekNumber !== undefined ? { weekNumber } : {}),
+              ...(scheduledAt !== undefined ? { scheduledAt } : {}),
+              ...(title !== undefined ? { title } : {}),
+              ...(status ? { status } : {}),
+              ...(slideStartPage !== undefined ? { slideStartPage } : {}),
+              ...(slideEndPage !== undefined ? { slideEndPage } : {}),
+              ...(notes !== undefined ? { notes } : {}),
+              manualOverride: true,
+            });
+            return updated?.id ?? lectureId;
+          }
         }
 
         const created = deps.academic.createLecture({
@@ -1272,16 +1325,25 @@ export function createSessionRepo(db: AristotleDb, deps: SessionRepoDeps): Sessi
           pickField(payload, 'meetingPrepNotes', 'meeting_prep_notes')
         );
 
-        if (milestoneId && deps.academic.getDblMilestone(milestoneId)) {
-          const updated = deps.academic.updateDblMilestone(milestoneId, {
-            title,
-            ...(dueAt !== undefined ? { dueAt } : {}),
-            ...(ownedDeliverables ? { ownedDeliverables } : {}),
-            ...(teamBlockers ? { teamBlockers } : {}),
-            ...(status ? { status } : {}),
-            ...(meetingPrepNotes !== undefined ? { meetingPrepNotes } : {}),
-          });
-          return updated?.id ?? milestoneId;
+        if (milestoneId) {
+          const existingMilestone = deps.academic.getDblMilestone(milestoneId);
+          if (existingMilestone) {
+            if (existingMilestone.courseId !== courseId) {
+              throw new SessionDomainError(
+                'ERR_CROSS_COURSE_DENIED',
+                `DBL milestone '${milestoneId}' belongs to a different course than proposal course '${courseId}'.`
+              );
+            }
+            const updated = deps.academic.updateDblMilestone(milestoneId, {
+              title,
+              ...(dueAt !== undefined ? { dueAt } : {}),
+              ...(ownedDeliverables ? { ownedDeliverables } : {}),
+              ...(teamBlockers ? { teamBlockers } : {}),
+              ...(status ? { status } : {}),
+              ...(meetingPrepNotes !== undefined ? { meetingPrepNotes } : {}),
+            });
+            return updated?.id ?? milestoneId;
+          }
         }
 
         const created = deps.academic.createDblMilestone({

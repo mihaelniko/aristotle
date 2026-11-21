@@ -404,6 +404,22 @@ export interface CourseFormModalProps {
   errorMessage?: string | null;
 }
 
+function createUniqueComponentId(existing: ReadonlyArray<GradingComponent>): string {
+  const existingIds = new Set(existing.map((c) => c.id));
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    let candidate = `comp-${crypto.randomUUID()}`;
+    while (existingIds.has(candidate)) {
+      candidate = `comp-${crypto.randomUUID()}`;
+    }
+    return candidate;
+  }
+  let counter = existing.length + 1;
+  while (existingIds.has(`comp-${counter}`)) {
+    counter += 1;
+  }
+  return `comp-${counter}`;
+}
+
 export function CourseFormModal({
   open,
   quartiles,
@@ -484,10 +500,15 @@ export function CourseFormModal({
   const totalWeight = components.reduce((sum, c) => sum + (Number.isFinite(c.weightPct) ? c.weightPct : 0), 0);
 
   const handleAddComponent = () => {
-    const id = `comp-${components.length + 1}`;
     setComponents((prev) => [
       ...prev,
-      { id, name: 'Midterm / Lab', category: 'Midterm', weightPct: 20, dropLowestK: 0 },
+      {
+        id: createUniqueComponentId(prev),
+        name: 'Midterm / Lab',
+        category: 'Midterm',
+        weightPct: 20,
+        dropLowestK: 0,
+      },
     ]);
   };
 
@@ -537,15 +558,31 @@ export function CourseFormModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!quartileId || !code.trim() || !name.trim()) return;
+    const usedIds = new Set<string>();
     const sanitizedComponents = components
       .filter((c) => c.name.trim().length > 0)
-      .map((c, idx) => ({
-        id: c.id.trim() || `comp-${idx + 1}`,
-        name: c.name.trim(),
-        category: c.category,
-        weightPct: Math.min(100, Math.max(0, Number(c.weightPct) || 0)),
-        dropLowestK: Math.max(0, Math.floor(Number(c.dropLowestK) || 0)),
-      }));
+      .map((c) => {
+        let id = c.id.trim();
+        if (!id || usedIds.has(id)) {
+          id = createUniqueComponentId(
+            Array.from(usedIds).map((existingId) => ({
+              id: existingId,
+              name: '',
+              category: 'Midterm',
+              weightPct: 0,
+              dropLowestK: 0,
+            }))
+          );
+        }
+        usedIds.add(id);
+        return {
+          id,
+          name: c.name.trim(),
+          category: c.category,
+          weightPct: Math.min(100, Math.max(0, Number(c.weightPct) || 0)),
+          dropLowestK: Math.max(0, Math.floor(Number(c.dropLowestK) || 0)),
+        };
+      });
     const validIds = new Set(sanitizedComponents.map((c) => c.id));
     const sanitizedThresholds = passThresholds
       .filter((t) => t.scope === 'overall' || (t.componentId && validIds.has(t.componentId)))

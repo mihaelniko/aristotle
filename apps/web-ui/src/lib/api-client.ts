@@ -61,7 +61,7 @@ export interface HealthResponse {
 export interface BackupRunResponse {
   backupPath: string;
   retainedCount: number;
-  prunedPaths: string[];
+  prunedFiles: string[];
   backups: Array<{
     filename: string;
     path: string;

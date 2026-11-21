@@ -11,6 +11,7 @@ export interface BackupResult {
 }
 
 const SAFE_LABEL_REGEX = /^[A-Za-z0-9_-]+$/;
+const BACKUP_FILE_REGEX = /^aristotle-.*\.sqlite$/;
 
 function defaultTimestampLabel(createdAtIso: string): string {
   return createdAtIso.replace(/[:.]/g, '-');
@@ -61,9 +62,19 @@ export function runRollingBackup(
   const escapedBackupPath = backupPath.replace(/'/g, "''");
   db.raw.exec(`VACUUM INTO '${escapedBackupPath}';`);
 
+  const resolvedLiveDbPath = db.dbPath !== ':memory:' ? path.resolve(db.dbPath) : null;
+
   const allBackups = fs
     .readdirSync(resolvedBackupDir)
-    .filter((f) => f.endsWith('.sqlite'))
+    .filter((name) => {
+      if (!BACKUP_FILE_REGEX.test(name)) {
+        return false;
+      }
+      if (resolvedLiveDbPath && path.resolve(resolvedBackupDir, name) === resolvedLiveDbPath) {
+        return false;
+      }
+      return true;
+    })
     .sort();
 
   const prunedFiles: string[] = [];

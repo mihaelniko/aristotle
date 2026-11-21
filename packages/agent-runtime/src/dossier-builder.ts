@@ -184,6 +184,24 @@ function trimDossierToBudget(dossier: SessionDossier, maxBytes: number): Session
   dossier.openCourseContext.topCatchUpItems = dossier.openCourseContext.topCatchUpItems
     .slice(0, 5)
     .map((c) => ({ ...c, description: truncateText(c.description, 100) }));
+  if (dossier.linkedAssignment) {
+    dossier.linkedAssignment = {
+      ...dossier.linkedAssignment,
+      title: truncateText(dossier.linkedAssignment.title, 100) || 'Assignment',
+    };
+  }
+  if (dossier.linkedExam) {
+    dossier.linkedExam = {
+      ...dossier.linkedExam,
+      title: truncateText(dossier.linkedExam.title, 100) || 'Exam',
+    };
+  }
+  if (dossier.linkedLectures) {
+    dossier.linkedLectures = dossier.linkedLectures.slice(0, 12).map((lec) => ({
+      ...lec,
+      title: truncateText(lec.title, 80) || 'Lecture',
+    }));
+  }
 
   if (utf8ByteLength(dossier) <= maxBytes) {
     return dossier;
@@ -280,10 +298,33 @@ function trimDossierToBudget(dossier: SessionDossier, maxBytes: number): Session
     }
   }
 
-  // Final scalar safety clamp
+  // Final scalar safety clamp (keep linked entity IDs intact while trimming excess metadata)
   if (utf8ByteLength(dossier) > maxBytes) {
     dossier.course.name = truncateText(dossier.course.name, 48) || dossier.course.code;
     dossier.course.passRulesSummary = truncateText(dossier.course.passRulesSummary, 64);
+    if (dossier.linkedAssignment) {
+      const tierEntries = Object.entries(dossier.linkedAssignment.hintTiers).slice(0, 10);
+      dossier.linkedAssignment = {
+        id: dossier.linkedAssignment.id,
+        title: truncateText(dossier.linkedAssignment.title, 48) || 'Assignment',
+        hintTiers: Object.fromEntries(tierEntries),
+      };
+    }
+    if (dossier.linkedExam) {
+      dossier.linkedExam = {
+        ...dossier.linkedExam,
+        title: truncateText(dossier.linkedExam.title, 48) || 'Exam',
+      };
+    }
+    if (dossier.linkedLectures) {
+      dossier.linkedLectures = dossier.linkedLectures.map((lec) => ({
+        ...lec,
+        title: truncateText(lec.title, 32) || 'Lecture',
+      }));
+      while (utf8ByteLength(dossier) > maxBytes && dossier.linkedLectures.length > 1) {
+        dossier.linkedLectures.pop();
+      }
+    }
   }
 
   return dossier;
@@ -466,6 +507,37 @@ export function buildSessionDossier(
       ? snapshotRules
       : defaultModeContractRules(session.mode, { allowedAids, submitted: attemptSubmitted });
 
+  const assignment = session.linkedAssignmentId
+    ? store.academic.getAssignment(session.linkedAssignmentId)
+    : null;
+  const linkedAssignment: SessionDossier['linkedAssignment'] = assignment
+    ? {
+        id: assignment.id,
+        title: assignment.title,
+        hintTiers: { ...assignment.hintTiers },
+      }
+    : undefined;
+
+  const resolvedLinkedLectures = session.linkedLectureIds
+    .map((lectureId) => store.academic.getLecture(lectureId))
+    .filter((lec): lec is NonNullable<typeof lec> => Boolean(lec))
+    .map((lec) => ({
+      id: lec.id,
+      weekNumber: lec.weekNumber,
+      title: lec.title,
+    }));
+  const linkedLectures: SessionDossier['linkedLectures'] =
+    resolvedLinkedLectures.length > 0 ? resolvedLinkedLectures : undefined;
+
+  const linkedExam: SessionDossier['linkedExam'] = exam
+    ? {
+        id: exam.id,
+        title: exam.title,
+        kind: exam.kind,
+        allowedAids: exam.allowedAids,
+      }
+    : undefined;
+
   const examLockContext: SessionDossier['examLockContext'] =
     exam && attempt
       ? {
@@ -516,6 +588,9 @@ export function buildSessionDossier(
       upcomingDeadlines14d,
       topCatchUpItems,
     },
+    ...(linkedAssignment ? { linkedAssignment } : {}),
+    ...(linkedLectures ? { linkedLectures } : {}),
+    ...(linkedExam ? { linkedExam } : {}),
     ...(examLockContext ? { examLockContext } : {}),
   };
 

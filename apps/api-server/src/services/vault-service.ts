@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { unzipSync } from 'fflate';
+import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate';
 
 export const MAX_VAULT_FILE_BYTES = 100 * 1024 * 1024; // 100 MiB
 export const MAX_ZIP_ENTRY_COUNT = 200;
@@ -293,49 +293,157 @@ export class VaultService {
         ? rawZip
         : new Uint8Array(rawZip.buffer, rawZip.byteOffset, rawZip.byteLength);
 
+    // Basic ZIP signature check (local file header PK\x03\x04 or empty archive EOCD PK\x05\x06)
+    if (
+      u8.byteLength < 4 ||
+      u8[0] !== 0x50 ||
+      u8[1] !== 0x4b ||
+      !((u8[2] === 0x03 && u8[3] === 0x04) || (u8[2] === 0x05 && u8[3] === 0x06))
+    ) {
+      throw new VaultServiceError('ERR_INVALID_ZIP', 'Input is not a valid ZIP archive.');
+    }
+
+    const entriesToStore: Array<{ originalFilename: string; bytes: Buffer }> = [];
     let candidateCount = 0;
-    let declaredTotalBytes = 0;
+    let actualTotalBytes = 0;
+    let activeEntries = 0;
+    let fatalError: VaultServiceError | null = null;
 
-    let extracted: Record<string, Uint8Array>;
+    const fail = (err: VaultServiceError): never => {
+      if (!fatalError) {
+        fatalError = err;
+      }
+      throw fatalError;
+    };
+
+    const unzipper = new Unzip((file) => {
+      if (fatalError) {
+        return;
+      }
+
+      try {
+        assertSafeRelativeEntryPath(file.name);
+      } catch (err) {
+        fail(
+          err instanceof VaultServiceError
+            ? err
+            : new VaultServiceError('ERR_ZIP_SLIP', String(err))
+        );
+      }
+
+      if (file.name.endsWith('/') || file.name.endsWith('\\')) {
+        return;
+      }
+      if (isMacOsMetadataEntry(file.name)) {
+        return;
+      }
+
+      const baseName = path.posix.basename(file.name.replace(/\\/g, '/'));
+      if (!baseName || baseName === '.' || baseName === '..') {
+        fail(new VaultServiceError('ERR_ZIP_SLIP', `Invalid basename in ZIP entry '${file.name}'.`));
+      }
+
+      candidateCount += 1;
+      if (candidateCount > maxEntries) {
+        fail(
+          new VaultServiceError(
+            'ERR_ZIP_BOMB',
+            `ZIP archive contains more than the maximum allowed ${maxEntries} files.`
+          )
+        );
+      }
+
+      if (typeof file.originalSize === 'number' && file.originalSize > this.maxFileBytes) {
+        fail(
+          new VaultServiceError(
+            'ERR_ZIP_BOMB',
+            `ZIP entry '${file.name}' declares ${file.originalSize} bytes, exceeding maximum limit of ${this.maxFileBytes} bytes.`
+          )
+        );
+      }
+
+      activeEntries += 1;
+      let entryActualBytes = 0;
+      const chunks: Buffer[] = [];
+
+      file.ondata = (err, chunk, final) => {
+        if (fatalError) {
+          return;
+        }
+        if (err) {
+          chunks.length = 0;
+          file.terminate();
+          fail(
+            new VaultServiceError(
+              'ERR_INVALID_ZIP',
+              `Failed to decompress ZIP entry '${file.name}': ${err.message}`
+            )
+          );
+        }
+
+        if (chunk && chunk.byteLength > 0) {
+          entryActualBytes += chunk.byteLength;
+          actualTotalBytes += chunk.byteLength;
+
+          if (entryActualBytes > this.maxFileBytes) {
+            chunks.length = 0;
+            file.terminate();
+            fail(
+              new VaultServiceError(
+                'ERR_ZIP_BOMB',
+                `Decompressed ZIP entry '${file.name}' exceeded maximum limit of ${this.maxFileBytes} bytes.`
+              )
+            );
+          }
+
+          if (actualTotalBytes > maxTotalBytes) {
+            chunks.length = 0;
+            file.terminate();
+            fail(
+              new VaultServiceError(
+                'ERR_ZIP_BOMB',
+                `Total decompressed ZIP size exceeded maximum limit of ${maxTotalBytes} bytes.`
+              )
+            );
+          }
+
+          // Copy inflated slice because streaming inflate may reuse internal buffers
+          chunks.push(Buffer.from(chunk));
+        }
+
+        if (final) {
+          activeEntries -= 1;
+          entriesToStore.push({
+            originalFilename: baseName,
+            bytes: Buffer.concat(chunks),
+          });
+          chunks.length = 0;
+        }
+      };
+
+      file.start();
+    });
+
+    unzipper.register(UnzipPassThrough);
+    unzipper.register(UnzipInflate);
+
+    const CHUNK_SIZE = 64 * 1024;
     try {
-      extracted = unzipSync(u8, {
-        filter: (file) => {
-          assertSafeRelativeEntryPath(file.name);
-
-          if (file.name.endsWith('/') || file.name.endsWith('\\')) {
-            return false;
-          }
-          if (isMacOsMetadataEntry(file.name)) {
-            return false;
-          }
-
-          candidateCount += 1;
-          if (candidateCount > maxEntries) {
-            throw new VaultServiceError(
-              'ERR_ZIP_BOMB',
-              `ZIP archive contains more than the maximum allowed ${maxEntries} files.`
-            );
-          }
-
-          if (file.originalSize > this.maxFileBytes) {
-            throw new VaultServiceError(
-              'ERR_FILE_TOO_LARGE',
-              `ZIP entry '${file.name}' (${file.originalSize} bytes) exceeds maximum limit of ${this.maxFileBytes} bytes.`
-            );
-          }
-
-          declaredTotalBytes += file.originalSize;
-          if (declaredTotalBytes > maxTotalBytes) {
-            throw new VaultServiceError(
-              'ERR_FILE_TOO_LARGE',
-              `Total uncompressed ZIP size (${declaredTotalBytes} bytes) exceeds maximum limit of ${maxTotalBytes} bytes.`
-            );
-          }
-
-          return true;
-        },
-      });
+      for (let offset = 0; offset < u8.byteLength; offset += CHUNK_SIZE) {
+        if (fatalError) {
+          break;
+        }
+        const end = Math.min(u8.byteLength, offset + CHUNK_SIZE);
+        const isFinal = end >= u8.byteLength;
+        unzipper.push(u8.subarray(offset, end), isFinal);
+      }
+      if (u8.byteLength === 0) {
+        unzipper.push(u8, true);
+      }
     } catch (err) {
+      if (fatalError) {
+        throw fatalError;
+      }
       if (err instanceof VaultServiceError) {
         throw err;
       }
@@ -345,40 +453,12 @@ export class VaultService {
       );
     }
 
-    // Second pass: validate actual decompressed bytes and paths before writing any file to disk
-    const entriesToStore: Array<{ originalFilename: string; bytes: Buffer }> = [];
-    let actualTotalBytes = 0;
+    if (fatalError) {
+      throw fatalError;
+    }
 
-    for (const [entryName, entryBytes] of Object.entries(extracted)) {
-      assertSafeRelativeEntryPath(entryName);
-      if (entryName.endsWith('/') || entryName.endsWith('\\') || isMacOsMetadataEntry(entryName)) {
-        continue;
-      }
-
-      if (entryBytes.byteLength > this.maxFileBytes) {
-        throw new VaultServiceError(
-          'ERR_FILE_TOO_LARGE',
-          `Decompressed ZIP entry '${entryName}' (${entryBytes.byteLength} bytes) exceeds ${this.maxFileBytes} bytes.`
-        );
-      }
-
-      actualTotalBytes += entryBytes.byteLength;
-      if (actualTotalBytes > maxTotalBytes) {
-        throw new VaultServiceError(
-          'ERR_FILE_TOO_LARGE',
-          `Total decompressed ZIP size (${actualTotalBytes} bytes) exceeds ${maxTotalBytes} bytes.`
-        );
-      }
-
-      const baseName = path.posix.basename(entryName.replace(/\\/g, '/'));
-      if (!baseName || baseName === '.' || baseName === '..') {
-        throw new VaultServiceError('ERR_ZIP_SLIP', `Invalid basename in ZIP entry '${entryName}'.`);
-      }
-
-      entriesToStore.push({
-        originalFilename: baseName,
-        bytes: Buffer.from(entryBytes),
-      });
+    if (activeEntries > 0) {
+      throw new VaultServiceError('ERR_INVALID_ZIP', 'Truncated or incomplete ZIP archive.');
     }
 
     const storedFiles: StoredFileMeta[] = [];

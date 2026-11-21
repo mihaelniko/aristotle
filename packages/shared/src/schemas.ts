@@ -5,6 +5,7 @@ import {
   AssessmentCategorySchema,
   CourseArchetypeSchema,
   EnergyLevelSchema,
+  ExamKindSchema,
   MasteryCheckMethodSchema,
   MasteryCheckOutcomeSchema,
   MasteryStateSchema,
@@ -133,6 +134,30 @@ export type DossierOpenCourseContext = z.infer<
   typeof DossierOpenCourseContextSchema
 >;
 
+export const DossierLinkedAssignmentSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  hintTiers: z.record(z.string(), z.number()),
+});
+export type DossierLinkedAssignment = z.infer<
+  typeof DossierLinkedAssignmentSchema
+>;
+
+export const DossierLinkedLectureSchema = z.object({
+  id: z.string().min(1),
+  weekNumber: z.number().int().min(1),
+  title: z.string().min(1),
+});
+export type DossierLinkedLecture = z.infer<typeof DossierLinkedLectureSchema>;
+
+export const DossierLinkedExamSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  kind: ExamKindSchema,
+  allowedAids: AllowedAidsSchema,
+});
+export type DossierLinkedExam = z.infer<typeof DossierLinkedExamSchema>;
+
 export const DossierExamLockContextSchema = z.object({
   examId: z.string().min(1),
   attemptId: z.string().min(1),
@@ -159,6 +184,9 @@ export const SessionDossierSchema = z.object({
   prerequisiteSnapshots: z.array(DossierPrerequisiteSnapshotSchema),
   dueColdRecalls: z.array(DossierDueColdRecallSchema),
   openCourseContext: DossierOpenCourseContextSchema,
+  linkedAssignment: DossierLinkedAssignmentSchema.optional(),
+  linkedLectures: z.array(DossierLinkedLectureSchema).optional(),
+  linkedExam: DossierLinkedExamSchema.optional(),
   examLockContext: DossierExamLockContextSchema.optional(),
 });
 export type SessionDossier = z.infer<typeof SessionDossierSchema>;

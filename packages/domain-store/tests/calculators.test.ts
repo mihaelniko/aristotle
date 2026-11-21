@@ -477,6 +477,24 @@ describe('deterministic calculators', () => {
 
       const nonPositive = computeActiveFocusIncrement(t0, t0 - 1_000, 300, false);
       expect(nonPositive).toEqual({ deltaSec: 0, autoPaused: false });
+
+      // Non-finite timestamps or timeout must safely return 0 delta without NaN
+      expect(computeActiveFocusIncrement(Number.NaN, t0, 300, false)).toEqual({
+        deltaSec: 0,
+        autoPaused: false,
+      });
+      expect(computeActiveFocusIncrement(t0, Number.NaN, 300, false)).toEqual({
+        deltaSec: 0,
+        autoPaused: false,
+      });
+      expect(computeActiveFocusIncrement(t0, Number.POSITIVE_INFINITY, 300, false)).toEqual({
+        deltaSec: 0,
+        autoPaused: false,
+      });
+      expect(computeActiveFocusIncrement(t0, t0 + 15_000, Number.NaN, false)).toEqual({
+        deltaSec: 0,
+        autoPaused: false,
+      });
     });
   });
 
