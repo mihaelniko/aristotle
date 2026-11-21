@@ -53,10 +53,10 @@ Observed directly on `fedora` (`Linux 7.3.3-200.fc44.x86_64`, KDE Plasma Desktop
 | Bubblewrap | **Ready** | `/usr/bin/bwrap` (`0.12.0`, verified `--unshare-net --unshare-pid`) | Phase 2 jailed `code-sandbox` |
 | Resource Limits | **Ready** | `/usr/bin/prlimit`, `/usr/bin/timeout` | Sandbox CPU/RAM/wall-time/nproc limits |
 | C/C++ Compilers | **Ready** | `/usr/bin/gcc`, `/usr/bin/g++` | Phase 2 C/C++ sandbox runners |
-| Java Runtime | **Partial** | `/usr/bin/java` present; **`javac` MISSING** | Phase 2 Java sandbox runner (optional preflight below) |
+| Java Runtime | **Partial** | `/usr/bin/java` (`OpenJDK 25.0.5`) present; **`javac` MISSING** | Phase 2 Java sandbox runner (`java-25-openjdk-devel` available in Fedora 44 updates) |
 | Desktop Notifier | **Ready** | `/usr/bin/notify-send` | Phase 3 KDE Plasma desktop notifications |
 | System Keyring | **Ready** | `/usr/bin/ksecretd` + `/usr/bin/kwalletd6` active | Native Linux Secret Service storage for `agy` OAuth tokens |
-| Antigravity CLI | **Action Required** | **`agy` MISSING from `$PATH`** | Primary AI runtime (`agy acp`) — install in Preflight below |
+| Antigravity CLI | **Installed (Needs Sign-In)** | `/home/mihael/.local/bin/agy` (`1.5.14`), verified `agy acp` `initialize` (`protocolVersion: 1`, `promptCapabilities.image: true`, `sessionCapabilities.resume/close`, `_meta.antigravity.systemPrompt.append: true`, `--process-per-session`, `--disable-telemetry`) | Primary AI runtime (`agy acp`); requires one-time interactive `oauth-personal` login |
 
 ### 1.2 Mandatory Preflight: Official Antigravity CLI (`agy`) Install & `oauth-personal` Auth
 
@@ -101,7 +101,7 @@ Run these exact steps on the Fedora host **before** running live-tutor smoke tes
 | `agy acp` rejects `--process-per-session` on older build | `agy acp --help \| grep process-per-session` | Update `agy` via the official installer; `AcpAntigravityAdapter` probes `agy acp --help` at startup and falls back cleanly to spawning one dedicated `agy acp --disable-telemetry` subprocess per `StudySession` (equivalent process isolation for stdio MCP). |
 | `promptCapabilities.image` is `false` | Inspect `initialize` response | `AcpAntigravityAdapter` degrades cleanly by returning visual description prompt error notice and falling back to text-only + saved image path alert rather than sending invalid `-32602` image blocks. |
 | Optional API-key fallback (if student ever leaves OAuth) | Student explicitly opts in | Configure `GEMINI_API_KEY` + `modelProvider: "gemini"` in `~/.gemini/antigravity-cli/settings.json`, or implement optional `SdkAntigravityAdapter` behind `AgentRuntimeAdapter`. |
-| Phase 2 Java compilation missing (`javac`) | `command -v javac` | Install JDK dev package: `sudo dnf install -y java-latest-openjdk-devel`. Before installation, `code-sandbox` runs Python/C/C++/SQL normally and shows a friendly setup banner for Java. |
+| Phase 2 Java compilation missing (`javac`) | `command -v javac` | Install matching JDK 25 dev package: `sudo dnf install -y java-25-openjdk-devel`. Before installation, `code-sandbox` runs Python/C/C++/SQL normally and shows a friendly setup banner for Java. |
 
 ---
 
@@ -892,7 +892,7 @@ export interface AgentRuntimeAdapter {
 2. Connects via `@agentclientprotocol/sdk` `ndJsonStream` + `ClientSideConnection` with `clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }`.
 3. Passes empty `data/sessions/<sessionId>/agent-cwd` as `cwd` and registers ONLY `mcpServers: [aristotleStdioConfig]` in `session/new`.
 4. Implements `requestPermission`: approves **only** tool calls prefixed/owned by the `aristotle` MCP server; **explicitly denies** (`reject_once` / `reject_always`) any host shell, filesystem, or web tool request.
-5. Sends the compact `SessionDossier` + Pedagogical Mode Contract as structured system/opening framing in the initial handshake turn, strictly bounded to `≤ 12 KB` JSON (never raw full slide text).
+5. Sends the compact `SessionDossier` + Pedagogical Mode Contract via verified ACP `_meta.antigravity.systemPrompt.append` (with automatic fallback to opening-turn framing if another adapter lacks that capability), strictly bounded to `≤ 12 KB` JSON (never raw full slide text).
 6. On subprocess unexpected `exit`/`close`, emits `{ type: 'error', code: 'SUBPROCESS_CRASHED' }` so `SessionOrchestrator` pauses the focus timer immediately and enables seamless recovery via `resumeSession()` (or fresh `startSession()` hydrated from SQLite `session_turns` summary + dossier if the ACP session cannot resume).
 
 ### 3.5 Exact `aristotle-mcp` Tool Schemas & Mode-Gated Permission Matrix
