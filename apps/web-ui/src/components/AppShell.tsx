@@ -10,8 +10,10 @@ import {
   GraduationCap,
   Layers,
   Moon,
+  Sparkles,
   Sun,
   Terminal,
+  UserCog,
 } from 'lucide-react';
 import { NavLink, useInRouterContext } from 'react-router-dom';
 import { apiClient, type Quartile, type RuntimeHealthStatus } from '../lib/api-client.js';
@@ -81,6 +83,8 @@ const NAV_ITEMS = [
   { to: '/courses', label: 'Courses', icon: BookOpen, end: false },
   { to: '/exams', label: 'Exams', icon: GraduationCap, end: false },
   { to: '/catchup', label: 'Catch-Up', icon: Layers, end: false },
+  { to: '/aha', label: 'Aha!', icon: Sparkles, end: false },
+  { to: '/profile', label: 'Profile', icon: UserCog, end: false },
 ] as const;
 
 function AppShellView({ children, health, activeQuartile }: AppShellProps) {

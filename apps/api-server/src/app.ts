@@ -16,6 +16,7 @@ import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerExamRoutes } from './routes/exams.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerInternalRoutes } from './routes/internal.js';
+import { registerLearnerAndAhaRoutes } from './routes/learner-and-aha.js';
 import { registerSessionRoutes } from './routes/sessions.js';
 import { registerWhiteboardRoutes } from './routes/whiteboard.js';
 import { PdfService } from './services/pdf-service.js';
@@ -172,6 +173,10 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
   await registerExamRoutes(app, {
     store,
     orchestrator,
+  });
+
+  await registerLearnerAndAhaRoutes(app, {
+    store,
   });
 
   await registerInternalRoutes(app, {

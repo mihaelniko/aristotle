@@ -206,6 +206,30 @@ export interface LogAhaMomentInput {
   triggerAnalogy: string;
 }
 
+export interface UpdateAhaEntryPatch {
+  conceptId?: string | null;
+  studentInsight?: string;
+  triggerAnalogy?: string;
+}
+
+export interface SearchAhaEntriesFilters {
+  courseId?: string;
+  conceptId?: string;
+  query?: string;
+}
+
+export interface EnrichedAhaEntry extends AhaEntry {
+  courseCode: string;
+  courseName: string;
+  conceptTitle: string | null;
+}
+
+interface EnrichedAhaEntryRow extends AhaEntryRow {
+  course_code: string;
+  course_name: string;
+  concept_title: string | null;
+}
+
 class ConceptError extends Error {
   readonly code: string;
   constructor(code: string, message: string) {
@@ -252,6 +276,19 @@ function mapAhaRow(row: AhaEntryRow): AhaEntry {
   };
 }
 
+function mapEnrichedAhaRow(row: EnrichedAhaEntryRow): EnrichedAhaEntry {
+  return {
+    ...mapAhaRow(row),
+    courseCode: row.course_code,
+    courseName: row.course_name,
+    conceptTitle: row.concept_title,
+  };
+}
+
+function escapeSqlLike(raw: string): string {
+  return raw.replace(/[\\%_]/g, '\\$&');
+}
+
 const XP_REWARDS = {
   MasterySolid: 25,
   MasteryExamReady: 50,
@@ -271,8 +308,12 @@ export interface ConceptRepo {
   recordMasteryCheck(input: RecordMasteryCheckInput): RecordMasteryCheckResult;
   listMasteryCheckEvents(conceptId: string): MasteryCheckEvent[];
   logAhaMoment(input: LogAhaMomentInput): AhaEntry;
+  getAhaEntry(id: string): AhaEntry | null;
+  updateAhaEntry(id: string, patch: UpdateAhaEntryPatch): AhaEntry | null;
+  deleteAhaEntry(id: string): boolean;
   listAhaEntries(courseId?: string): AhaEntry[];
   listAhaEntriesByConcept(conceptId: string): AhaEntry[];
+  searchAhaEntries(filters?: SearchAhaEntriesFilters): EnrichedAhaEntry[];
 }
 
 export function createConceptRepo(db: AristotleDb): ConceptRepo {
@@ -816,8 +857,55 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
     return rows.map(mapMasteryEventRow);
   }
 
+  function assertCourseExists(courseId: string): void {
+    const row = db.raw
+      .prepare('SELECT id FROM courses WHERE id = ?')
+      .get(courseId) as unknown as { id: string } | undefined;
+    if (!row) {
+      throw new ConceptError('ERR_COURSE_NOT_FOUND', `Course ${courseId} not found.`);
+    }
+  }
+
+  function assertConceptInCourse(conceptId: string, courseId: string): void {
+    const row = db.raw
+      .prepare('SELECT id, course_id FROM concept_nodes WHERE id = ?')
+      .get(conceptId) as unknown as { id: string; course_id: string } | undefined;
+    if (!row) {
+      throw new ConceptError('ERR_CONCEPT_NOT_FOUND', `Concept ${conceptId} not found.`);
+    }
+    if (row.course_id !== courseId) {
+      throw new ConceptError(
+        'ERR_CROSS_COURSE_DENIED',
+        `Concept ${conceptId} does not belong to course ${courseId}.`
+      );
+    }
+  }
+
+  function assertSessionInCourse(sessionId: string, courseId: string): void {
+    const row = db.raw
+      .prepare('SELECT id, course_id FROM study_sessions WHERE id = ?')
+      .get(sessionId) as unknown as { id: string; course_id: string } | undefined;
+    if (!row) {
+      throw new ConceptError('ERR_SESSION_NOT_FOUND', `Study session ${sessionId} not found.`);
+    }
+    if (row.course_id !== courseId) {
+      throw new ConceptError(
+        'ERR_CROSS_COURSE_DENIED',
+        `Study session ${sessionId} does not belong to course ${courseId}.`
+      );
+    }
+  }
+
   function logAhaMoment(input: LogAhaMomentInput): AhaEntry {
     return db.withTransaction(() => {
+      assertCourseExists(input.courseId);
+      if (input.conceptId) {
+        assertConceptInCourse(input.conceptId, input.courseId);
+      }
+      if (input.sessionId) {
+        assertSessionInCourse(input.sessionId, input.courseId);
+      }
+
       const id = newId();
       const now = nowIso();
       db.raw
@@ -833,8 +921,8 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
           input.courseId,
           input.conceptId ?? null,
           input.sessionId ?? null,
-          input.studentInsight,
-          input.triggerAnalogy,
+          input.studentInsight.trim(),
+          input.triggerAnalogy.trim(),
           now,
           now
         );
@@ -852,6 +940,55 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
         .get(id) as unknown as AhaEntryRow;
       return mapAhaRow(row);
     });
+  }
+
+  function getAhaEntry(id: string): AhaEntry | null {
+    const row = db.raw
+      .prepare('SELECT * FROM aha_entries WHERE id = ?')
+      .get(id) as unknown as AhaEntryRow | undefined;
+    return row ? mapAhaRow(row) : null;
+  }
+
+  function updateAhaEntry(id: string, patch: UpdateAhaEntryPatch): AhaEntry | null {
+    return db.withTransaction(() => {
+      const existing = getAhaEntry(id);
+      if (!existing) {
+        return null;
+      }
+
+      if (patch.conceptId !== undefined && patch.conceptId !== null) {
+        assertConceptInCourse(patch.conceptId, existing.courseId);
+      }
+
+      const nextConceptId =
+        patch.conceptId !== undefined ? patch.conceptId : existing.conceptId;
+      const nextInsight =
+        patch.studentInsight !== undefined
+          ? patch.studentInsight.trim()
+          : existing.studentInsight;
+      const nextAnalogy =
+        patch.triggerAnalogy !== undefined
+          ? patch.triggerAnalogy.trim()
+          : existing.triggerAnalogy;
+
+      db.raw
+        .prepare(
+          `UPDATE aha_entries SET
+            concept_id = ?,
+            student_insight = ?,
+            trigger_analogy = ?,
+            updated_at = ?
+          WHERE id = ?`
+        )
+        .run(nextConceptId, nextInsight, nextAnalogy, nowIso(), id);
+
+      return getAhaEntry(id)!;
+    });
+  }
+
+  function deleteAhaEntry(id: string): boolean {
+    const res = db.raw.prepare('DELETE FROM aha_entries WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
   }
 
   function listAhaEntries(courseId?: string): AhaEntry[] {
@@ -872,6 +1009,46 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
     return rows.map(mapAhaRow);
   }
 
+  function searchAhaEntries(filters?: SearchAhaEntriesFilters): EnrichedAhaEntry[] {
+    const conditions: string[] = [];
+    const params: string[] = [];
+
+    if (filters?.courseId) {
+      conditions.push('a.course_id = ?');
+      params.push(filters.courseId);
+    }
+    if (filters?.conceptId) {
+      conditions.push('a.concept_id = ?');
+      params.push(filters.conceptId);
+    }
+
+    const trimmedQuery = filters?.query?.trim() ?? '';
+    if (trimmedQuery.length > 0) {
+      const tokens = trimmedQuery.split(/\s+/).filter(Boolean);
+      for (const token of tokens) {
+        const pattern = `%${escapeSqlLike(token.toLowerCase())}%`;
+        conditions.push(
+          `(LOWER(a.student_insight) LIKE ? ESCAPE '\\' OR LOWER(a.trigger_analogy) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(cn.title, '')) LIKE ? ESCAPE '\\' OR LOWER(c.code) LIKE ? ESCAPE '\\' OR LOWER(c.name) LIKE ? ESCAPE '\\')`
+        );
+        params.push(pattern, pattern, pattern, pattern, pattern);
+      }
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const rows = db.raw
+      .prepare(
+        `SELECT a.*, c.code AS course_code, c.name AS course_name, cn.title AS concept_title
+         FROM aha_entries a
+         INNER JOIN courses c ON c.id = a.course_id
+         LEFT JOIN concept_nodes cn ON cn.id = a.concept_id
+         ${whereClause}
+         ORDER BY a.created_at DESC, a.id DESC`
+      )
+      .all(...params) as unknown as EnrichedAhaEntryRow[];
+
+    return rows.map(mapEnrichedAhaRow);
+  }
+
   return {
     createConcept,
     updateConcept,
@@ -885,7 +1062,11 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
     recordMasteryCheck,
     listMasteryCheckEvents,
     logAhaMoment,
+    getAhaEntry,
+    updateAhaEntry,
+    deleteAhaEntry,
     listAhaEntries,
     listAhaEntriesByConcept,
+    searchAhaEntries,
   };
 }

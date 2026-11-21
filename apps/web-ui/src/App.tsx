@@ -2,12 +2,14 @@ import { Suspense, lazy } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell.js';
+import { AhaJournalPage } from './pages/AhaJournalPage.js';
 import { CatchUpPage } from './pages/CatchUpPage.js';
 import { CourseDetailPage } from './pages/CourseDetailPage.js';
 import { CoursesPage } from './pages/CoursesPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { ExamDetailPage } from './pages/ExamDetailPage.js';
 import { ExamsPage } from './pages/ExamsPage.js';
+import { LearnerProfilePage } from './pages/LearnerProfilePage.js';
 
 const StudyDeskPage = lazy(() =>
   import('./pages/StudyDeskPage.js').then((mod) => ({ default: mod.StudyDeskPage }))
@@ -34,6 +36,8 @@ export function App() {
             <Route path="/exams" element={<ExamsPage />} />
             <Route path="/exams/:examId" element={<ExamDetailPage />} />
             <Route path="/catchup" element={<CatchUpPage />} />
+            <Route path="/aha" element={<AhaJournalPage />} />
+            <Route path="/profile" element={<LearnerProfilePage />} />
             <Route
               path="/sessions/:sessionId"
               element={

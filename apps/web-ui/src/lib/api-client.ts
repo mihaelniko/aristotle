@@ -856,6 +856,100 @@ export interface CatchUpTriageResponse {
   };
 }
 
+// ── Personal Learner Model & Aha! Journal ─────────────────────────────────────
+
+export interface LearnerBlindSpot {
+  courseCode?: string;
+  domain: string;
+  description: string;
+  observedAt: string;
+}
+
+export interface LearnerPacingProfile {
+  preferredStepMinutes: number;
+  comfortableSessionMinutes: number;
+  warmupConcepts: number;
+}
+
+export interface LearnerQuietHours {
+  enabled: boolean;
+  start: string;
+  end: string;
+}
+
+export interface LearnerNotificationPrefs {
+  enabled: boolean;
+  deadlineLeadHours: number;
+  inactivityDays: number;
+}
+
+export interface LearnerProfile {
+  id: 1;
+  effectivePatterns: string[];
+  avoidPatterns: string[];
+  blindSpots: LearnerBlindSpot[];
+  pacingProfile: LearnerPacingProfile;
+  dailyGoalMin: number;
+  idleTimeoutSec: number;
+  quietHours: LearnerQuietHours;
+  notificationPrefs: LearnerNotificationPrefs;
+  updatedAt: string;
+}
+
+export interface UpdateLearnerProfileRequest {
+  effectivePatterns?: string[];
+  avoidPatterns?: string[];
+  blindSpots?: Array<{
+    courseCode?: string;
+    domain: string;
+    description: string;
+    observedAt?: string;
+  }>;
+  pacingProfile?: Partial<LearnerPacingProfile>;
+  dailyGoalMin?: number;
+  idleTimeoutSec?: number;
+  quietHours?: Partial<LearnerQuietHours>;
+  notificationPrefs?: Partial<LearnerNotificationPrefs>;
+}
+
+export interface EnrichedAhaEntry extends AhaEntryDto {
+  courseCode: string;
+  courseName: string;
+  conceptTitle: string | null;
+}
+
+export interface AhaListResponse {
+  entries: EnrichedAhaEntry[];
+  totalCount: number;
+}
+
+export interface CreateAhaEntryRequest {
+  courseId: string;
+  conceptId?: string | null;
+  sessionId?: string | null;
+  studentInsight: string;
+  triggerAnalogy: string;
+}
+
+export interface UpdateAhaEntryRequest {
+  conceptId?: string | null;
+  studentInsight?: string;
+  triggerAnalogy?: string;
+}
+
+export interface AhaMutationResponse extends EnrichedAhaEntry {
+  exportPath: string;
+}
+
+export interface DeleteAhaEntryResponse {
+  deleted: boolean;
+  exportPath: string;
+}
+
+export interface ExportAhaResponse {
+  exportedPaths: string[];
+}
+
 // ── Sessions ──────────────────────────────────────────────────────────────────
 
 export interface EndSessionRequest {
@@ -1486,6 +1580,41 @@ export const apiClient = {
     }),
   triageCatchUp: (courseId?: string) =>
     requestJson<CatchUpTriageResponse>('/api/v1/catchup/triage', {
+      method: 'POST',
+      body: JSON.stringify(courseId ? { courseId } : {}),
+    }),
+
+  // Personal Learner Model & Aha! Journal
+  getLearnerProfile: () => requestJson<LearnerProfile>('/api/v1/learner-profile'),
+  updateLearnerProfile: (patch: UpdateLearnerProfileRequest) =>
+    requestJson<LearnerProfile>('/api/v1/learner-profile', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  listAhaEntries: (filters?: { courseId?: string; conceptId?: string; q?: string }) =>
+    requestJson<AhaListResponse>(
+      `/api/v1/aha${buildQuery({
+        courseId: filters?.courseId,
+        conceptId: filters?.conceptId,
+        q: filters?.q,
+      })}`
+    ),
+  createAhaEntry: (input: CreateAhaEntryRequest) =>
+    requestJson<AhaMutationResponse>('/api/v1/aha', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateAhaEntry: (id: string, patch: UpdateAhaEntryRequest) =>
+    requestJson<AhaMutationResponse>(`/api/v1/aha/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteAhaEntry: (id: string) =>
+    requestJson<DeleteAhaEntryResponse>(`/api/v1/aha/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  exportAhaJournals: (courseId?: string) =>
+    requestJson<ExportAhaResponse>('/api/v1/aha/export', {
       method: 'POST',
       body: JSON.stringify(courseId ? { courseId } : {}),
     }),
