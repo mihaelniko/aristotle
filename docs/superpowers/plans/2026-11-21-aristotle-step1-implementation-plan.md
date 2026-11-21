@@ -53,10 +53,10 @@ Observed directly on `fedora` (`Linux 7.3.3-200.fc44.x86_64`, KDE Plasma Desktop
 | Bubblewrap | **Ready** | `/usr/bin/bwrap` (`0.12.0`, verified `--unshare-net --unshare-pid`) | Phase 2 jailed `code-sandbox` |
 | Resource Limits | **Ready** | `/usr/bin/prlimit`, `/usr/bin/timeout` | Sandbox CPU/RAM/wall-time/nproc limits |
 | C/C++ Compilers | **Ready** | `/usr/bin/gcc`, `/usr/bin/g++` | Phase 2 C/C++ sandbox runners |
-| Java Runtime | **Partial** | `/usr/bin/java` (`OpenJDK 25.0.5`) present; **`javac` MISSING** | Phase 2 Java sandbox runner (`java-25-openjdk-devel` available in Fedora 44 updates) |
+| Java Runtime | **Ready** | `/usr/bin/java` & `/usr/bin/javac` (`OpenJDK 25.0.5`, symlinked via `/etc/alternatives` → `/usr/lib/jvm/java-25-openjdk/bin/`, verified compiling & running inside `bwrap` with `--ro-bind /etc/alternatives /etc/alternatives`) | Phase 2 Java sandbox runner |
 | Desktop Notifier | **Ready** | `/usr/bin/notify-send` | Phase 3 KDE Plasma desktop notifications |
 | System Keyring | **Ready** | `/usr/bin/ksecretd` + `/usr/bin/kwalletd6` active | Native Linux Secret Service storage for `agy` OAuth tokens |
-| Antigravity CLI | **Installed (Needs Sign-In)** | `/home/mihael/.local/bin/agy` (`1.5.14`), verified `agy acp` `initialize` (`protocolVersion: 1`, `promptCapabilities.image: true`, `sessionCapabilities.resume/close`, `_meta.antigravity.systemPrompt.append: true`, `--process-per-session`, `--disable-telemetry`) | Primary AI runtime (`agy acp`); requires one-time interactive `oauth-personal` login |
+| Antigravity CLI | **Ready (Authenticated)** | `/home/mihael/.local/bin/agy` (`1.5.14`), verified `initialize` → `session/new` → `session/close` with `oauth-personal` via KDE Secret Service (`protocolVersion: 1`, `promptCapabilities.image: true`, `sessionCapabilities.resume/close`, `_meta.antigravity.systemPrompt.append: true`) | Primary AI runtime (`agy acp`) |
 
 ### 1.2 Mandatory Preflight: Official Antigravity CLI (`agy`) Install & `oauth-personal` Auth
 
@@ -888,7 +888,7 @@ export interface AgentRuntimeAdapter {
 ```
 
 **`AcpAntigravityAdapter` Security & Isolation Rules:**
-1. Spawns `agy acp --disable-telemetry --log-file <data/logs/acp-<sessionId>.log>` (adding `--process-per-session` when probed available; spawning one isolated subprocess per session guarantees zero cross-session state bleed).
+1. Spawns `agy acp --disable-telemetry --log-file <data/logs/acp-<sessionId>.log>` (adding `--process-per-session` when probed available; spawning one isolated subprocess per session guarantees zero cross-session state bleed). Strips IDE/harness-injected `AGY_ACP_FORCE_FILE_STORAGE`, `GEMINI_HOME`, `SSH_CONNECTION`, `SSH_CLIENT`, and `SSH_TTY` from the child process environment (unless `ARISTOTLE_AGY_KEEP_ENV=1`) so `agy acp` always reads the student's native KDE Secret Service `oauth-personal` keyring even when launched from an IDE/agent shell.
 2. Connects via `@agentclientprotocol/sdk` `ndJsonStream` + `ClientSideConnection` with `clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }`.
 3. Passes empty `data/sessions/<sessionId>/agent-cwd` as `cwd` and registers ONLY `mcpServers: [aristotleStdioConfig]` in `session/new`.
 4. Implements `requestPermission`: approves **only** tool calls prefixed/owned by the `aristotle` MCP server; **explicitly denies** (`reject_once` / `reject_always`) any host shell, filesystem, or web tool request.
@@ -2046,7 +2046,7 @@ git commit -m "test: add Phase 1 E2E crash-resume suite and pedagogical red-team
 - [ ] **Task 2.1: Jailed Local `code-sandbox` (`packages/code-sandbox`)**
   - **Files:** `packages/code-sandbox/src/runner.ts`, `packages/code-sandbox/src/languages.ts` (`python`, `c`, `cpp`, `sql`, `java`), `packages/code-sandbox/src/index.ts`, `packages/code-sandbox/tests/sandbox-security.test.ts`.
   - **Interfaces:** Produces `runInSandbox(req: SandboxRunRequest): Promise<SandboxRunResult>` and `checkLanguageToolchains(): ToolchainAvailability`.
-  - **Security Implementation:** Creates ephemeral temp dir, spawns `timeout --kill-after=2s <wallSec>s bwrap --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /bin /bin --unshare-net --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --proc /proc --dev /dev --tmpfs /tmp --bind <tmpWork> /work --chdir /work --clearenv --setenv PATH /usr/bin:/bin prlimit --as=268435456 --cpu=5 --nproc=32 --fsize=10485760 ...` and removes `<tmpWork>` in `finally`.
+  - **Security Implementation:** Creates ephemeral temp dir, spawns `timeout --kill-after=2s <wallSec>s bwrap --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /bin /bin --ro-bind /etc/alternatives /etc/alternatives --unshare-net --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --proc /proc --dev /dev --tmpfs /tmp --bind <tmpWork> /work --chdir /work --clearenv --setenv PATH /usr/bin:/bin prlimit --as=268435456 --cpu=5 --nproc=32 --fsize=10485760 ...` and removes `<tmpWork>` in `finally`. *(Note: `/etc/alternatives` read-only bind is required on Fedora so `/usr/bin/java` and `/usr/bin/javac` resolve into `/usr/lib/jvm/...`.)*
   - **Tests:** Infinite loop killed within wall timeout (`timedOut: true`), memory bomb killed (`oomKilled: true` / non-zero), outbound TCP socket fails with `ENETUNREACH`/`EPERM`, reading `/home/mihael` or SQLite DB path fails (`ENOENT`), temp directory removed after exit.
 
 - [ ] **Task 2.2: Whiteboard Backend & Excalidraw Study Desk Tab (`apps/api-server`, `apps/web-ui`)**
