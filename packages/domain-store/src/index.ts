@@ -1,0 +1,59 @@
+import path from 'node:path';
+import { runRollingBackup, type BackupResult } from './backups.js';
+import { openAristotleDb, type AristotleDb } from './db.js';
+import { createMarkdownExporter, type MarkdownExporter } from './markdown-exporter.js';
+import { createAcademicRepo, type AcademicRepo } from './repositories/academic-repo.js';
+import { createConceptRepo, type ConceptRepo } from './repositories/concept-repo.js';
+import { createQueueRepo, type QueueRepo } from './repositories/queue-repo.js';
+import { createSessionRepo, type SessionRepo } from './repositories/session-repo.js';
+
+export { openAristotleDb, type AristotleDb } from './db.js';
+export { runRollingBackup, type BackupResult } from './backups.js';
+export { newId, nowIso } from './ids.js';
+export * from './calculators/index.js';
+export * from './repositories/academic-repo.js';
+export * from './repositories/concept-repo.js';
+export * from './repositories/session-repo.js';
+export * from './repositories/queue-repo.js';
+export * from './markdown-exporter.js';
+
+export interface DomainStore {
+  readonly db: AristotleDb;
+  readonly academic: AcademicRepo;
+  readonly concepts: ConceptRepo;
+  readonly sessions: SessionRepo;
+  readonly queue: QueueRepo;
+  readonly exporter: MarkdownExporter;
+  backup(retainCount?: number, timestampLabel?: string): BackupResult;
+  close(): void;
+}
+
+export function createDomainStore(dbPath: string, dataRoot: string): DomainStore {
+  const db = openAristotleDb(dbPath);
+  const resolvedDataRoot = path.resolve(dataRoot);
+  const academic = createAcademicRepo(db);
+  const concepts = createConceptRepo(db);
+  const queue = createQueueRepo(db);
+  const sessions = createSessionRepo(db, { academic, queue });
+  const exporter = createMarkdownExporter(db, resolvedDataRoot);
+
+  return {
+    db,
+    academic,
+    concepts,
+    sessions,
+    queue,
+    exporter,
+    backup(retainCount?: number, timestampLabel?: string): BackupResult {
+      return runRollingBackup(
+        db,
+        path.join(resolvedDataRoot, 'backups'),
+        retainCount,
+        timestampLabel
+      );
+    },
+    close(): void {
+      db.close();
+    },
+  };
+}
