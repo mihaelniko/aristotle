@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:unit": "vitest run packages/shared packages/domain-store",
     "test:contracts": "vitest run packages/aristotle-mcp packages/agent-runtime",
+    "test:sandbox": "vitest run packages/code-sandbox",
     "test:e2e": "playwright test",
     "eval:redteam": "pnpm --filter @aristotle/pedagogical-redteam eval",
     "eval:redteam:live": "ARISTOTLE_LIVE_ACP=1 pnpm --filter @aristotle/pedagogical-redteam eval"
