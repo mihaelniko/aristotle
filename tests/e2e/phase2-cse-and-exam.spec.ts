@@ -176,12 +176,14 @@ test('Phase 2 E2E: Whiteboard snapshot, Bubblewrap Code sandbox, Synthetic Mock 
   await expect(page).toHaveURL(/\/sessions\/[0-9a-f-]+/);
   const timedSessionId = page.url().split('/').pop()!;
 
-  // 5. Verify TimedExamBanner + ClosedBook slide lock + pre-submit post-mortem lock (HTTP 409 ERR_EXAM_NOT_SUBMITTED)
+  // 5. Verify TimedExamBanner + Exam Paper default tab + ClosedBook slide lock + pre-submit post-mortem lock (HTTP 409 ERR_EXAM_NOT_SUBMITTED)
   await expect(page.getByTestId('timed-exam-banner')).toBeVisible();
   await expect(page.getByTestId('timed-exam-countdown')).toBeVisible();
   await expect(
     page.getByText(/Closed Book — Slides & hints locked until submission/i)
   ).toBeVisible();
+  await expect(page.getByTestId('exam-paper-panel')).toBeVisible();
+  await page.getByRole('tab', { name: 'PDF Slides' }).click();
   await expect(page.getByTestId('proctor-slides-locked')).toBeVisible();
   await expect(page.getByText('sample-lecture.pdf')).toHaveCount(0);
 

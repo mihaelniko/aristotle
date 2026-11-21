@@ -30,7 +30,7 @@ export interface PdfSlideViewerProps {
   pageNumber: number;
   onSelectAsset?: (assetId: string) => void;
   onPageChange: (pageNumber: number) => void;
-  onAttachImage: (attachment: TurnAttachmentInput) => void;
+  onAttachImage?: (attachment: TurnAttachmentInput) => void;
   syncWithAristotle?: boolean;
   onToggleSync?: (enabled: boolean) => void;
 }
@@ -297,8 +297,15 @@ export function PdfSlideViewer({
     });
   };
 
+  useEffect(() => {
+    if (!onAttachImage && cropMode) {
+      setCropMode(false);
+      setMarquee(null);
+    }
+  }, [onAttachImage, cropMode]);
+
   const handleAskAboutThisPage = async () => {
-    if (!effectiveAssetId || capturing) return;
+    if (!effectiveAssetId || capturing || !onAttachImage) return;
     setCapturing(true);
     try {
       let base64Data: string | undefined;
@@ -353,7 +360,7 @@ export function PdfSlideViewer({
   };
 
   const handlePointerUp = () => {
-    if (!cropMode || !marquee || !canvasRef.current || !effectiveAssetId) {
+    if (!cropMode || !marquee || !canvasRef.current || !effectiveAssetId || !onAttachImage) {
       setMarquee(null);
       return;
     }
@@ -583,67 +590,71 @@ export function PdfSlideViewer({
         </div>
       </div>
 
-      {/* Action Bar: Ask About This Page & Crop Region */}
-      <div
-        className="px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
-        style={{
-          backgroundColor: 'var(--bg-pane)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={capturing}
-            onClick={() => void handleAskAboutThisPage()}
-            className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
-          >
-            <FileImage className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} aria-hidden="true" />
-            Ask About This Page
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setCropMode((prev) => !prev);
-              setMarquee(null);
-            }}
-            aria-pressed={cropMode}
-            className={
-              cropMode
-                ? 'desk-btn-primary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer'
-                : 'desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer'
-            }
-          >
-            <Crop className="w-3.5 h-3.5" aria-hidden="true" />
-            {cropMode ? 'Cancel Crop' : 'Crop Region → Send to Tutor'}
-          </button>
-        </div>
-
-        {bookmarks.length > 0 && (
-          <div className="flex items-center gap-1 overflow-x-auto">
-            <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-              Bookmarks:
-            </span>
-            {bookmarks.map((bPage) => (
+      {/* Action Bar: Ask About This Page & Crop Region (hidden when read-only and no bookmarks) */}
+      {(onAttachImage || bookmarks.length > 0) && (
+        <div
+          className="px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
+          style={{
+            backgroundColor: 'var(--bg-pane)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          {onAttachImage && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                key={bPage}
                 type="button"
-                onClick={() => goToPage(bPage)}
-                className="px-1.5 py-0.5 rounded text-[11px] font-mono-code cursor-pointer"
-                style={{
-                  backgroundColor:
-                    bPage === pageNumber ? 'var(--accent-amber-soft)' : 'var(--bg-pane-elevated)',
-                  color: bPage === pageNumber ? 'var(--accent-amber)' : 'var(--ink-secondary)',
-                  border: '1px solid var(--border-subtle)',
-                }}
+                disabled={capturing}
+                onClick={() => void handleAskAboutThisPage()}
+                className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
               >
-                p.{bPage}
+                <FileImage className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} aria-hidden="true" />
+                Ask About This Page
               </button>
-            ))}
-          </div>
-        )}
-      </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCropMode((prev) => !prev);
+                  setMarquee(null);
+                }}
+                aria-pressed={cropMode}
+                className={
+                  cropMode
+                    ? 'desk-btn-primary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer'
+                    : 'desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer'
+                }
+              >
+                <Crop className="w-3.5 h-3.5" aria-hidden="true" />
+                {cropMode ? 'Cancel Crop' : 'Crop Region → Send to Tutor'}
+              </button>
+            </div>
+          )}
+
+          {bookmarks.length > 0 && (
+            <div className="flex items-center gap-1 overflow-x-auto">
+              <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                Bookmarks:
+              </span>
+              {bookmarks.map((bPage) => (
+                <button
+                  key={bPage}
+                  type="button"
+                  onClick={() => goToPage(bPage)}
+                  className="px-1.5 py-0.5 rounded text-[11px] font-mono-code cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      bPage === pageNumber ? 'var(--accent-amber-soft)' : 'var(--bg-pane-elevated)',
+                    color: bPage === pageNumber ? 'var(--accent-amber)' : 'var(--ink-secondary)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  p.{bPage}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {cropMode && (
         <div

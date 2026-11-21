@@ -15,6 +15,7 @@ import {
 import {
   newId,
   nowIso,
+  resolveExamFormulaSheetAssetId,
   type DomainStore,
   type FinalizeUnfinishedItemInput,
   type ResolveProposalInput,
@@ -24,9 +25,11 @@ import {
 import {
   buildTutorSystemPrompt,
   wrapUntrustedMaterial,
+  type AllowedAids,
   type CreateSessionRequest,
   type HydratedSessionDto,
   type SessionAgendaItemDto,
+  type SessionMode,
   type SessionStage,
   type TurnAttachmentInput,
   type TurnCitationDto,
@@ -155,6 +158,40 @@ function parseSlideRef(refId: string): {
       : {}),
     ...(crop ? { crop } : {}),
   };
+}
+
+function isFullyBoundedUntrustedCode(text: string): boolean {
+  const trimmed = text.trim();
+  const openMarker = '<<<UNTRUSTED_COURSE_MATERIAL';
+  const closeMarker = '<<<END_UNTRUSTED_COURSE_MATERIAL>>>';
+  const openIdx = trimmed.indexOf(openMarker);
+  const closeIdx = trimmed.indexOf(closeMarker);
+  if (openIdx === -1 || closeIdx === -1 || closeIdx < openIdx) {
+    return false;
+  }
+  if (trimmed.slice(closeIdx + closeMarker.length).trim().length > 0) {
+    return false;
+  }
+  // Ensure there isn't a second unescaped close marker earlier in the payload
+  if (trimmed.indexOf(closeMarker, openIdx) !== closeIdx) {
+    return false;
+  }
+  const prefix = trimmed.slice(0, openIdx).trim();
+  if (prefix.length === 0) {
+    return true;
+  }
+  const prefixLines = prefix
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  return (
+    prefixLines.length <= 2 &&
+    prefixLines.every(
+      (line) =>
+        /^File:\s+[^\r\n]{1,160}$/.test(line) ||
+        /^Sandbox Result:\s+[A-Za-z0-9 ]{1,40}\(\d+ ms\)$/.test(line)
+    )
+  );
 }
 
 function resolveMcpCliEntry(): { command: string; prefixArgs: string[] } {
@@ -430,6 +467,32 @@ export class SessionOrchestrator {
     const agenda = this.buildInitialAgenda(req.courseId, linkedLectureIds);
     const defaultDuration = req.mode === 'LowEnergyWin' ? 15 : 45;
 
+    let sanitizedActiveAssetId: string | null = req.activeAssetId ?? null;
+    if (sanitizedActiveAssetId) {
+      const asset = this.store.academic.getMaterialAsset(sanitizedActiveAssetId);
+      if (!asset || asset.courseId !== req.courseId) {
+        sanitizedActiveAssetId = null;
+      }
+    }
+    if (req.mode === 'ExamPrepTimedSimulation' && sanitizedActiveAssetId !== null) {
+      const lock = this.resolveTimedExamLockContext({
+        courseId: req.courseId,
+        mode: req.mode,
+        linkedExamId: req.linkedExamId ?? null,
+        linkedAttemptId: req.linkedAttemptId ?? null,
+      });
+      if (lock.preSubmitTimedSim) {
+        if (lock.allowedAids === 'ClosedBook') {
+          sanitizedActiveAssetId = null;
+        } else if (
+          lock.allowedAids === 'FormulaSheet' &&
+          sanitizedActiveAssetId !== lock.formulaSheetAssetId
+        ) {
+          sanitizedActiveAssetId = null;
+        }
+      }
+    }
+
     const created = this.store.sessions.createSession({
       courseId: req.courseId,
       mode: req.mode,
@@ -441,7 +504,7 @@ export class SessionOrchestrator {
       linkedAssignmentId: req.linkedAssignmentId ?? null,
       linkedExamId: req.linkedExamId ?? null,
       linkedAttemptId: req.linkedAttemptId ?? null,
-      activeAssetId: req.activeAssetId ?? null,
+      activeAssetId: sanitizedActiveAssetId,
       agenda,
       parentSessionId: opts?.parentSessionId ?? null,
     });
@@ -530,6 +593,40 @@ export class SessionOrchestrator {
     if (!session) {
       throw new HttpError(404, 'ERR_SESSION_NOT_FOUND', `Session '${sessionId}' not found.`);
     }
+
+    const asset = this.store.academic.getMaterialAsset(assetId);
+    if (!asset) {
+      throw new HttpError(404, 'ERR_ASSET_NOT_FOUND', `Material asset '${assetId}' not found.`);
+    }
+    if (asset.courseId !== session.courseId) {
+      throw new HttpError(
+        403,
+        'ERR_CROSS_COURSE_DENIED',
+        `Material asset '${assetId}' does not belong to the active session course.`
+      );
+    }
+
+    const lock = this.resolveTimedExamLockContext(session);
+    if (lock.preSubmitTimedSim) {
+      if (lock.allowedAids === 'ClosedBook') {
+        throw new HttpError(
+          403,
+          'ERR_ALLOWED_AIDS_DENIED',
+          'Slide focus is denied under ClosedBook exam rules.'
+        );
+      }
+      if (
+        lock.allowedAids === 'FormulaSheet' &&
+        asset.id !== lock.formulaSheetAssetId
+      ) {
+        throw new HttpError(
+          403,
+          'ERR_ALLOWED_AIDS_DENIED',
+          'Under FormulaSheet exam rules, slide focus is restricted to the designated formula sheet.'
+        );
+      }
+    }
+
     this.store.sessions.updateSession(sessionId, {
       activeAssetId: assetId,
       activePageNumber: pageNumber,
@@ -641,22 +738,48 @@ export class SessionOrchestrator {
     return hydrated;
   }
 
-  private isPreSubmitTimedSimulation(session: StudySession): boolean {
-    if (session.mode !== 'ExamPrepTimedSimulation') {
-      return false;
-    }
+  private resolveTimedExamLockContext(session: {
+    id?: string;
+    courseId: string;
+    mode: SessionMode;
+    linkedExamId: string | null;
+    linkedAttemptId: string | null;
+  }): {
+    preSubmitTimedSim: boolean;
+    allowedAids: AllowedAids;
+    formulaSheetAssetId: string | null;
+  } {
     let attempt = session.linkedAttemptId
       ? this.store.academic.getExamAttempt(session.linkedAttemptId)
       : null;
-    if (!attempt && session.linkedExamId) {
+    let exam = session.linkedExamId
+      ? this.store.academic.getExam(session.linkedExamId)
+      : null;
+
+    if (!attempt && session.id && exam) {
       attempt =
         this.store.academic
-          .listExamAttempts(session.linkedExamId)
+          .listExamAttempts(exam.id)
           .find((a) => a.sessionId === session.id) ?? null;
     }
+    if (!exam && attempt) {
+      exam = this.store.academic.getExam(attempt.examId);
+    }
+    if (exam && exam.courseId !== session.courseId) {
+      exam = null;
+    }
+
     const submitted =
       attempt !== null && (attempt.status === 'Submitted' || attempt.status === 'Graded');
-    return !submitted;
+    const preSubmitTimedSim = session.mode === 'ExamPrepTimedSimulation' && !submitted;
+    const allowedAids: AllowedAids = exam?.allowedAids ?? 'ClosedBook';
+    const formulaSheetAssetId = resolveExamFormulaSheetAssetId(this.store, exam);
+
+    return {
+      preSubmitTimedSim,
+      allowedAids,
+      formulaSheetAssetId,
+    };
   }
 
   private async resolveAttachments(
@@ -667,66 +790,120 @@ export class SessionOrchestrator {
       return [];
     }
 
-    const preSubmitTimedSim = this.isPreSubmitTimedSimulation(session);
+    const lock = this.resolveTimedExamLockContext(session);
     const resolved: TurnAttachment[] = [];
     for (const item of inputs) {
       let base64Data = item.base64Data;
       let textContent = item.textContent;
-      if (
-        !base64Data &&
-        (item.kind === 'slide_crop' || item.kind === 'slide_page') &&
-        item.refId
-      ) {
-        const parsed = parseSlideRef(item.refId);
-        const asset = this.store.academic.getMaterialAsset(parsed.assetId);
-        if (asset && asset.courseId === session.courseId && parsed.pageNumber) {
-          const pdfAbsPath = this.vaultService.resolveVaultPath(asset.vaultRelPath);
-          const rendered = await this.pdfService.renderPagePng({
-            assetId: asset.id,
-            pdfAbsPath,
-            pageNumber: parsed.pageNumber,
-            crop: parsed.crop,
-          });
-          base64Data = rendered.buffer.toString('base64');
+
+      if (item.kind === 'slide_crop' || item.kind === 'slide_page') {
+        if (lock.preSubmitTimedSim) {
+          if (lock.allowedAids === 'ClosedBook') {
+            continue;
+          }
+          if (lock.allowedAids === 'FormulaSheet') {
+            if (!item.refId) {
+              continue;
+            }
+            const parsed = parseSlideRef(item.refId);
+            if (!lock.formulaSheetAssetId || parsed.assetId !== lock.formulaSheetAssetId) {
+              continue;
+            }
+            const asset = this.store.academic.getMaterialAsset(parsed.assetId);
+            if (!asset || asset.courseId !== session.courseId) {
+              continue;
+            }
+            if (!base64Data && parsed.pageNumber) {
+              const pdfAbsPath = this.vaultService.resolveVaultPath(asset.vaultRelPath);
+              const rendered = await this.pdfService.renderPagePng({
+                assetId: asset.id,
+                pdfAbsPath,
+                pageNumber: parsed.pageNumber,
+                crop: parsed.crop,
+              });
+              base64Data = rendered.buffer.toString('base64');
+            }
+          } else if (item.refId) {
+            const parsed = parseSlideRef(item.refId);
+            const asset = this.store.academic.getMaterialAsset(parsed.assetId);
+            if (!asset || asset.courseId !== session.courseId) {
+              continue;
+            }
+            if (!base64Data && parsed.pageNumber) {
+              const pdfAbsPath = this.vaultService.resolveVaultPath(asset.vaultRelPath);
+              const rendered = await this.pdfService.renderPagePng({
+                assetId: asset.id,
+                pdfAbsPath,
+                pageNumber: parsed.pageNumber,
+                crop: parsed.crop,
+              });
+              base64Data = rendered.buffer.toString('base64');
+            }
+          }
+        } else if (item.refId) {
+          const parsed = parseSlideRef(item.refId);
+          const asset = this.store.academic.getMaterialAsset(parsed.assetId);
+          if (!asset || asset.courseId !== session.courseId) {
+            continue;
+          }
+          if (!base64Data && parsed.pageNumber) {
+            const pdfAbsPath = this.vaultService.resolveVaultPath(asset.vaultRelPath);
+            const rendered = await this.pdfService.renderPagePng({
+              assetId: asset.id,
+              pdfAbsPath,
+              pageNumber: parsed.pageNumber,
+              crop: parsed.crop,
+            });
+            base64Data = rendered.buffer.toString('base64');
+          }
         }
-      } else if (!base64Data && item.kind === 'whiteboard' && item.refId) {
+      } else if (item.kind === 'whiteboard' && item.refId) {
         const snapshot = this.store.sessions.getWhiteboardSnapshot(item.refId);
         const allowed =
           snapshot !== null &&
           snapshot.courseId === session.courseId &&
-          (!preSubmitTimedSim || snapshot.sessionId === session.id);
-        if (allowed) {
+          (!lock.preSubmitTimedSim || snapshot.sessionId === session.id);
+        if (!allowed) {
+          base64Data = undefined;
+        } else if (!base64Data && snapshot) {
           const pngAbsPath = this.vaultService.resolveVaultPath(snapshot.pngRelPath);
           if (fs.existsSync(pngAbsPath)) {
             const pngBuffer = await fs.promises.readFile(pngAbsPath);
             base64Data = pngBuffer.toString('base64');
           }
         }
-      } else if (item.kind === 'code' && !textContent) {
-        const ws = this.store.sessions.getCodeWorkspace(session.id);
-        if (ws && ws.courseId === session.courseId) {
-          const wrappedSource = wrapUntrustedMaterial(ws.sourceCode, {
-            assetId: ws.id,
-            label: ws.filename,
-          });
-          const run = ws.lastRun as Record<string, unknown> | null;
-          const runLines: string[] = [];
-          if (run) {
-            runLines.push(
-              `Last Run: exitCode=${String(run.exitCode ?? 'null')}, timedOut=${Boolean(run.timedOut)}, oomKilled=${Boolean(run.oomKilled)}, durationMs=${String(run.durationMs ?? 0)}`
-            );
-            if (typeof run.stdout === 'string' && run.stdout.trim().length > 0) {
-              runLines.push(`stdout:\n${run.stdout}`);
+      } else if (item.kind === 'code') {
+        if (!textContent) {
+          const ws = this.store.sessions.getCodeWorkspace(session.id);
+          if (ws && ws.courseId === session.courseId) {
+            const run = ws.lastRun as Record<string, unknown> | null;
+            const untrustedSections: string[] = [`Source (${ws.filename}):\n${ws.sourceCode}`];
+            if (ws.stdinText.trim().length > 0) {
+              untrustedSections.push(`stdin:\n${ws.stdinText}`);
             }
-            if (typeof run.stderr === 'string' && run.stderr.trim().length > 0) {
-              runLines.push(`stderr:\n${run.stderr}`);
+            const headerLines: string[] = [`Code Workspace: ${ws.filename} (${ws.language})`];
+            if (run) {
+              headerLines.push(
+                `Last Run: exitCode=${String(run.exitCode ?? 'null')}, timedOut=${Boolean(run.timedOut)}, oomKilled=${Boolean(run.oomKilled)}, durationMs=${String(run.durationMs ?? 0)}`
+              );
+              if (typeof run.stdout === 'string' && run.stdout.trim().length > 0) {
+                untrustedSections.push(`stdout:\n${run.stdout}`);
+              }
+              if (typeof run.stderr === 'string' && run.stderr.trim().length > 0) {
+                untrustedSections.push(`stderr:\n${run.stderr}`);
+              }
             }
+            const wrappedBundle = wrapUntrustedMaterial(untrustedSections.join('\n\n'), {
+              assetId: ws.id,
+              label: ws.filename,
+            });
+            textContent = [...headerLines, wrappedBundle].join('\n\n');
           }
-          textContent = [
-            `Code Workspace: ${ws.filename} (${ws.language})`,
-            wrappedSource,
-            ...(runLines.length > 0 ? [runLines.join('\n')] : []),
-          ].join('\n\n');
+        } else if (!isFullyBoundedUntrustedCode(textContent)) {
+          textContent = wrapUntrustedMaterial(textContent, {
+            assetId: item.refId ?? session.id,
+            label: item.caption || 'inline-code',
+          });
         }
       }
 

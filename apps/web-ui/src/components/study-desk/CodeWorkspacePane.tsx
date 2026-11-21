@@ -189,29 +189,28 @@ function buildCodeAttachmentText(params: {
   stdinText: string;
   result: SandboxRunResultDto | null;
 }): string {
-  const wrappedSource = wrapUntrustedMaterial(params.sourceCode.trimEnd(), {
+  const untrustedSections: string[] = [
+    `Source (${params.filename}):\n${params.sourceCode.trimEnd()}`,
+  ];
+  if (params.stdinText.trim().length > 0) {
+    untrustedSections.push(`stdin:\n${params.stdinText.trimEnd()}`);
+  }
+  const headerLines: string[] = [`File: ${params.filename} (${params.language})`];
+  if (params.result) {
+    const status = formatRunStatusLabel(params.result).label;
+    headerLines.push(`Sandbox Result: ${status} (${params.result.durationMs} ms)`);
+    if (params.result.stdout.trim().length > 0) {
+      untrustedSections.push(`stdout:\n${params.result.stdout.trimEnd()}`);
+    }
+    if (params.result.stderr.trim().length > 0) {
+      untrustedSections.push(`stderr:\n${params.result.stderr.trimEnd()}`);
+    }
+  }
+  const wrappedBundle = wrapUntrustedMaterial(untrustedSections.join('\n\n'), {
     assetId: params.refId,
     label: params.filename,
   });
-  const lines: string[] = [
-    `File: ${params.filename} (${params.language})`,
-    '',
-    wrappedSource,
-  ];
-  if (params.stdinText.trim().length > 0) {
-    lines.push('', 'stdin:', params.stdinText.trimEnd());
-  }
-  if (params.result) {
-    const status = formatRunStatusLabel(params.result).label;
-    lines.push('', `Sandbox Result: ${status} (${params.result.durationMs} ms)`);
-    if (params.result.stdout.trim().length > 0) {
-      lines.push('stdout:', params.result.stdout.trimEnd());
-    }
-    if (params.result.stderr.trim().length > 0) {
-      lines.push('stderr:', params.result.stderr.trimEnd());
-    }
-  }
-  return lines.join('\n');
+  return [...headerLines, '', wrappedBundle].join('\n');
 }
 
 function swapFilenameExtension(filename: string, nextLang: CodeLanguage): string {
@@ -313,6 +312,7 @@ export function CodeWorkspacePane({
         saveTimerRef.current = null;
       }
 
+      const requestSessionId = curr.sessionId;
       const payload = {
         language: override?.language ?? curr.language,
         filename: (override?.filename ?? curr.filename).trim() || FALLBACK_TEMPLATES[override?.language ?? curr.language].filename,
@@ -322,11 +322,13 @@ export function CodeWorkspacePane({
 
       setSaveState('saving');
       try {
-        const saved = await apiClient.saveCodeWorkspace(curr.sessionId, payload);
+        const saved = await apiClient.saveCodeWorkspace(requestSessionId, payload);
+        if (stateRef.current.sessionId !== requestSessionId) return;
         setWorkspaceId(saved.id);
         setFilename(saved.filename);
         setSaveState('saved');
       } catch (err: unknown) {
+        if (stateRef.current.sessionId !== requestSessionId) return;
         setSaveState('unsaved');
         setErrorMsg(err instanceof Error ? err.message : 'Unable to save code workspace.');
       }
@@ -359,24 +361,29 @@ export function CodeWorkspacePane({
     const effectiveFilename =
       curr.filename.trim() || FALLBACK_TEMPLATES[curr.language].filename;
 
+    const requestSessionId = curr.sessionId;
     setRunning(true);
     setErrorMsg(null);
     setNoticeMsg(null);
     try {
-      const response = await apiClient.runCodeWorkspace(curr.sessionId, {
+      const response = await apiClient.runCodeWorkspace(requestSessionId, {
         language: curr.language,
         filename: effectiveFilename,
         sourceCode: currentCode,
         stdinText: curr.stdinText,
       });
+      if (stateRef.current.sessionId !== requestSessionId) return;
       setWorkspaceId(response.workspace.id);
       setFilename(response.workspace.filename);
       setLastRun(response.result);
       setSaveState('saved');
     } catch (err: unknown) {
+      if (stateRef.current.sessionId !== requestSessionId) return;
       setErrorMsg(err instanceof Error ? err.message : 'Unable to run code in sandbox.');
     } finally {
-      setRunning(false);
+      if (stateRef.current.sessionId === requestSessionId) {
+        setRunning(false);
+      }
     }
   }, [running]);
 
@@ -471,17 +478,18 @@ export function CodeWorkspacePane({
     });
   }, [theme]);
 
-  // Reconfigure CodeMirror read-only state dynamically
+  // Reconfigure CodeMirror read-only state dynamically (also lock editor while sandbox run is in-flight)
   useEffect(() => {
     const view = editorViewRef.current;
     if (!view) return;
+    const isReadOnly = disabled || running;
     view.dispatch({
       effects: readOnlyCompartmentRef.current.reconfigure([
-        EditorState.readOnly.of(disabled),
-        EditorView.editable.of(!disabled),
+        EditorState.readOnly.of(isReadOnly),
+        EditorView.editable.of(!isReadOnly),
       ]),
     });
-  }, [disabled]);
+  }, [disabled, running]);
 
   // Re-measure CodeMirror layout when tab becomes visible
   useEffect(() => {
@@ -501,6 +509,17 @@ export function CodeWorkspacePane({
 
   // Hydrate workspace from API on mount or sessionId switch
   useEffect(() => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    setWorkspaceId(null);
+    setLastRun(null);
+    setSaveState('idle');
+    setStdinText('');
+    setStdinOpen(false);
+    setRunning(false);
+
     if (!sessionId) return;
     let cancelled = false;
     setLoading(true);
@@ -686,8 +705,11 @@ export function CodeWorkspacePane({
             maxLength={120}
             disabled={disabled || running}
             onChange={(e) => {
-              setFilename(e.target.value);
+              const nextFilename = e.target.value;
+              setFilename(nextFilename);
+              stateRef.current.filename = nextFilename;
               setSaveState('unsaved');
+              scheduleAutoSave();
             }}
             onBlur={() => {
               if (saveState === 'unsaved') {
@@ -867,8 +889,11 @@ export function CodeWorkspacePane({
               value={stdinText}
               disabled={disabled || running}
               onChange={(e) => {
-                setStdinText(e.target.value);
+                const nextStdin = e.target.value;
+                setStdinText(nextStdin);
+                stateRef.current.stdinText = nextStdin;
                 setSaveState('unsaved');
+                scheduleAutoSave();
               }}
               onBlur={() => {
                 if (saveState === 'unsaved') {

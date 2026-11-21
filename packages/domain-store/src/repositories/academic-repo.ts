@@ -926,6 +926,7 @@ export interface AcademicRepo {
   createExamAttempt(input: CreateExamAttemptInput): ExamAttempt;
   getExamAttempt(id: string): ExamAttempt | null;
   updateExamAttempt(id: string, patch: UpdateExamAttemptPatch): ExamAttempt | null;
+  deleteExamAttempt(id: string, onlyIfUnlinked?: boolean): boolean;
   listExamAttempts(examId: string): ExamAttempt[];
 
   createDblMilestone(input: CreateDblMilestoneInput): DblMilestone;
@@ -1639,7 +1640,7 @@ export function createAcademicRepo(db: AristotleDb): AcademicRepo {
         'SELECT id FROM exam_question_mappings WHERE id = ? AND exam_id = ?'
       );
       const findByKeyStmt = db.raw.prepare(
-        'SELECT id FROM exam_question_mappings WHERE exam_id = ? AND question_ref = ? AND concept_id = ?'
+        'SELECT id FROM exam_question_mappings WHERE exam_id = ? AND source_asset_id IS ? AND question_ref = ? AND concept_id = ?'
       );
       const updateStmt = db.raw.prepare(
         `UPDATE exam_question_mappings SET
@@ -1660,7 +1661,9 @@ export function createAcademicRepo(db: AristotleDb): AcademicRepo {
           : undefined;
         const existingByKey =
           existingById ??
-          (findByKeyStmt.get(examId, m.questionRef, m.conceptId) as { id: string } | undefined);
+          (findByKeyStmt.get(examId, m.sourceAssetId ?? null, m.questionRef, m.conceptId) as
+            | { id: string }
+            | undefined);
 
         if (existingByKey) {
           updateStmt.run(
@@ -1791,6 +1794,14 @@ export function createAcademicRepo(db: AristotleDb): AcademicRepo {
         id
       );
     return getExamAttempt(id);
+  }
+
+  function deleteExamAttempt(id: string, onlyIfUnlinked = false): boolean {
+    const sql = onlyIfUnlinked
+      ? 'DELETE FROM exam_attempts WHERE id = ? AND session_id IS NULL'
+      : 'DELETE FROM exam_attempts WHERE id = ?';
+    const res = db.raw.prepare(sql).run(id);
+    return Number(res.changes) > 0;
   }
 
   function listExamAttempts(examId: string): ExamAttempt[] {
@@ -1931,6 +1942,7 @@ export function createAcademicRepo(db: AristotleDb): AcademicRepo {
     createExamAttempt,
     getExamAttempt,
     updateExamAttempt,
+    deleteExamAttempt,
     listExamAttempts,
     createDblMilestone,
     listDblMilestones,

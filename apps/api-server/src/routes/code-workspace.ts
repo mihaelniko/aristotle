@@ -60,6 +60,29 @@ function buildTemplatesMap(): Record<CodeLanguage, StarterTemplateWithLabel> {
   return templates;
 }
 
+function validateAssignmentForCourse(
+  store: DomainStore,
+  courseId: string,
+  assignmentId: string | null | undefined
+): void {
+  if (!assignmentId) return;
+  const assignment = store.academic.getAssignment(assignmentId);
+  if (!assignment) {
+    throw new HttpError(
+      404,
+      'ERR_ASSIGNMENT_NOT_FOUND',
+      `Assignment '${assignmentId}' not found.`
+    );
+  }
+  if (assignment.courseId !== courseId) {
+    throw new HttpError(
+      403,
+      'ERR_CROSS_COURSE_DENIED',
+      `Assignment '${assignmentId}' does not belong to course '${courseId}'.`
+    );
+  }
+}
+
 export async function registerCodeWorkspaceRoutes(
   app: FastifyInstance,
   deps: CodeWorkspaceRouteDeps
@@ -127,12 +150,14 @@ export async function registerCodeWorkspaceRoutes(
 
       const body = parseBody(SaveCodeWorkspaceBodySchema, request.body);
       const safeFilename = sanitizeFilename(body.language, body.filename);
+      const assignmentId =
+        body.assignmentId !== undefined ? body.assignmentId : session.linkedAssignmentId;
+      validateAssignmentForCourse(deps.store, session.courseId, assignmentId);
 
       const saved = deps.store.sessions.upsertCodeWorkspace({
         sessionId: session.id,
         courseId: session.courseId,
-        assignmentId:
-          body.assignmentId !== undefined ? body.assignmentId : session.linkedAssignmentId,
+        assignmentId,
         language: body.language,
         filename: safeFilename,
         sourceCode: body.sourceCode,
@@ -178,6 +203,7 @@ export async function registerCodeWorkspaceRoutes(
         body.assignmentId !== undefined
           ? body.assignmentId
           : (existing?.assignmentId ?? session.linkedAssignmentId);
+      validateAssignmentForCourse(deps.store, session.courseId, assignmentId);
 
       // Persist the latest buffer before running inside the sandbox
       deps.store.sessions.upsertCodeWorkspace({
@@ -198,16 +224,22 @@ export async function registerCodeWorkspaceRoutes(
         wallTimeoutSec: body.wallTimeoutSec,
       });
 
-      const updatedWorkspace = deps.store.sessions.upsertCodeWorkspace({
-        sessionId: session.id,
-        courseId: session.courseId,
-        assignmentId,
-        language,
-        filename: safeFilename,
-        sourceCode,
-        stdinText,
-        lastRun: result as unknown as Record<string, unknown>,
-      });
+      // Update ONLY last_run_json + updated_at so concurrent PUT /code edits are never clobbered
+      const updatedWorkspace =
+        deps.store.sessions.updateCodeWorkspaceLastRun(
+          session.id,
+          result as unknown as Record<string, unknown>
+        ) ??
+        deps.store.sessions.upsertCodeWorkspace({
+          sessionId: session.id,
+          courseId: session.courseId,
+          assignmentId,
+          language,
+          filename: safeFilename,
+          sourceCode,
+          stdinText,
+          lastRun: result as unknown as Record<string, unknown>,
+        });
 
       if (session.status === 'Active') {
         deps.store.sessions.recordFocusHeartbeat(session.id, nowIso(), true);

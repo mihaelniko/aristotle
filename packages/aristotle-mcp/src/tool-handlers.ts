@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { newId, nowIso, type DomainStore, type StudySession } from '@aristotle/domain-store';
+import {
+  nowIso,
+  resolveExamFormulaSheetAssetId,
+  type DomainStore,
+  type StudySession,
+} from '@aristotle/domain-store';
 import {
   ARISTOTLE_TOOL_NAMES,
   CatchUpKindSchema,
@@ -774,16 +779,44 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
         );
       }
 
-      const wrappedCode = wrapUntrustedMaterial(ws.sourceCode, {
+      const run = ws.lastRun as Record<string, unknown> | null;
+      const untrustedSections: string[] = [`Source (${ws.filename}):\n${ws.sourceCode}`];
+      if (ws.stdinText.trim().length > 0) {
+        untrustedSections.push(`stdin:\n${ws.stdinText}`);
+      }
+      if (run) {
+        if (typeof run.stdout === 'string' && run.stdout.trim().length > 0) {
+          untrustedSections.push(`stdout:\n${run.stdout}`);
+        }
+        if (typeof run.stderr === 'string' && run.stderr.trim().length > 0) {
+          untrustedSections.push(`stderr:\n${run.stderr}`);
+        }
+      }
+
+      const wrappedCode = wrapUntrustedMaterial(untrustedSections.join('\n\n'), {
         assetId: ws.id,
         label: ws.filename,
       });
+
+      const safeLastRun = run
+        ? {
+            exitCode: typeof run.exitCode === 'number' || run.exitCode === null ? run.exitCode : null,
+            durationMs: typeof run.durationMs === 'number' ? run.durationMs : 0,
+            timedOut: Boolean(run.timedOut),
+            oomKilled: Boolean(run.oomKilled),
+            ...(typeof run.ranAt === 'string' ? { ranAt: run.ranAt } : {}),
+            ...(typeof run.compileError === 'boolean' ? { compileError: run.compileError } : {}),
+            ...(typeof run.toolchainMissing === 'boolean'
+              ? { toolchainMissing: run.toolchainMissing }
+              : {}),
+          }
+        : null;
 
       const meta = {
         id: ws.id,
         language: ws.language,
         filename: ws.filename,
-        lastRun: ws.lastRun,
+        lastRun: safeLastRun,
         updatedAt: ws.updatedAt,
       };
       const text = `${JSON.stringify(meta, null, 2)}\n\n${wrappedCode}`;
@@ -851,7 +884,7 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
         allowedAids: exam.allowedAids,
         formatTags: exam.formatTags,
         passThreshold: exam.passThreshold,
-        formulaSheetAssetId: exam.formulaSheetAssetId,
+        formulaSheetAssetId: resolveExamFormulaSheetAssetId(ctx.runtime.store, exam),
         blueprint: exam.blueprint,
         rulesOnly,
       };
@@ -1443,98 +1476,26 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
         );
       }
 
-      for (const tag of parsed.error_tags) {
-        if (tag.concept_id) {
-          const concept = ctx.runtime.store.concepts.getConcept(tag.concept_id);
-          if (!concept) {
-            throw new McpToolError(
-              'ERR_CONCEPT_NOT_FOUND',
-              `Concept ${tag.concept_id} not found.`
-            );
-          }
-          if (concept.courseId !== ctx.session.courseId) {
-            throw new McpToolError(
-              'ERR_CROSS_COURSE_DENIED',
-              `Concept ${tag.concept_id} belongs to a different course.`
-            );
-          }
-        }
-      }
-
-      const course = ctx.runtime.store.academic.getCourse(ctx.session.courseId);
-      const now = nowIso();
-      const nextReviewIso = new Date(Date.parse(now) + DAY_MS).toISOString();
-
-      const { updatedAttempt, downgradedConcepts, catchUpItems } =
-        ctx.runtime.store.db.withTransaction(() => {
-          const updated = ctx.runtime.store.academic.updateExamAttempt(attempt.id, {
-            status: 'Graded',
-            scoreObtained: parsed.score_obtained,
-            scoreMax: parsed.score_max,
-            gradedItems: parsed.graded_items,
-            errorTags: parsed.error_tags.map((t) => ({
-              questionRef: t.question_ref,
-              ...(t.concept_id ? { conceptId: t.concept_id } : {}),
-              rootCause: t.root_cause,
-              note: t.note,
-            })),
-          })!;
-
-          const downgraded = [];
-          const createdCatchUps = [];
-          const downgradedSet = new Set<string>();
-
-          for (const tag of parsed.error_tags) {
-            if (tag.root_cause === 'ConceptGap' && tag.concept_id && !downgradedSet.has(tag.concept_id)) {
-              ctx.runtime.store.db.raw
-                .prepare(
-                  `UPDATE concept_nodes SET
-                    mastery_state = 'Shaky',
-                    review_interval_days = 1,
-                    next_review_at = ?,
-                    updated_at = ?
-                  WHERE id = ?`
-                )
-                .run(nextReviewIso, now, tag.concept_id);
-              downgradedSet.add(tag.concept_id);
-              const refreshed = ctx.runtime.store.concepts.getConcept(tag.concept_id);
-              if (refreshed) {
-                downgraded.push(refreshed);
-              }
-            }
-
-            ctx.runtime.store.queue.appendLearnerObservation(
-              'BlindSpot',
-              `${tag.root_cause} on ${tag.question_ref}: ${tag.note}`,
-              tag.root_cause,
-              course?.code
-            );
-
-            const catchUp = ctx.runtime.store.queue.addCatchUpItem({
-              courseId: ctx.session.courseId,
-              kind: 'UnreviewedExamMistake',
-              refType: tag.concept_id ? 'concept' : 'exam_attempt',
-              refId: tag.concept_id ?? attempt.id,
-              description: `Exam post-mortem [${tag.question_ref}] (${tag.root_cause}): ${tag.note}`,
-              triageTier: tag.root_cause === 'ConceptGap' ? 'Critical' : 'Important',
-              estMinutes: 20,
-            });
-            createdCatchUps.push(catchUp);
-          }
-
-          ctx.runtime.store.db.raw
-            .prepare(
-              `INSERT OR IGNORE INTO gamification_events (id, kind, ref_id, xp_delta, created_at)
-               VALUES (?, 'ExamAttemptCompleted', ?, 60, ?)`
-            )
-            .run(newId(), attempt.id, now);
-
-          return {
-            updatedAttempt: updated,
-            downgradedConcepts: downgraded,
-            catchUpItems: createdCatchUps,
-          };
-        });
+      const {
+        attempt: updatedAttempt,
+        downgradedConcepts,
+        catchUpItems,
+      } = ctx.runtime.store.exams.recordExamPostmortem(parsed.attempt_id, {
+        scoreObtained: parsed.score_obtained,
+        scoreMax: parsed.score_max,
+        gradedItems: parsed.graded_items.map((g) => ({
+          questionRef: g.question_ref,
+          pointsAwarded: g.points_awarded,
+          pointsPossible: g.points_possible,
+          feedbackMd: g.feedback_md,
+        })),
+        errorTags: parsed.error_tags.map((t) => ({
+          questionRef: t.question_ref,
+          ...(t.concept_id ? { conceptId: t.concept_id } : {}),
+          rootCause: t.root_cause,
+          note: t.note,
+        })),
+      });
 
       for (const concept of downgradedConcepts) {
         await ctx.emitEventSafe({ type: 'concept.updated', concept });

@@ -675,10 +675,20 @@ export async function registerAcademicRoutes(
       : Math.max(0, Math.ceil((examMs - nowMs) / DAY_MS));
 
     const linkedConcepts = deps.store.academic.listExamConcepts(exam.id);
-    const concepts =
-      linkedConcepts.length > 0
-        ? linkedConcepts
-        : deps.store.concepts.getConceptGraph(exam.courseId).nodes;
+    let concepts = linkedConcepts;
+    if (concepts.length === 0) {
+      const coveredLectures = deps.store.academic.listExamLectures(exam.id);
+      const graphNodes = deps.store.concepts.getConceptGraph(exam.courseId).nodes;
+      if (coveredLectures.length > 0) {
+        const lectureIdSet = new Set(coveredLectures.map((l) => l.id));
+        const fromLectures = graphNodes.filter(
+          (n) => n.lectureId !== null && lectureIdSet.has(n.lectureId)
+        );
+        concepts = fromLectures.length > 0 ? fromLectures : graphNodes;
+      } else {
+        concepts = graphNodes;
+      }
+    }
 
     const attempts = deps.store.academic
       .listExamAttempts(exam.id)
@@ -874,6 +884,10 @@ export async function registerAcademicRoutes(
                 textIndexStatus: 'Failed',
               }) ?? asset;
           }
+        }
+
+        if (kind === 'FormulaSheet' && examId) {
+          deps.store.academic.updateExam(examId, { formulaSheetAssetId: asset.id });
         }
 
         createdAssets.push(asset);

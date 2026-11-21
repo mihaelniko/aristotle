@@ -1,4 +1,4 @@
-import type { DomainStore } from '@aristotle/domain-store';
+import { resolveExamFormulaSheetAssetId, type DomainStore } from '@aristotle/domain-store';
 import type { AllowedAids, AristotleToolName, SessionMode } from '@aristotle/shared';
 
 export interface SessionPermissionContext {
@@ -315,7 +315,7 @@ export function resolveLivePermissionContext(
       courseId: session.courseId,
       attemptSubmitted,
       allowedAids: exam?.allowedAids ?? 'ClosedBook',
-      formulaSheetAssetId: exam?.formulaSheetAssetId ?? null,
+      formulaSheetAssetId: resolveExamFormulaSheetAssetId(store, exam),
     },
     examId: exam?.id ?? session.linkedExamId ?? null,
     attemptId: attempt?.id ?? session.linkedAttemptId ?? null,

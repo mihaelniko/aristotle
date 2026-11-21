@@ -371,8 +371,120 @@ describe('Code workspace REST routes, Bubblewrap execution, WS code attachment, 
 
     const inlineAtt = capturedAttachments[1]?.[0];
     expect(inlineAtt?.kind).toBe('code');
-    expect(inlineAtt?.textContent).toBe('inline snippet: x = 1 / 0');
+    expect(inlineAtt?.textContent).toContain('<<<UNTRUSTED_COURSE_MATERIAL');
+    expect(inlineAtt?.textContent).toContain('<<<END_UNTRUSTED_COURSE_MATERIAL>>>');
+    expect(inlineAtt?.textContent).toContain('inline snippet: x = 1 / 0');
+
+    // Verify DB-hydrated attachment wraps stdout, stderr, and sourceCode strictly inside untrusted delimiters
+    const dbText = resolvedFromDb?.textContent ?? '';
+    const openIdx = dbText.indexOf('<<<UNTRUSTED_COURSE_MATERIAL');
+    const closeIdx = dbText.indexOf('<<<END_UNTRUSTED_COURSE_MATERIAL>>>');
+    expect(openIdx).toBeGreaterThan(-1);
+    expect(closeIdx).toBeGreaterThan(openIdx);
+    expect(dbText.slice(openIdx, closeIdx)).toContain('ZeroDivisionError');
+    expect(dbText.slice(closeIdx)).not.toContain('ZeroDivisionError');
   });
+
+  it('rejects cross-course and missing assignmentId on PUT /code and POST /code/run, and preserves concurrent PUT edits during POST /code/run', async () => {
+    const { app, quartile, session } = await createCodeFixture('python');
+
+    // Create a second course + assignment to verify cross-course isolation
+    const otherCourseRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/courses',
+      payload: {
+        quartileId: quartile.id,
+        code: '2IS50',
+        name: 'Other Course',
+        ects: 5,
+        archetype: 'ProgrammingSystems',
+      },
+    });
+    const otherCourse = otherCourseRes.json();
+    const otherAssignRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${otherCourse.id}/assignments`,
+      payload: { title: 'Other Course HW1' },
+    });
+    const otherAssignment = otherAssignRes.json();
+
+    // 1. Cross-course assignmentId rejected with 403 ERR_CROSS_COURSE_DENIED
+    const putCross = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/sessions/${session.id}/code`,
+      payload: {
+        language: 'python',
+        filename: 'main.py',
+        sourceCode: 'print(1)\n',
+        assignmentId: otherAssignment.id,
+      },
+    });
+    expect(putCross.statusCode).toBe(403);
+    expect(putCross.json().error).toBe('ERR_CROSS_COURSE_DENIED');
+
+    const runCross = await app.inject({
+      method: 'POST',
+      url: `/api/v1/sessions/${session.id}/code/run`,
+      payload: {
+        language: 'python',
+        filename: 'main.py',
+        sourceCode: 'print(1)\n',
+        assignmentId: otherAssignment.id,
+      },
+    });
+    expect(runCross.statusCode).toBe(403);
+    expect(runCross.json().error).toBe('ERR_CROSS_COURSE_DENIED');
+
+    // 2. Non-existent assignmentId rejected with 404 ERR_ASSIGNMENT_NOT_FOUND
+    const putMissing = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/sessions/${session.id}/code`,
+      payload: {
+        language: 'python',
+        filename: 'main.py',
+        sourceCode: 'print(1)\n',
+        assignmentId: '00000000-0000-4000-8000-000000000999',
+      },
+    });
+    expect(putMissing.statusCode).toBe(404);
+    expect(putMissing.json().error).toBe('ERR_ASSIGNMENT_NOT_FOUND');
+
+    // 3. Concurrent PUT during slow POST /code/run must NOT be clobbered when run finishes
+    const slowRunPromise = app.inject({
+      method: 'POST',
+      url: `/api/v1/sessions/${session.id}/code/run`,
+      payload: {
+        language: 'python',
+        filename: 'race.py',
+        sourceCode: 'import time\ntime.sleep(0.5)\nprint("OLD_RUN_DONE")\n',
+        stdinText: 'old-stdin',
+      },
+    });
+
+    // Wait briefly so POST /code/run has saved pre-run snapshot and started sandbox, then save newer edit
+    await new Promise((r) => setTimeout(r, 150));
+    const concurrentPut = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/sessions/${session.id}/code`,
+      payload: {
+        language: 'python',
+        filename: 'race.py',
+        sourceCode: 'print("NEWER_CONCURRENT_EDIT")\n',
+        stdinText: 'new-stdin',
+      },
+    });
+    expect(concurrentPut.statusCode).toBe(200);
+
+    const slowRunRes = await slowRunPromise;
+    expect(slowRunRes.statusCode).toBe(200);
+    expect(slowRunRes.json().result.stdout.trim()).toBe('OLD_RUN_DONE');
+
+    // Stored workspace must keep NEWER_CONCURRENT_EDIT + new-stdin AND have the new lastRun!
+    const finalWs = app.aristotleStore.sessions.getCodeWorkspace(session.id)!;
+    expect(finalWs.sourceCode).toBe('print("NEWER_CONCURRENT_EDIT")\n');
+    expect(finalWs.stdinText).toBe('new-stdin');
+    expect(finalWs.lastRun?.stdout).toContain('OLD_RUN_DONE');
+  }, 15_000);
 
   it('GET /api/v1/health preserves tools.poppler/bwrap/javac while enriching sandbox toolchain status', async () => {
     const { app } = await createCodeFixture('python');

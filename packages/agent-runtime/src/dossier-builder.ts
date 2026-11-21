@@ -1,4 +1,9 @@
-import { nowIso, type Course, type DomainStore } from '@aristotle/domain-store';
+import {
+  nowIso,
+  resolveExamFormulaSheetAssetId,
+  type Course,
+  type DomainStore,
+} from '@aristotle/domain-store';
 import {
   SessionDossierSchema,
   type AllowedAids,
@@ -366,7 +371,7 @@ export function buildSessionDossier(
   const attemptSubmitted =
     attempt !== null && (attempt.status === 'Submitted' || attempt.status === 'Graded');
   const allowedAids: AllowedAids = exam?.allowedAids ?? 'ClosedBook';
-  const formulaSheetAssetId = exam?.formulaSheetAssetId ?? null;
+  const formulaSheetAssetId = resolveExamFormulaSheetAssetId(store, exam);
   const isPreSubmitTimedSim =
     session.mode === 'ExamPrepTimedSimulation' && !attemptSubmitted;
 

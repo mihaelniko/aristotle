@@ -293,6 +293,32 @@ function distributePoints(totalPoints: number, count: number): number[] {
   return result;
 }
 
+export function resolveExamFormulaSheetAssetId(
+  storeOrAcademic: { academic: AcademicRepo } | AcademicRepo,
+  exam: Exam | null | undefined
+): string | null {
+  if (!exam) return null;
+  const academic = 'academic' in storeOrAcademic ? storeOrAcademic.academic : storeOrAcademic;
+
+  if (exam.formulaSheetAssetId) {
+    const linked = academic.getMaterialAsset(exam.formulaSheetAssetId);
+    if (linked && linked.courseId === exam.courseId) {
+      return linked.id;
+    }
+  }
+
+  const candidates = academic.listMaterialAssets({
+    courseId: exam.courseId,
+    examId: exam.id,
+    kind: 'FormulaSheet',
+  });
+  if (candidates.length === 0) {
+    return null;
+  }
+  const sorted = [...candidates].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return sorted[0]?.id ?? null;
+}
+
 export function createExamRepo(db: AristotleDb, deps: ExamRepoDeps): ExamRepo {
   const { academic, concepts, queue } = deps;
 
@@ -563,9 +589,10 @@ export function createExamRepo(db: AristotleDb, deps: ExamRepoDeps): ExamRepo {
         return b.createdAt.localeCompare(a.createdAt);
       });
 
-    const formulaSheetAsset = exam.formulaSheetAssetId
-      ? (assetMap.get(exam.formulaSheetAssetId) ?? null)
-      : (pastExamAssets.find((a) => a.examId === exam.id && a.kind === 'FormulaSheet') ?? null);
+    const resolvedFormulaSheetId = resolveExamFormulaSheetAssetId(academic, exam);
+    const formulaSheetAsset = resolvedFormulaSheetId
+      ? (assetMap.get(resolvedFormulaSheetId) ?? academic.getMaterialAsset(resolvedFormulaSheetId))
+      : null;
 
     const rawMappings = academic.listExamQuestionMappings(examId);
     const graph = concepts.getConceptGraph(exam.courseId);
@@ -1062,6 +1089,12 @@ export function createExamRepo(db: AristotleDb, deps: ExamRepoDeps): ExamRepo {
             `Source asset '${input.sourceAssetId}' does not belong to course '${exam.courseId}'.`
           );
         }
+        if (input.provenance === 'PastExam' && asset.kind !== 'PastExam') {
+          throw new ExamRepoError(
+            'ERR_INVALID_ATTEMPT',
+            `PastExam attempt requires an asset with kind 'PastExam', got '${asset.kind}'.`
+          );
+        }
       }
 
       let syntheticPaper: SyntheticExamPaper | null = null;
@@ -1272,6 +1305,15 @@ export function createExamRepo(db: AristotleDb, deps: ExamRepoDeps): ExamRepo {
           updated_at = ?
         WHERE id = ?`
       );
+      const findExistingCatchUpStmt = db.raw.prepare(
+        `SELECT id FROM catchup_items
+         WHERE course_id = ?
+           AND kind = 'UnreviewedExamMistake'
+           AND ref_id IS ?
+           AND description = ?
+           AND status = 'Open'
+         LIMIT 1`
+      );
 
       for (const tag of input.errorTags) {
         if (
@@ -1294,16 +1336,23 @@ export function createExamRepo(db: AristotleDb, deps: ExamRepoDeps): ExamRepo {
           course?.code
         );
 
-        const catchUp = queue.addCatchUpItem({
-          courseId: exam.courseId,
-          kind: 'UnreviewedExamMistake',
-          refType: tag.conceptId ? 'concept' : 'exam_attempt',
-          refId: tag.conceptId ?? attempt.id,
-          description: `Exam post-mortem [${tag.questionRef}] (${tag.rootCause}): ${tag.note}`,
-          triageTier: tag.rootCause === 'ConceptGap' ? 'Critical' : 'Important',
-          estMinutes: 20,
-        });
-        catchUpItems.push(catchUp);
+        const refId = tag.conceptId ?? attempt.id;
+        const description = `Exam post-mortem [${tag.questionRef}] (${tag.rootCause}): ${tag.note}`;
+        const existingCatchUp = findExistingCatchUpStmt.get(exam.courseId, refId, description) as
+          | { id: string }
+          | undefined;
+        if (!existingCatchUp) {
+          const catchUp = queue.addCatchUpItem({
+            courseId: exam.courseId,
+            kind: 'UnreviewedExamMistake',
+            refType: tag.conceptId ? 'concept' : 'exam_attempt',
+            refId,
+            description,
+            triageTier: tag.rootCause === 'ConceptGap' ? 'Critical' : 'Important',
+            estMinutes: 20,
+          });
+          catchUpItems.push(catchUp);
+        }
       }
 
       db.raw

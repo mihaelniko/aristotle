@@ -19,8 +19,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   ClipboardList,
   Code2,
+  ExternalLink,
   FileText,
   Image as ImageIcon,
   Lock,
@@ -134,6 +136,7 @@ export function StudyDeskPage() {
   const [hintTier, setHintTier] = useState<number>(0);
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [examPaperPage, setExamPaperPage] = useState<number>(1);
   const [syncWithAristotle, setSyncWithAristotle] = useState<boolean>(true);
   const [activeLeftTab, setActiveLeftTab] = useState<LeftWorkspaceTab>('slides');
   const [whiteboardMounted, setWhiteboardMounted] = useState<boolean>(false);
@@ -157,6 +160,8 @@ export function StudyDeskPage() {
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const isDraggingDividerRef = useRef(false);
+  const hydratedAttemptIdRef = useRef<string | null>(null);
+  const defaultExamTabAppliedRef = useRef<string | null>(null);
 
   const sessionQuery = useQuery({
     queryKey: ['session', sessionId],
@@ -201,14 +206,17 @@ export function StudyDeskPage() {
   useEffect(() => {
     if (examAttemptQuery.data) {
       setAttemptDetail(examAttemptQuery.data);
-      const rawAnswers = examAttemptQuery.data.attempt.answers ?? {};
-      const nextDrafts: Record<string, string> = {};
-      for (const [k, v] of Object.entries(rawAnswers)) {
-        if (typeof v === 'string') {
-          nextDrafts[k] = v;
+      if (hydratedAttemptIdRef.current !== examAttemptQuery.data.attempt.id) {
+        hydratedAttemptIdRef.current = examAttemptQuery.data.attempt.id;
+        const rawAnswers = examAttemptQuery.data.attempt.answers ?? {};
+        const nextDrafts: Record<string, string> = {};
+        for (const [k, v] of Object.entries(rawAnswers)) {
+          if (typeof v === 'string') {
+            nextDrafts[k] = v;
+          }
         }
+        setExamDraftAnswers(nextDrafts);
       }
-      setExamDraftAnswers(nextDrafts);
       if (examAttemptQuery.data.attempt.status !== 'InProgress') {
         setPostMortemOpen(true);
       }
@@ -217,8 +225,14 @@ export function StudyDeskPage() {
 
   const effectiveSessionMode = session?.mode ?? sessionQuery.data?.mode ?? null;
   const isTimedExamSession = effectiveSessionMode === 'ExamPrepTimedSimulation';
+  const isCoachedExamSession = effectiveSessionMode === 'ExamPrepCoached';
   const linkedAttempt = attemptDetail?.attempt ?? null;
   const linkedExam = attemptDetail?.exam ?? null;
+  const pastExamSourceAsset =
+    linkedAttempt?.provenance === 'PastExam' && attemptDetail?.sourceAsset?.kind === 'PastExam'
+      ? attemptDetail.sourceAsset
+      : null;
+  const hasExamPaper = Boolean(attemptDetail?.syntheticPaper || pastExamSourceAsset);
   // Fail-closed while attempt details are loading during TimedSimulation so slides can NEVER leak!
   const isExamLocked = Boolean(
     isTimedExamSession && (!linkedAttempt || linkedAttempt.status === 'InProgress')
@@ -226,6 +240,14 @@ export function StudyDeskPage() {
   const effectiveAllowedAids = linkedExam?.allowedAids ?? 'ClosedBook';
   const isSlidesLocked = isExamLocked && effectiveAllowedAids === 'ClosedBook';
   const isFormulaSheetOnly = isExamLocked && effectiveAllowedAids === 'FormulaSheet';
+
+  // Default to Exam Paper tab once when entering a locked ClosedBook PastExam or Synthetic TimedSimulation
+  useEffect(() => {
+    if (!linkedAttempt || !isSlidesLocked || !hasExamPaper) return;
+    if (defaultExamTabAppliedRef.current === linkedAttempt.id) return;
+    defaultExamTabAppliedRef.current = linkedAttempt.id;
+    setActiveLeftTab('exam_paper');
+  }, [linkedAttempt, isSlidesLocked, hasExamPaper]);
 
   const hydrateFromSession = useCallback((hydrated: HydratedSessionDto) => {
     setSession(hydrated);
@@ -309,6 +331,8 @@ export function StudyDeskPage() {
 
   // WebSocket lifecycle (also resets all session/course UI state when switching sessions)
   useEffect(() => {
+    hydratedAttemptIdRef.current = null;
+    defaultExamTabAppliedRef.current = null;
     setSession(null);
     setAttemptDetail(null);
     setExamDraftAnswers({});
@@ -321,6 +345,7 @@ export function StudyDeskPage() {
     setHintTier(0);
     setActiveAssetId(null);
     setCurrentPage(1);
+    setExamPaperPage(1);
     setStreaming(null);
     setRuntimeError(null);
     setRecommendHandoff(false);
@@ -334,6 +359,7 @@ export function StudyDeskPage() {
 
     if (!sessionId) return;
 
+    let wsActive = true;
     const client = new SessionWsClient(sessionId);
     wsRef.current = client;
 
@@ -492,11 +518,15 @@ export function StudyDeskPage() {
           break;
         case 'exam.submitted':
           if (frame.attemptId) {
-            void apiClient.getExamAttempt(frame.attemptId).then((fresh) => {
-              setAttemptDetail(fresh);
-              setPostMortemOpen(true);
-              void queryClient.invalidateQueries({ queryKey: ['exam-attempt', frame.attemptId] });
-            });
+            void apiClient
+              .getExamAttempt(frame.attemptId)
+              .then((fresh) => {
+                if (!wsActive) return;
+                setAttemptDetail(fresh);
+                setPostMortemOpen(true);
+                void queryClient.invalidateQueries({ queryKey: ['exam-attempt', frame.attemptId] });
+              })
+              .catch(() => {});
           }
           break;
       }
@@ -505,12 +535,13 @@ export function StudyDeskPage() {
     client.connect();
 
     return () => {
+      wsActive = false;
       unsubFrames();
       unsubState();
       client.close();
       wsRef.current = null;
     };
-  }, [sessionId, hydrateFromSession]);
+  }, [sessionId, hydrateFromSession, queryClient]);
 
   // Idle-aware 15s focus timer heartbeat while Active
   useEffect(() => {
@@ -894,6 +925,15 @@ export function StudyDeskPage() {
     [linkedAttempt, submittingExam, examDraftAnswers, queryClient, linkedExam]
   );
 
+  const handleFinishCoachedAttempt = useCallback(async () => {
+    if (!linkedAttempt) return;
+    if (linkedAttempt.status === 'InProgress') {
+      await handleSubmitExamAttempt(activeFocusSec);
+      return;
+    }
+    setPostMortemOpen((prev) => !prev);
+  }, [linkedAttempt, handleSubmitExamAttempt, activeFocusSec]);
+
   const handlePostMortemSaved = useCallback(
     (result: RecordExamPostmortemResponse) => {
       setAttemptDetail((prev) => (prev ? { ...prev, attempt: result.attempt } : prev));
@@ -974,8 +1014,11 @@ export function StudyDeskPage() {
     ? syntheticPaper.paper.questions
     : [];
   const showTimedBanner = Boolean(isTimedExamSession && linkedAttempt && linkedExam);
+  const showCoachedBanner = Boolean(isCoachedExamSession && linkedAttempt && linkedExam);
   const showPostMortemPanel = Boolean(
-    linkedAttempt && linkedAttempt.status !== 'InProgress' && postMortemOpen
+    linkedAttempt &&
+      (linkedAttempt.status !== 'InProgress' || linkedAttempt.mode === 'CoachedWalkthrough') &&
+      postMortemOpen
   );
   const isCompleted = session.status === 'Completed' || session.status === 'Abandoned';
   const showRecoveryBanner =
@@ -1009,6 +1052,7 @@ export function StudyDeskPage() {
           exam={linkedExam}
           attempt={linkedAttempt}
           sourceFilename={attemptDetail?.sourceAsset?.originalFilename}
+          sourceLectures={syntheticPaper?.sourceLectures}
           sourceSummary={syntheticPaper?.title}
           submitting={submittingExam}
           onSubmitExam={(elapsedSec) => void handleSubmitExamAttempt(elapsedSec)}
@@ -1016,7 +1060,79 @@ export function StudyDeskPage() {
         />
       )}
 
-      {/* Post-Submit Structured Error Post-Mortem Panel */}
+      {/* Coached Walkthrough Exam Banner */}
+      {showCoachedBanner && linkedAttempt && linkedExam && (
+        <section
+          aria-label="Coached exam walkthrough banner"
+          data-testid="coached-exam-banner"
+          className="desk-pane px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+          style={{
+            backgroundColor: 'var(--bg-pane-elevated)',
+            borderColor: 'color-mix(in srgb, var(--accent-indigo) 35%, var(--border-subtle))',
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="text-xs font-semibold" style={{ color: 'var(--ink-primary)' }}>
+              {linkedExam.title}
+            </span>
+            <ProvenanceBadge
+              provenance={linkedAttempt.provenance}
+              sourceFilename={attemptDetail?.sourceAsset?.originalFilename}
+              sourceLectures={syntheticPaper?.sourceLectures}
+              sourceSummary={syntheticPaper?.title}
+              compact
+            />
+            <span
+              className="text-[11px] px-2 py-0.5 rounded-full font-semibold"
+              style={{
+                backgroundColor:
+                  linkedAttempt.status === 'Graded'
+                    ? 'var(--accent-emerald-soft)'
+                    : linkedAttempt.status === 'Submitted'
+                      ? 'var(--accent-sky-soft)'
+                      : 'var(--accent-indigo-soft)',
+                color:
+                  linkedAttempt.status === 'Graded'
+                    ? 'var(--accent-emerald)'
+                    : linkedAttempt.status === 'Submitted'
+                      ? 'var(--accent-sky)'
+                      : 'var(--accent-indigo)',
+              }}
+            >
+              Coached Walkthrough · {linkedAttempt.status}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={submittingExam}
+              onClick={() => void handleFinishCoachedAttempt()}
+              className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
+            >
+              <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              {submittingExam
+                ? 'Finishing…'
+                : linkedAttempt.status === 'InProgress'
+                  ? 'Finish & Record Post-Mortem'
+                  : postMortemOpen
+                    ? 'Hide Error Post-Mortem'
+                    : linkedAttempt.status === 'Graded'
+                      ? 'View Error Post-Mortem'
+                      : 'Open Error Post-Mortem'}
+            </button>
+            <Link
+              to={`/exams/${linkedExam.id}`}
+              className="desk-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs no-underline"
+            >
+              Exam Hub
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            </Link>
+          </div>
+        </section>
+      )}
+
+      {/* Post-Submit / Coached Structured Error Post-Mortem Panel */}
       {showPostMortemPanel && linkedAttempt && (
         <PostMortemPanel
           attempt={linkedAttempt}
@@ -1025,6 +1141,7 @@ export function StudyDeskPage() {
           concepts={concepts}
           syntheticPaper={syntheticPaper}
           sourceFilename={attemptDetail?.sourceAsset?.originalFilename}
+          sourceLectures={syntheticPaper?.sourceLectures}
           sourceSummary={syntheticPaper?.title}
           onSaved={handlePostMortemSaved}
         />
@@ -1079,7 +1196,7 @@ export function StudyDeskPage() {
               PDF Slides
             </button>
 
-            {syntheticPaper && (
+            {hasExamPaper && (
               <button
                 type="button"
                 role="tab"
@@ -1181,7 +1298,7 @@ export function StudyDeskPage() {
                     Submit your exam to unlock lecture slides and grading.
                   </p>
                 </div>
-                {syntheticPaper && (
+                {hasExamPaper && (
                   <button
                     type="button"
                     onClick={() => setActiveLeftTab('exam_paper')}
@@ -1225,87 +1342,131 @@ export function StudyDeskPage() {
             )}
           </div>
 
-          {syntheticPaper && (
+          {hasExamPaper && (
             <div
+              data-testid="exam-paper-panel"
               className={
                 activeLeftTab === 'exam_paper'
                   ? 'flex-1 flex flex-col min-h-0 overflow-hidden'
                   : 'hidden'
               }
             >
-              <div
-                className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
-                style={{
-                  backgroundColor: 'var(--bg-pane-elevated)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <ProvenanceBadge
-                    provenance="Synthetic"
-                    sourceSummary={syntheticPaper.title}
-                  />
-                  <span className="text-xs font-semibold truncate">{syntheticPaper.title}</span>
-                </div>
-
-                {linkedAttempt?.status === 'InProgress' && (
-                  <div className="flex items-center gap-2">
-                    {draftSavedNotice && (
-                      <span className="text-[11px]" style={{ color: 'var(--accent-emerald)' }}>
-                        {draftSavedNotice}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      disabled={savingDraftAnswers}
-                      onClick={() => void handleCheckpointAnswers()}
-                      className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
-                    >
-                      <Save className="w-3 h-3" aria-hidden="true" />
-                      {savingDraftAnswers ? 'Saving…' : 'Save Draft'}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                {syntheticQuestions.map((q) => (
-                  <div key={q.ref} className="desk-pane-subtle p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-mono-code font-semibold" style={{ color: 'var(--accent-indigo)' }}>
-                        {q.ref} · {q.format}
-                      </span>
-                      <span className="font-mono-code" style={{ color: 'var(--ink-muted)' }}>
-                        {q.points} pts
-                      </span>
+              {syntheticPaper ? (
+                <>
+                  <div
+                    className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
+                    style={{
+                      backgroundColor: 'var(--bg-pane-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <ProvenanceBadge
+                        provenance="Synthetic"
+                        sourceLectures={syntheticPaper.sourceLectures}
+                        sourceSummary={syntheticPaper.title}
+                      />
+                      <span className="text-xs font-semibold truncate">{syntheticPaper.title}</span>
                     </div>
 
-                    <RichTutorMessage markdown={q.prompt_md} />
-
-                    {!isExamLocked && q.source_citations.length > 0 && (
-                      <p className="text-[11px] m-0" style={{ color: 'var(--ink-muted)' }}>
-                        Grounded sources: {q.source_citations.join(' · ')}
-                      </p>
+                    {linkedAttempt?.status === 'InProgress' && (
+                      <div className="flex items-center gap-2">
+                        {draftSavedNotice && (
+                          <span className="text-[11px]" style={{ color: 'var(--accent-emerald)' }}>
+                            {draftSavedNotice}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingDraftAnswers}
+                          onClick={() => void handleCheckpointAnswers()}
+                          className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
+                        >
+                          <Save className="w-3 h-3" aria-hidden="true" />
+                          {savingDraftAnswers ? 'Saving…' : 'Save Draft'}
+                        </button>
+                      </div>
                     )}
-
-                    <label className="block space-y-1 text-xs">
-                      <span className="font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                        Your Answer ({q.ref})
-                      </span>
-                      <textarea
-                        rows={3}
-                        value={examDraftAnswers[q.ref] ?? ''}
-                        disabled={linkedAttempt?.status !== 'InProgress'}
-                        onChange={(e) =>
-                          setExamDraftAnswers((prev) => ({ ...prev, [q.ref]: e.target.value }))
-                        }
-                        placeholder="Draft your proof, derivation, or final answer here…"
-                        className="desk-input w-full resize-y text-xs"
-                      />
-                    </label>
                   </div>
-                ))}
-              </div>
+
+                  <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                    {syntheticQuestions.map((q) => (
+                      <div key={q.ref} className="desk-pane-subtle p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-mono-code font-semibold" style={{ color: 'var(--accent-indigo)' }}>
+                            {q.ref}
+                            {q.format ? ` · ${q.format}` : ''}
+                          </span>
+                          <span className="font-mono-code" style={{ color: 'var(--ink-muted)' }}>
+                            {q.points} pts
+                          </span>
+                        </div>
+
+                        <RichTutorMessage markdown={q.prompt_md} />
+
+                        {!isExamLocked && q.source_citations.length > 0 && (
+                          <p className="text-[11px] m-0" style={{ color: 'var(--ink-muted)' }}>
+                            Grounded sources: {q.source_citations.join(' · ')}
+                          </p>
+                        )}
+
+                        <label className="block space-y-1 text-xs">
+                          <span className="font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                            Your Answer ({q.ref})
+                          </span>
+                          <textarea
+                            rows={3}
+                            value={examDraftAnswers[q.ref] ?? ''}
+                            disabled={linkedAttempt?.status !== 'InProgress'}
+                            onChange={(e) =>
+                              setExamDraftAnswers((prev) => ({ ...prev, [q.ref]: e.target.value }))
+                            }
+                            placeholder="Draft your proof, derivation, or final answer here…"
+                            className="desk-input w-full resize-y text-xs"
+                          />
+                        </label>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : pastExamSourceAsset ? (
+                <>
+                  <div
+                    className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
+                    style={{
+                      backgroundColor: 'var(--bg-pane-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <ProvenanceBadge
+                        provenance="PastExam"
+                        sourceFilename={pastExamSourceAsset.originalFilename}
+                      />
+                      <span className="text-xs font-semibold truncate">
+                        {pastExamSourceAsset.originalFilename}
+                      </span>
+                    </div>
+                    {isExamLocked && (
+                      <span
+                        className="inline-flex items-center gap-1 text-[11px]"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        <Lock className="w-3 h-3" aria-hidden="true" />
+                        Exam paper (read-only during timed simulation)
+                      </span>
+                    )}
+                  </div>
+                  <PdfSlideViewer
+                    assets={[pastExamSourceAsset]}
+                    activeAssetId={pastExamSourceAsset.id}
+                    pageNumber={examPaperPage}
+                    onPageChange={setExamPaperPage}
+                    onAttachImage={isExamLocked ? undefined : handleAttachImage}
+                    syncWithAristotle={false}
+                  />
+                </>
+              ) : null}
             </div>
           )}
 

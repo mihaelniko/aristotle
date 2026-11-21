@@ -234,6 +234,7 @@ function executeJailedStep(opts: JailedStepOptions): Promise<JailedStepOutcome> 
       '--unshare-pid',
       '--unshare-ipc',
       '--unshare-uts',
+      '--new-session',
       '--die-with-parent',
       '--proc',
       '/proc',

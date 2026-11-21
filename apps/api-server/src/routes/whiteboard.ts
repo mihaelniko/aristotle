@@ -22,7 +22,12 @@ const ExcalidrawSceneSchema = z.object({
 });
 
 const SaveWhiteboardSnapshotBodySchema = z.object({
-  title: z.string().trim().min(1).max(160).optional(),
+  title: z
+    .string()
+    .trim()
+    .max(160)
+    .optional()
+    .transform((val) => (val && val.length > 0 ? val : 'Sketch')),
   scene: ExcalidrawSceneSchema,
   pngBase64: z.string().min(1),
 });

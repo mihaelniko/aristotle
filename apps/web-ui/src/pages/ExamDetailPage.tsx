@@ -99,6 +99,8 @@ export function ExamDetailPage() {
     enabled: Boolean(courseId),
   });
 
+  const allConcepts = conceptsQuery.data?.nodes ?? blueprintQuery.data?.coveredConcepts ?? [];
+
   const refreshBlueprint = async () => {
     await queryClient.invalidateQueries({ queryKey: ['exam-blueprint', examId] });
     if (courseId) {
@@ -226,7 +228,6 @@ export function ExamDetailPage() {
   }
 
   const bp = blueprintQuery.data;
-  const allConcepts = conceptsQuery.data?.nodes ?? bp.coveredConcepts;
   const pastExamPdfs = bp.pastExamAssets.filter((a) => a.kind === 'PastExam');
   const readinessPct = Math.max(0, Math.min(100, Math.round(bp.readiness.overallReadinessPct)));
 
@@ -853,6 +854,8 @@ export function ExamDetailPage() {
           <ul className="space-y-3 list-none p-0 m-0">
             {bp.attempts.map((attempt) => {
               const isExpanded = expandedAttemptId === attempt.id;
+              const canOpenPostMortem =
+                attempt.status !== 'InProgress' || attempt.mode === 'CoachedWalkthrough';
               const matchedPaper = attempt.syntheticPaperId
                 ? (bp.syntheticPapers.find((p) => p.id === attempt.syntheticPaperId) ?? null)
                 : null;
@@ -923,7 +926,7 @@ export function ExamDetailPage() {
                         </Link>
                       )}
 
-                      {attempt.status !== 'InProgress' && (
+                      {canOpenPostMortem && (
                         <button
                           type="button"
                           onClick={() =>
@@ -949,7 +952,7 @@ export function ExamDetailPage() {
                     </div>
                   </div>
 
-                  {isExpanded && attempt.status !== 'InProgress' && (
+                  {isExpanded && canOpenPostMortem && (
                     <PostMortemPanel
                       attempt={attempt}
                       examTitle={bp.exam.title}

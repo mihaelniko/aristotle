@@ -368,6 +368,55 @@ describe('PostMortemPanel', () => {
     expect(screen.getByText('ConceptGap')).toBeInTheDocument();
     expect(screen.getByText('TimePressure')).toBeInTheDocument();
     expect(screen.getAllByText(/Structural Induction/).length).toBeGreaterThanOrEqual(1);
+    // Verify camelCase gradedItem fields (as written by both REST and MCP record_exam_postmortem) render cleanly
+    expect(screen.getByText(/15 \/ 25 pts/)).toBeInTheDocument();
+    expect(screen.getByText(/Incomplete proof/)).toBeInTheDocument();
+  });
+
+  it('resets savedSummary and errorTagRows cleanly when switching to a different attempt.id', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'recordExamPostmortem').mockResolvedValue({
+      attempt: {
+        ...submittedAttempt,
+        status: 'Graded',
+        scoreObtained: 18,
+        scoreMax: 20,
+        gradedItems: [
+          { questionRef: 'Q1', pointsAwarded: 18, pointsPossible: 20, feedbackMd: 'Solid.' },
+        ],
+        errorTags: [],
+      },
+      downgradedConcepts: [],
+      catchUpItems: [],
+    });
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <PostMortemPanel
+          attempt={submittedAttempt}
+          courseId="course-1"
+          concepts={concepts}
+        />
+      </MemoryRouter>
+    );
+
+    await user.type(screen.getByLabelText(/What happened/i), 'Attempt 1 mistake note');
+    await user.click(screen.getByRole('button', { name: /Save Error Post-Mortem/i }));
+    expect(await screen.findByText(/18 \/ 20 \(90%\)/)).toBeInTheDocument();
+
+    // Switching to a brand-new Submitted attempt must clear savedSummary and show fresh empty form
+    rerender(
+      <MemoryRouter>
+        <PostMortemPanel
+          attempt={{ ...submittedAttempt, id: 'att-sub-2', status: 'Submitted' }}
+          courseId="course-1"
+          concepts={concepts}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole('button', { name: /Save Error Post-Mortem/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/What happened/i)).toHaveValue('');
   });
 });
 
@@ -903,5 +952,337 @@ describe('StudyDeskPage ClosedBook proctor lock & post-submit unlock', () => {
       screen.getByText(/Exam Submitted — Grading & Error Post-Mortem Unlocked/i)
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Save Error Post-Mortem/i })).toBeInTheDocument();
+  });
+
+  it('shows Past Exam PDF read-only inside Exam Paper tab by default during ClosedBook PastExam TimedSimulation while keeping PDF Slides locked', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'getSession').mockResolvedValue({
+      id: 'sess-past-1',
+      courseId: 'course-1',
+      mode: 'ExamPrepTimedSimulation',
+      stage: 'CoreWork',
+      energyLevel: 'Normal',
+      status: 'Active',
+      targetDurationMin: 90,
+      activeFocusSec: 0,
+      startedAt: '2026-11-21T10:00:00.000Z',
+      linkedLectureIds: [],
+      linkedExamId: 'ex-1',
+      linkedAttemptId: 'att-past-1',
+      activeAssetId: null,
+      activePageNumber: null,
+      agenda: [],
+      turns: [],
+      proposals: [],
+      summaryMd: '',
+    });
+    vi.spyOn(apiClient, 'getCourse').mockResolvedValue({
+      id: 'course-1',
+      quartileId: 'q-1',
+      code: '2IT60',
+      name: 'Logic',
+      ects: 5,
+      archetype: 'MathTheory',
+      colorHex: '#818CF8',
+      targetGrade: 8,
+      gradingRules: { components: [], passThresholds: [] },
+      defaultCodeLanguage: 'python',
+      notificationsMuted: false,
+      archived: false,
+      createdAt: '2026-11-01T00:00:00.000Z',
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    });
+    vi.spyOn(apiClient, 'listAssets').mockResolvedValue([
+      {
+        id: 'asset-slides-secret',
+        courseId: 'course-1',
+        lectureId: 'lec-1',
+        examId: null,
+        kind: 'Slides',
+        originalFilename: 'secret-slides.pdf',
+        vaultRelPath: 'vault/secret-slides.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 2048,
+        pageCount: 10,
+        sha256: 's1',
+        outline: [],
+        textIndexStatus: 'Indexed',
+        createdAt: '2026-11-01T00:00:00.000Z',
+      },
+    ]);
+    vi.spyOn(apiClient, 'getCourseConcepts').mockResolvedValue({ nodes: [], edges: [] });
+    vi.spyOn(apiClient, 'getExamAttempt').mockResolvedValue({
+      attempt: {
+        id: 'att-past-1',
+        examId: 'ex-1',
+        sessionId: 'sess-past-1',
+        provenance: 'PastExam',
+        sourceAssetId: 'asset-pe-2025',
+        syntheticPaperId: null,
+        mode: 'TimedSimulation',
+        status: 'InProgress',
+        startedAt: new Date().toISOString(),
+        submittedAt: null,
+        durationLimitSec: 3600,
+        timeSpentSec: 0,
+        answers: {},
+        scoreObtained: null,
+        scoreMax: null,
+        gradedItems: [],
+        errorTags: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      exam: {
+        id: 'ex-1',
+        courseId: 'course-1',
+        kind: 'Midterm',
+        title: '2IT60 Past Exam Sim',
+        examAt: '2026-11-26T09:00:00.000Z',
+        durationMinutes: 90,
+        allowedAids: 'ClosedBook',
+        formatTags: ['FormalProof'],
+        passThreshold: 5.0,
+        rampUpLeadDays: 7,
+        formulaSheetAssetId: null,
+        blueprint: { sections: [], pointTotal: 100, notes: '' },
+        status: 'InRampUp',
+        recordedGrade: null,
+        externalUid: null,
+        manualOverride: false,
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z',
+      },
+      syntheticPaper: null,
+      sourceAsset: {
+        id: 'asset-pe-2025',
+        courseId: 'course-1',
+        lectureId: null,
+        examId: 'ex-1',
+        kind: 'PastExam',
+        originalFilename: '2IT60-Midterm-2025.pdf',
+        vaultRelPath: 'vault/2IT60-Midterm-2025.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 4096,
+        pageCount: 4,
+        sha256: 'pe1',
+        outline: [],
+        textIndexStatus: 'Indexed',
+        createdAt: '2026-11-01T00:00:00.000Z',
+      },
+    });
+
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <MemoryRouter initialEntries={['/sessions/sess-past-1']}>
+          <Routes>
+            <Route path="/sessions/:sessionId" element={<StudyDeskPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // Defaults to Exam Paper tab showing Past Exam PDF read-only (no Ask/Crop tutor buttons)
+    const examPaperTab = await screen.findByRole('tab', { name: /Exam Paper/i });
+    await waitFor(() => {
+      expect(examPaperTab).toHaveAttribute('aria-selected', 'true');
+    });
+    expect(screen.getAllByText(/2IT60-Midterm-2025\.pdf/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByRole('button', { name: /Ask About This Page/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Crop Region/i })).not.toBeInTheDocument();
+
+    // Switching to PDF Slides tab still shows ClosedBook lock and never leaks secret-slides.pdf
+    await user.click(screen.getByRole('tab', { name: /PDF Slides/i }));
+    expect(screen.getByTestId('proctor-slides-locked')).toBeInTheDocument();
+    expect(screen.queryByText('secret-slides.pdf')).not.toBeInTheDocument();
+  });
+
+  it('provides UI path to finish & record post-mortem in CoachedWalkthrough mode (StudyDeskPage & ExamDetailPage)', async () => {
+    const user = userEvent.setup();
+    const coachedAttempt = {
+      id: 'att-coached-1',
+      examId: 'ex-1',
+      sessionId: 'sess-coached-1',
+      provenance: 'Synthetic' as const,
+      sourceAssetId: null,
+      syntheticPaperId: 'syn-1',
+      mode: 'CoachedWalkthrough' as const,
+      status: 'InProgress' as const,
+      startedAt: new Date().toISOString(),
+      submittedAt: null,
+      durationLimitSec: 3600,
+      timeSpentSec: 0,
+      answers: {},
+      scoreObtained: null,
+      scoreMax: null,
+      gradedItems: [],
+      errorTags: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const exam = {
+      id: 'ex-1',
+      courseId: 'course-1',
+      kind: 'Midterm' as const,
+      title: '2IT60 Coached Midterm',
+      examAt: '2026-11-26T09:00:00.000Z',
+      durationMinutes: 90,
+      allowedAids: 'ClosedBook' as const,
+      formatTags: ['FormalProof' as const],
+      passThreshold: 5.0,
+      rampUpLeadDays: 7,
+      formulaSheetAssetId: null,
+      blueprint: { sections: [], pointTotal: 100, notes: '' },
+      status: 'InRampUp' as const,
+      recordedGrade: null,
+      externalUid: null,
+      manualOverride: false,
+      createdAt: '2026-11-01T00:00:00.000Z',
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    };
+
+    vi.spyOn(apiClient, 'getSession').mockResolvedValue({
+      id: 'sess-coached-1',
+      courseId: 'course-1',
+      mode: 'ExamPrepCoached',
+      stage: 'CoreWork',
+      energyLevel: 'Normal',
+      status: 'Active',
+      targetDurationMin: 60,
+      activeFocusSec: 120,
+      startedAt: '2026-11-21T10:00:00.000Z',
+      linkedLectureIds: [],
+      linkedExamId: 'ex-1',
+      linkedAttemptId: 'att-coached-1',
+      activeAssetId: null,
+      activePageNumber: null,
+      agenda: [],
+      turns: [],
+      proposals: [],
+      summaryMd: '',
+    });
+    vi.spyOn(apiClient, 'getCourse').mockResolvedValue({
+      id: 'course-1',
+      quartileId: 'q-1',
+      code: '2IT60',
+      name: 'Logic',
+      ects: 5,
+      archetype: 'MathTheory',
+      colorHex: '#818CF8',
+      targetGrade: 8,
+      gradingRules: { components: [], passThresholds: [] },
+      defaultCodeLanguage: 'python',
+      notificationsMuted: false,
+      archived: false,
+      createdAt: '2026-11-01T00:00:00.000Z',
+      updatedAt: '2026-11-01T00:00:00.000Z',
+    });
+    vi.spyOn(apiClient, 'listAssets').mockResolvedValue([]);
+    vi.spyOn(apiClient, 'getCourseConcepts').mockResolvedValue({ nodes: [], edges: [] });
+    vi.spyOn(apiClient, 'getExamAttempt').mockResolvedValue({
+      attempt: coachedAttempt,
+      exam,
+      syntheticPaper: {
+        id: 'syn-1',
+        examId: 'ex-1',
+        title: 'Coached Synthetic Mock',
+        provenance: 'Synthetic',
+        sourceLectureIds: ['lec-1'],
+        sourceLectures: [{ id: 'lec-1', weekNumber: 1, title: 'Propositional Logic' }],
+        difficulty: 'Standard',
+        durationMinutes: 60,
+        paper: {
+          questions: [
+            {
+              ref: 'Q1',
+              prompt_md: 'Prove P -> P.',
+              points: 20,
+              concept_ids: [],
+              source_citations: ['Lecture 1 p.1'],
+              rubric_md: '- 20 pts',
+            },
+          ],
+        },
+        createdAt: '2026-11-20T00:00:00.000Z',
+      },
+      sourceAsset: null,
+    });
+    const submitSpy = vi.spyOn(apiClient, 'submitExamAttempt').mockResolvedValue({
+      attempt: {
+        ...coachedAttempt,
+        status: 'Submitted',
+        submittedAt: new Date().toISOString(),
+      },
+      unlockedGrading: true,
+      alreadySubmitted: false,
+    });
+
+    const { unmount } = render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <MemoryRouter initialEntries={['/sessions/sess-coached-1']}>
+          <Routes>
+            <Route path="/sessions/:sessionId" element={<StudyDeskPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const finishBtn = await screen.findByRole('button', {
+      name: /Finish & Record Post-Mortem/i,
+    });
+    expect(screen.getByTestId('coached-exam-banner')).toBeInTheDocument();
+    await user.click(finishBtn);
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith('att-coached-1', expect.any(Object));
+    });
+    expect(await screen.findByRole('button', { name: /Save Error Post-Mortem/i })).toBeInTheDocument();
+    unmount();
+
+    // Also verify ExamDetailPage allows opening PostMortemPanel directly on an InProgress CoachedWalkthrough attempt
+    vi.spyOn(apiClient, 'getExamBlueprint').mockResolvedValue({
+      exam,
+      course: {
+        id: 'course-1',
+        code: '2IT60',
+        name: 'Logic',
+        archetype: 'MathTheory',
+        targetGrade: 8,
+      },
+      coveredLectures: [],
+      coveredConcepts: [],
+      pastExamAssets: [],
+      formulaSheetAsset: null,
+      questionMappings: [],
+      topicFrequency: [],
+      priorityDrillQueue: [],
+      syntheticPapers: [],
+      attempts: [{ ...coachedAttempt, sourceLabel: 'Synthetic Practice' }],
+      daysRemaining: 5,
+      readiness: {
+        overallReadinessPct: 50,
+        weightedMasteryPct: 50,
+        practiceAccuracyPct: null,
+        passRiskLevel: 'Medium',
+        passRiskReason: '',
+        weakConceptCount: 0,
+        estimatedHoursTo85: 2,
+        summaryText: '50% ready.',
+      },
+    });
+
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <MemoryRouter initialEntries={['/exams/ex-1']}>
+          <Routes>
+            <Route path="/exams/:examId" element={<ExamDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const recordPmBtn = await screen.findByRole('button', { name: /Record Post-Mortem/i });
+    await user.click(recordPmBtn);
+    expect(await screen.findByRole('button', { name: /Save Error Post-Mortem/i })).toBeInTheDocument();
   });
 });

@@ -169,14 +169,28 @@ export function WhiteboardPane({
   const excalidrawApiRef = useRef<ExcalidrawApi | null>(null);
   const pendingSceneRef = useRef<ExcalidrawSceneData | null>(null);
   const latestSceneRef = useRef<ExcalidrawSceneData>({ elements: [] });
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const themeRef = useRef<ThemeMode>(theme);
   themeRef.current = theme;
 
   const showTransientFeedback = useCallback((msg: string) => {
     setFeedbackMsg(msg);
-    setTimeout(() => {
+    if (feedbackTimerRef.current !== null) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = setTimeout(() => {
+      feedbackTimerRef.current = null;
       setFeedbackMsg((curr) => (curr === msg ? null : curr));
     }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        clearTimeout(feedbackTimerRef.current);
+        feedbackTimerRef.current = null;
+      }
+    };
   }, []);
 
   const applySceneToCanvas = useCallback(
@@ -572,6 +586,7 @@ export function WhiteboardPane({
         <Excalidraw
           excalidrawAPI={handleExcalidrawApi}
           theme={theme}
+          viewModeEnabled={disabled}
           onChange={
             handleSceneChange as unknown as ComponentProps<typeof Excalidraw>['onChange']
           }

@@ -647,6 +647,10 @@ export interface SessionRepo {
   listWhiteboardSnapshots(sessionId: string): WhiteboardSnapshot[];
 
   upsertCodeWorkspace(input: UpsertCodeWorkspaceInput): CodeWorkspace;
+  updateCodeWorkspaceLastRun(
+    sessionId: string,
+    lastRun: Record<string, unknown> | null
+  ): CodeWorkspace | null;
   getCodeWorkspace(sessionId: string): CodeWorkspace | null;
 
   finalizeWrapUp(sessionId: string, input: FinalizeWrapUpInput): StudySession;
@@ -1651,6 +1655,17 @@ export function createSessionRepo(db: AristotleDb, deps: SessionRepoDeps): Sessi
     return getCodeWorkspace(input.sessionId)!;
   }
 
+  function updateCodeWorkspaceLastRun(
+    sessionId: string,
+    lastRun: Record<string, unknown> | null
+  ): CodeWorkspace | null {
+    const now = nowIso();
+    db.raw
+      .prepare('UPDATE code_workspaces SET last_run_json = ?, updated_at = ? WHERE session_id = ?')
+      .run(lastRun === null ? null : JSON.stringify(lastRun), now, sessionId);
+    return getCodeWorkspace(sessionId);
+  }
+
   function getCodeWorkspace(sessionId: string): CodeWorkspace | null {
     const row = db.raw
       .prepare('SELECT * FROM code_workspaces WHERE session_id = ?')
@@ -1750,6 +1765,7 @@ export function createSessionRepo(db: AristotleDb, deps: SessionRepoDeps): Sessi
     getLatestWhiteboardSnapshot,
     listWhiteboardSnapshots,
     upsertCodeWorkspace,
+    updateCodeWorkspaceLastRun,
     getCodeWorkspace,
     finalizeWrapUp,
   };

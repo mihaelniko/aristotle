@@ -3,9 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MockRuntimeAdapter } from '@aristotle/agent-runtime';
+import {
+  MockRuntimeAdapter,
+  type AgentRuntimeAdapter,
+  type TurnAttachment,
+} from '@aristotle/agent-runtime';
 import { createAristotleMcpServer, createInternalApiClient } from '@aristotle/aristotle-mcp';
 import { buildApiServer } from '../src/app.js';
+import { writeMinimalTwoPagePdf } from './pdf-fixture.js';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 
@@ -628,5 +633,539 @@ describe('Exam Prep Engine API + WebSocket + live aristotle-mcp lock integration
     });
     expect(listAttemptsRes.statusCode).toBe(200);
     expect(listAttemptsRes.json()).toHaveLength(2);
+  });
+
+  it('blocks WS slide_page/slide_crop attachments (refId + inline base64), slide.focus, and startSession activeAssetId during pre-submit ClosedBook & FormulaSheet TimedSimulation', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aristotle-exam-proctor-'));
+    const capturedAttachments: TurnAttachment[][] = [];
+    const innerMock = new MockRuntimeAdapter({
+      scriptedReplies: ['Proctor reply 1.', 'Proctor reply 2.', 'Proctor reply 3.'],
+    });
+    const capturingAdapter: AgentRuntimeAdapter = {
+      checkAuth: () => innerMock.checkAuth(),
+      startSession: (p) => innerMock.startSession(p),
+      resumeSession: (p) => innerMock.resumeSession(p),
+      sendTurn: (h, text, attachments, onEvent) => {
+        capturedAttachments.push([...attachments]);
+        return innerMock.sendTurn(h, text, attachments, onEvent);
+      },
+      cancelTurn: (h) => innerMock.cancelTurn(h),
+      endSession: (h) => innerMock.endSession(h),
+    };
+    const app = await buildApiServer({
+      dataRoot: dir,
+      runtimeAdapter: capturingAdapter,
+      bindHost: '127.0.0.1',
+      port: 0,
+    });
+    const addr = await app.listen({ host: '127.0.0.1', port: 0 });
+    cleanups.push(async () => {
+      await app.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const qRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/quartiles',
+      payload: {
+        academicYearLabel: '2026-2027',
+        number: 2,
+        startDate: '2026-11-09',
+        endDate: '2027-01-24',
+        examStartDate: '2027-01-11',
+        examEndDate: '2027-01-24',
+        status: 'Active',
+      },
+    });
+    const quartile = qRes.json();
+
+    const cRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/courses',
+      payload: {
+        quartileId: quartile.id,
+        code: '2IT60',
+        name: 'Logic',
+        ects: 5,
+        archetype: 'MathTheory',
+      },
+    });
+    const course = cRes.json();
+
+    // Real PDFs in vault so rendering would succeed if not blocked
+    const slidesPdfPath = path.join(dir, 'vault', 'slides.pdf');
+    writeMinimalTwoPagePdf(slidesPdfPath, ['Secret Lecture Notes p1', 'Secret Lecture Notes p2']);
+    const slidesAsset = app.aristotleStore.academic.createMaterialAsset({
+      courseId: course.id,
+      kind: 'Slides',
+      originalFilename: 'slides.pdf',
+      vaultRelPath: 'vault/slides.pdf',
+      mimeType: 'application/pdf',
+      byteSize: fs.statSync(slidesPdfPath).size,
+      pageCount: 2,
+      sha256: 'slides-real-sha',
+      textIndexStatus: 'Indexed',
+    });
+
+    const sheetPdfPath = path.join(dir, 'vault', 'formula.pdf');
+    writeMinimalTwoPagePdf(sheetPdfPath, ['Formula Sheet p1']);
+    const formulaAsset = app.aristotleStore.academic.createMaterialAsset({
+      courseId: course.id,
+      kind: 'FormulaSheet',
+      originalFilename: 'formula.pdf',
+      vaultRelPath: 'vault/formula.pdf',
+      mimeType: 'application/pdf',
+      byteSize: fs.statSync(sheetPdfPath).size,
+      pageCount: 1,
+      sha256: 'formula-real-sha',
+      textIndexStatus: 'Indexed',
+    });
+
+    const closedExamRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/exams`,
+      payload: {
+        kind: 'Midterm',
+        title: 'ClosedBook Midterm',
+        examAt: '2026-12-01T09:00:00.000Z',
+        allowedAids: 'ClosedBook',
+      },
+    });
+    const closedExam = closedExamRes.json();
+
+    // Direct POST /api/v1/sessions with ClosedBook ExamPrepTimedSimulation must sanitize activeAssetId -> null
+    const directClosedSessRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sessions',
+      payload: {
+        courseId: course.id,
+        mode: 'ExamPrepTimedSimulation',
+        linkedExamId: closedExam.id,
+        activeAssetId: slidesAsset.id,
+      },
+    });
+    expect(directClosedSessRes.statusCode).toBe(201);
+    const closedSession = directClosedSessRes.json();
+    expect(closedSession.activeAssetId).toBeNull();
+
+    // WS slide.focus and turn.send with refId + inline base64Data slide_page must be rejected/dropped
+    const wsClosed = new WebSocket(`${addr.replace('http', 'ws')}/ws/sessions/${closedSession.id}`);
+    const closedErrors: Array<Record<string, unknown>> = [];
+    await new Promise<void>((resolve, reject) => {
+      wsClosed.on('error', reject);
+      wsClosed.on('message', (raw) => {
+        const frame = JSON.parse(raw.toString()) as Record<string, unknown>;
+        if (frame.type === 'session.snapshot') {
+          wsClosed.send(
+            JSON.stringify({
+              type: 'slide.focus',
+              assetId: slidesAsset.id,
+              pageNumber: 1,
+            })
+          );
+          wsClosed.send(
+            JSON.stringify({
+              type: 'turn.send',
+              clientMessageId: 'cb-leak-attempt',
+              text: 'Read these slides for me during closed book exam.',
+              attachments: [
+                {
+                  kind: 'slide_page',
+                  refId: `${slidesAsset.id}:1`,
+                  mimeType: 'image/png',
+                  caption: 'RefId slide leak',
+                },
+                {
+                  kind: 'slide_crop',
+                  mimeType: 'image/png',
+                  base64Data: 'aW5saW5lLWxlYWs=',
+                  caption: 'Inline base64 slide leak',
+                },
+              ],
+            })
+          );
+        } else if (frame.type === 'turn.error') {
+          closedErrors.push(frame);
+        } else if (frame.type === 'turn.completed') {
+          resolve();
+        }
+      });
+    });
+    wsClosed.close();
+
+    expect(closedErrors.some((e) => String(e.message).includes('ClosedBook'))).toBe(true);
+    expect(app.aristotleStore.sessions.getSession(closedSession.id)?.activeAssetId).toBeNull();
+    expect(capturedAttachments).toHaveLength(1);
+    expect(capturedAttachments[0]).toEqual([]);
+
+    // Now test FormulaSheet TimedSimulation
+    const fsExamRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/exams`,
+      payload: {
+        kind: 'Final',
+        title: 'FormulaSheet Final',
+        examAt: '2026-12-10T09:00:00.000Z',
+        allowedAids: 'FormulaSheet',
+        formulaSheetAssetId: formulaAsset.id,
+      },
+    });
+    const fsExam = fsExamRes.json();
+
+    const directFsSessRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sessions',
+      payload: {
+        courseId: course.id,
+        mode: 'ExamPrepTimedSimulation',
+        linkedExamId: fsExam.id,
+        activeAssetId: slidesAsset.id, // forbidden under FormulaSheet -> sanitized to null
+      },
+    });
+    expect(directFsSessRes.statusCode).toBe(201);
+    const fsSession = directFsSessRes.json();
+    expect(fsSession.activeAssetId).toBeNull();
+
+    const wsFs = new WebSocket(`${addr.replace('http', 'ws')}/ws/sessions/${fsSession.id}`);
+    const fsErrors: Array<Record<string, unknown>> = [];
+    await new Promise<void>((resolve, reject) => {
+      wsFs.on('error', reject);
+      wsFs.on('message', (raw) => {
+        const frame = JSON.parse(raw.toString()) as Record<string, unknown>;
+        if (frame.type === 'session.snapshot') {
+          // Forbidden slide focus -> rejected
+          wsFs.send(JSON.stringify({ type: 'slide.focus', assetId: slidesAsset.id, pageNumber: 1 }));
+          // Allowed formula sheet focus -> accepted
+          wsFs.send(JSON.stringify({ type: 'slide.focus', assetId: formulaAsset.id, pageNumber: 1 }));
+          // Turn with 3 attachments: forbidden slide refId, raw inline base64 without refId, and allowed formula sheet refId
+          wsFs.send(
+            JSON.stringify({
+              type: 'turn.send',
+              clientMessageId: 'fs-mixed-att',
+              text: 'Check formula sheet only.',
+              attachments: [
+                {
+                  kind: 'slide_page',
+                  refId: `${slidesAsset.id}:1`,
+                  mimeType: 'image/png',
+                  caption: 'Forbidden slides',
+                },
+                {
+                  kind: 'slide_crop',
+                  mimeType: 'image/png',
+                  base64Data: 'cmF3LWlubGluZQ==',
+                  caption: 'Raw inline without formula refId',
+                },
+                {
+                  kind: 'slide_page',
+                  refId: `${formulaAsset.id}:1`,
+                  mimeType: 'image/png',
+                  caption: 'Allowed formula sheet',
+                },
+              ],
+            })
+          );
+        } else if (frame.type === 'turn.error') {
+          fsErrors.push(frame);
+        } else if (frame.type === 'turn.completed') {
+          resolve();
+        }
+      });
+    });
+    wsFs.close();
+
+    expect(fsErrors.some((e) => String(e.message).includes('FormulaSheet'))).toBe(true);
+    expect(app.aristotleStore.sessions.getSession(fsSession.id)?.activeAssetId).toBe(formulaAsset.id);
+    expect(capturedAttachments).toHaveLength(2);
+    expect(capturedAttachments[1]).toHaveLength(1);
+    expect(capturedAttachments[1][0]?.caption).toBe('Allowed formula sheet');
+    expect(capturedAttachments[1][0]?.base64Data).toBeTruthy();
+  });
+
+  it('auto-links uploaded FormulaSheet PDF to exams.formula_sheet_asset_id and unlocks FormulaSheet TimedSimulation access', async () => {
+    const { dir, app, course, slidesAsset } = await createExamEngineFixture();
+
+    const examRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/exams`,
+      payload: {
+        kind: 'Final',
+        title: 'FormulaSheet Upload Exam',
+        examAt: '2026-12-15T09:00:00.000Z',
+        allowedAids: 'FormulaSheet',
+      },
+    });
+    expect(examRes.statusCode).toBe(201);
+    const exam = examRes.json();
+    expect(exam.formulaSheetAssetId).toBeNull();
+
+    // Upload a FormulaSheet PDF via multipart POST /api/v1/courses/:courseId/assets with examId
+    const tmpPdf = path.join(dir, 'tmp-formula-sheet.pdf');
+    writeMinimalTwoPagePdf(tmpPdf, ['Key Logic Equivalences']);
+    const pdfBytes = fs.readFileSync(tmpPdf);
+
+    const boundary = '----AristotleFormulaBoundary123';
+    const body = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="kind"\r\n\r\nFormulaSheet\r\n`),
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="examId"\r\n\r\n${exam.id}\r\n`),
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="logic-formulas.pdf"\r\nContent-Type: application/pdf\r\n\r\n`
+      ),
+      pdfBytes,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+
+    const uploadRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/assets`,
+      headers: {
+        'content-type': `multipart/form-data; boundary=${boundary}`,
+      },
+      payload: body,
+    });
+    expect(uploadRes.statusCode).toBe(201);
+    const uploadedAsset = uploadRes.json();
+
+    // Verify exams.formula_sheet_asset_id was automatically linked
+    const updatedExam = app.aristotleStore.academic.getExam(exam.id)!;
+    expect(updatedExam.formulaSheetAssetId).toBe(uploadedAsset.id);
+
+    // Start FormulaSheet TimedSimulation -> activeAssetId is automatically the uploaded formula sheet
+    const startRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/exams/${exam.id}/attempts`,
+      payload: {
+        provenance: 'Synthetic',
+        mode: 'TimedSimulation',
+      },
+    });
+    expect(startRes.statusCode).toBe(201);
+    const { session } = startRes.json();
+    expect(session.activeAssetId).toBe(uploadedAsset.id);
+
+    // MCP read_slide_page allows the uploaded formula sheet and denies course slides
+    const mcp = createAristotleMcpServer({
+      sessionId: session.id,
+      store: app.aristotleStore,
+      dataRoot: dir,
+      internalClient: createInternalApiClient(),
+    });
+    const allowedSheet = await mcp.invokeToolForTest('read_slide_page', {
+      asset_id: uploadedAsset.id,
+      page_number: 1,
+      include_image: false,
+    });
+    expect(allowedSheet.isError).toBe(false);
+
+    const deniedSlides = await mcp.invokeToolForTest('read_slide_page', {
+      asset_id: slidesAsset.id,
+      page_number: 1,
+      include_image: false,
+    });
+    expect(deniedSlides.isError).toBe(true);
+    expect(deniedSlides.errorCode).toBe('ERR_ALLOWED_AIDS_DENIED');
+  });
+
+  it('rejects non-PastExam assets in PastExam attempts (ERR_INVALID_ATTEMPT), cleans up orphaned attempts on startSession error, enriches sourceLectures, preserves multi-PDF Q1 mappings, and uses exam_lectures readiness fallback', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aristotle-exam-reg-'));
+    let shouldFailStart = false;
+    const innerMock = new MockRuntimeAdapter({ scriptedReplies: ['Ok'] });
+    const flakyAdapter: AgentRuntimeAdapter = {
+      checkAuth: () => innerMock.checkAuth(),
+      startSession: async (p) => {
+        if (shouldFailStart) {
+          throw new Error('Simulated runtime boot failure');
+        }
+        return innerMock.startSession(p);
+      },
+      resumeSession: (p) => innerMock.resumeSession(p),
+      sendTurn: (h, t, a, cb) => innerMock.sendTurn(h, t, a, cb),
+      cancelTurn: (h) => innerMock.cancelTurn(h),
+      endSession: (h) => innerMock.endSession(h),
+    };
+    const app = await buildApiServer({
+      dataRoot: dir,
+      runtimeAdapter: flakyAdapter,
+      bindHost: '127.0.0.1',
+      port: 0,
+    });
+    cleanups.push(async () => {
+      await app.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const qRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/quartiles',
+      payload: {
+        academicYearLabel: '2026-2027',
+        number: 2,
+        startDate: '2026-11-09',
+        endDate: '2027-01-24',
+        examStartDate: '2027-01-11',
+        examEndDate: '2027-01-24',
+        status: 'Active',
+      },
+    });
+    const quartile = qRes.json();
+    const cRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/courses',
+      payload: {
+        quartileId: quartile.id,
+        code: '2IT60',
+        name: 'Logic',
+        ects: 5,
+        archetype: 'MathTheory',
+      },
+    });
+    const course = cRes.json();
+
+    const l1 = app.aristotleStore.academic.createLecture({
+      courseId: course.id,
+      weekNumber: 1,
+      title: 'Propositional Logic',
+    });
+    const l2 = app.aristotleStore.academic.createLecture({
+      courseId: course.id,
+      weekNumber: 2,
+      title: 'Predicate Logic',
+    });
+    const [c1] = app.aristotleStore.concepts.upsertLectureConcepts(l1.id, [
+      { title: 'Truth Tables', summary: 'Boolean valuations' },
+    ]);
+    app.aristotleStore.concepts.upsertLectureConcepts(l2.id, [
+      { title: 'Quantifiers', summary: 'First-order quantifiers' },
+    ]);
+
+    const slidesAsset = app.aristotleStore.academic.createMaterialAsset({
+      courseId: course.id,
+      kind: 'Slides',
+      originalFilename: 'lec1.pdf',
+      vaultRelPath: 'vault/lec1.pdf',
+      mimeType: 'application/pdf',
+      byteSize: 100,
+      pageCount: 2,
+      sha256: 's1',
+      textIndexStatus: 'Indexed',
+    });
+    const pastExam1 = app.aristotleStore.academic.createMaterialAsset({
+      courseId: course.id,
+      kind: 'PastExam',
+      originalFilename: '2024-Midterm.pdf',
+      vaultRelPath: 'vault/2024.pdf',
+      mimeType: 'application/pdf',
+      byteSize: 100,
+      pageCount: 2,
+      sha256: 'pe1',
+      textIndexStatus: 'Indexed',
+    });
+    const pastExam2 = app.aristotleStore.academic.createMaterialAsset({
+      courseId: course.id,
+      kind: 'PastExam',
+      originalFilename: '2025-Midterm.pdf',
+      vaultRelPath: 'vault/2025.pdf',
+      mimeType: 'application/pdf',
+      byteSize: 100,
+      pageCount: 2,
+      sha256: 'pe2',
+      textIndexStatus: 'Indexed',
+    });
+
+    // Create exam linked ONLY to lecture 1 (no direct exam_concepts) to verify readiness fallback
+    const examRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/exams`,
+      payload: {
+        kind: 'Midterm',
+        title: 'Lecture-Scoped Midterm',
+        examAt: '2026-12-01T09:00:00.000Z',
+        allowedAids: 'ClosedBook',
+        lectureIds: [l1.id],
+      },
+    });
+    const exam = examRes.json();
+
+    // Readiness should scope to lecture 1's 1 concept (not all 2 course concepts)
+    const readinessRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/exams/${exam.id}/readiness`,
+    });
+    expect(readinessRes.statusCode).toBe(200);
+    expect(readinessRes.json().conceptCount).toBe(1);
+
+    // 1. PastExam attempt with Slides asset must fail with 400 ERR_INVALID_ATTEMPT
+    const badAssetAttemptRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/exams/${exam.id}/attempts`,
+      payload: {
+        provenance: 'PastExam',
+        mode: 'TimedSimulation',
+        sourceAssetId: slidesAsset.id,
+      },
+    });
+    expect(badAssetAttemptRes.statusCode).toBe(400);
+    expect(badAssetAttemptRes.json().error).toBe('ERR_INVALID_ATTEMPT');
+
+    // 2. Orphaned attempt cleanup when orchestrator.startSession rejects
+    shouldFailStart = true;
+    const failedStartRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/exams/${exam.id}/attempts`,
+      payload: {
+        provenance: 'PastExam',
+        mode: 'TimedSimulation',
+        sourceAssetId: pastExam1.id,
+      },
+    });
+    expect(failedStartRes.statusCode).toBe(500);
+    expect(app.aristotleStore.academic.listExamAttempts(exam.id)).toHaveLength(0);
+    shouldFailStart = false;
+
+    // 3. Mapping Q1 on two different PastExam PDFs keeps both mappings distinct
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/exams/${exam.id}/question-mappings`,
+      payload: {
+        sourceAssetId: pastExam1.id,
+        mappings: [{ questionRef: 'Q1', conceptId: c1.id, points: 15, questionFormat: 'FormalProof' }],
+      },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/exams/${exam.id}/question-mappings`,
+      payload: {
+        sourceAssetId: pastExam2.id,
+        mappings: [{ questionRef: 'Q1', conceptId: c1.id, points: 20, questionFormat: 'FormalProof' }],
+      },
+    });
+    expect(app.aristotleStore.academic.listExamQuestionMappings(exam.id)).toHaveLength(2);
+
+    // 4. GET /api/v1/exam-attempts/:attemptId enriches syntheticPaper with sourceLectures
+    const synthRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/exams/${exam.id}/synthetic`,
+      payload: { scope: 'FullExam', difficulty: 'Standard', sourceLectureIds: [l1.id] },
+    });
+    const synthPaper = synthRes.json();
+    const attRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/exams/${exam.id}/attempts`,
+      payload: {
+        provenance: 'Synthetic',
+        mode: 'TimedSimulation',
+        syntheticPaperId: synthPaper.id,
+        launchSession: false,
+      },
+    });
+    const attemptId = attRes.json().attempt.id;
+    const detailRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/exam-attempts/${attemptId}`,
+    });
+    expect(detailRes.statusCode).toBe(200);
+    expect(detailRes.json().syntheticPaper.sourceLectures).toEqual([
+      { id: l1.id, weekNumber: 1, title: 'Propositional Logic' },
+    ]);
   });
 });

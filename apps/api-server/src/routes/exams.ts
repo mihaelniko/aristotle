@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { DomainStore } from '@aristotle/domain-store';
+import { resolveExamFormulaSheetAssetId, type DomainStore } from '@aristotle/domain-store';
 import {
   EnergyLevelSchema,
   ErrorRootCauseSchema,
@@ -176,25 +176,33 @@ export async function registerExamRoutes(
       const sessionMode =
         body.mode === 'TimedSimulation' ? 'ExamPrepTimedSimulation' : 'ExamPrepCoached';
 
+      const resolvedFormulaSheetAssetId = resolveExamFormulaSheetAssetId(deps.store, exam);
+
       // ClosedBook safety: NEVER attach slides/notes/source assets as activeAssetId during ClosedBook TimedSimulation!
       let activeAssetId: string | null = null;
       if (body.mode === 'CoachedWalkthrough') {
-        activeAssetId = attempt.sourceAssetId ?? exam.formulaSheetAssetId ?? null;
+        activeAssetId = attempt.sourceAssetId ?? resolvedFormulaSheetAssetId;
       } else if (exam.allowedAids === 'FormulaSheet') {
-        activeAssetId = exam.formulaSheetAssetId ?? null;
+        activeAssetId = resolvedFormulaSheetAssetId;
       } else if (exam.allowedAids === 'OpenBook' || exam.allowedAids === 'Laptop') {
-        activeAssetId = attempt.sourceAssetId ?? exam.formulaSheetAssetId ?? null;
+        activeAssetId = attempt.sourceAssetId ?? resolvedFormulaSheetAssetId;
       }
 
-      const session = await deps.orchestrator.startSession({
-        courseId: exam.courseId,
-        mode: sessionMode,
-        energyLevel: body.energyLevel,
-        targetDurationMin: Math.max(5, Math.round(attempt.durationLimitSec / 60)),
-        linkedExamId: exam.id,
-        linkedAttemptId: attempt.id,
-        activeAssetId,
-      });
+      let session;
+      try {
+        session = await deps.orchestrator.startSession({
+          courseId: exam.courseId,
+          mode: sessionMode,
+          energyLevel: body.energyLevel,
+          targetDurationMin: Math.max(5, Math.round(attempt.durationLimitSec / 60)),
+          linkedExamId: exam.id,
+          linkedAttemptId: attempt.id,
+          activeAssetId,
+        });
+      } catch (err) {
+        deps.store.academic.deleteExamAttempt(attempt.id, true);
+        throw err;
+      }
 
       const linkedAttempt =
         deps.store.academic.updateExamAttempt(attempt.id, { sessionId: session.id }) ?? attempt;
@@ -215,9 +223,28 @@ export async function registerExamRoutes(
           `Exam attempt '${request.params.attemptId}' not found.`
         );
       }
-      const exam = deps.store.academic.getExam(attempt.examId);
-      const syntheticPaper = attempt.syntheticPaperId
+      const rawExam = deps.store.academic.getExam(attempt.examId);
+      const exam = rawExam
+        ? {
+            ...rawExam,
+            formulaSheetAssetId: resolveExamFormulaSheetAssetId(deps.store, rawExam),
+          }
+        : null;
+      const rawSyntheticPaper = attempt.syntheticPaperId
         ? deps.store.academic.getSyntheticExamPaper(attempt.syntheticPaperId)
+        : null;
+      const syntheticPaper = rawSyntheticPaper
+        ? {
+            ...rawSyntheticPaper,
+            sourceLectures: rawSyntheticPaper.sourceLectureIds
+              .map((lid) => deps.store.academic.getLecture(lid))
+              .filter((lec): lec is NonNullable<typeof lec> => lec !== null)
+              .map((lec) => ({
+                id: lec.id,
+                weekNumber: lec.weekNumber,
+                title: lec.title,
+              })),
+          }
         : null;
       const sourceAsset = attempt.sourceAssetId
         ? deps.store.academic.getMaterialAsset(attempt.sourceAssetId)

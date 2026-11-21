@@ -439,7 +439,7 @@ export interface SyntheticExamQuestion {
   ref: string;
   prompt_md: string;
   points: number;
-  format: string;
+  format?: string;
   concept_ids: string[];
   source_citations: string[];
   rubric_md: string;
@@ -584,7 +584,7 @@ export interface StartExamAttemptResponse {
 export interface ExamAttemptDetailResponse {
   attempt: ExamAttempt;
   exam: Exam | null;
-  syntheticPaper: SyntheticExamPaper | null;
+  syntheticPaper: (SyntheticExamPaper & { sourceLectures?: SyntheticLectureRef[] }) | null;
   sourceAsset: MaterialAsset | null;
 }
 

@@ -238,6 +238,19 @@ describe('Whiteboard snapshot backend routes & orchestrator attachment resolutio
     const traversalSnap = traversalSave.json();
     expect(traversalSnap.sceneRelPath).toMatch(/^vault\/2026-2027\/Q2\/2IT60\/[^/]+\.excalidraw\.json$/);
     expect(traversalSnap.pngRelPath).toMatch(/^vault\/2026-2027\/Q2\/2IT60\/[^/]+\.png$/);
+
+    // Blank/whitespace-only title transforms cleanly to default 'Sketch'
+    const blankTitleSave = await app.inject({
+      method: 'POST',
+      url: `/api/v1/sessions/${session.id}/whiteboard/snapshots`,
+      payload: {
+        title: '   ',
+        scene: { elements: [] },
+        pngBase64: VALID_PNG_BASE64,
+      },
+    });
+    expect(blankTitleSave.statusCode).toBe(201);
+    expect(blankTitleSave.json().title).toBe('Sketch');
   });
 
   it('rejects non-PNG payloads with 400 ERR_INVALID_PNG and unknown sessions/snapshots with 404', async () => {

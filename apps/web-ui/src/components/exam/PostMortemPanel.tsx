@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ERROR_ROOT_CAUSES,
   type ConceptNodeDto,
@@ -160,6 +160,7 @@ export function PostMortemPanel({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedSummary, setSavedSummary] = useState<RecordExamPostmortemResponse | null>(null);
+  const prevAttemptIdRef = useRef<string>(attempt.id);
 
   useEffect(() => {
     const items = buildInitialGradedItems(attempt, syntheticPaper);
@@ -168,11 +169,24 @@ export function PostMortemPanel({
     setScoreObtained(attempt.scoreObtained ?? sums.obtained);
     setScoreMax(attempt.scoreMax ?? sums.max);
     setErrorMsg(null);
+    if (prevAttemptIdRef.current !== attempt.id) {
+      prevAttemptIdRef.current = attempt.id;
+      setSavedSummary(null);
+      setErrorTagRows([
+        {
+          id: nextTagId(),
+          questionRef: items[0]?.questionRef ?? 'Q1',
+          rootCause: 'ConceptGap',
+          conceptId: '',
+          note: '',
+        },
+      ]);
+    }
   }, [attempt.id, attempt.status, syntheticPaper]);
 
   const conceptMap = new Map(concepts.map((c) => [c.id, c]));
 
-  if (attempt.status === 'InProgress') {
+  if (attempt.mode === 'TimedSimulation' && attempt.status === 'InProgress') {
     return (
       <div
         data-testid="postmortem-locked"
