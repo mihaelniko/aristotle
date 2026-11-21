@@ -1,13 +1,16 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import type { ConceptNodeDto } from '@aristotle/shared';
 import { AppShell } from '../src/components/AppShell.js';
-import type {
-  Course,
-  EnrichedAhaEntry,
-  LearnerProfile,
+import {
+  apiClient,
+  type Course,
+  type EnrichedAhaEntry,
+  type LearnerProfile,
+  type UpdateLearnerProfileRequest,
 } from '../src/lib/api-client.js';
 import { AhaJournalPage } from '../src/pages/AhaJournalPage.js';
 import { LearnerProfilePage } from '../src/pages/LearnerProfilePage.js';
@@ -321,6 +324,168 @@ describe('LearnerProfilePage (Task 3.2)', () => {
     const muteToggle = screen.getByRole('checkbox', { name: /Mute notifications for 2IT60/i });
     await user.click(muteToggle);
     expect(onToggleCourseMute).toHaveBeenCalledWith('c-2it60', true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('renders a calm error and Retry state without editable forms when initial live profile fetch fails', async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+      },
+    });
+
+    const getProfileSpy = vi
+      .spyOn(apiClient, 'getLearnerProfile')
+      .mockRejectedValueOnce(new Error('Network down'))
+      .mockResolvedValueOnce(SAMPLE_PROFILE);
+    vi.spyOn(apiClient, 'listCourses').mockResolvedValue(COURSES);
+    const updateProfileSpy = vi.spyOn(apiClient, 'updateLearnerProfile');
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <LearnerProfilePage />
+      </QueryClientProvider>
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/Could not load your Learner Profile/i);
+    expect(screen.queryByRole('button', { name: /Save Preferences/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add Effective Pattern/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add Pattern to Avoid/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add Blind Spot/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Daily goal \(minutes\)/i)).not.toBeInTheDocument();
+
+    const retryButton = screen.getByRole('button', { name: /Retry/i });
+    await user.click(retryButton);
+
+    expect(getProfileSpy).toHaveBeenCalledTimes(2);
+    expect(
+      await screen.findByText(/Small concrete examples before formal definitions/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Save Preferences/i })).toBeInTheDocument();
+    expect(updateProfileSpy).not.toHaveBeenCalled();
+  });
+
+  it('blocks editable forms in controlled mode when profile is undefined and invokes onRetry', async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+
+    render(
+      <LearnerProfilePage
+        profile={undefined}
+        errorMessage="Local API server unavailable."
+        onRetry={onRetry}
+      />
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Local API server unavailable\./i);
+    expect(screen.queryByRole('button', { name: /Save Preferences/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add Effective Pattern/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Retry/i }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves unsaved preference edits across effective pattern and blind-spot mutations', async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+      },
+    });
+
+    let serverProfile: LearnerProfile = structuredClone(SAMPLE_PROFILE);
+
+    vi.spyOn(apiClient, 'getLearnerProfile').mockImplementation(async () =>
+      structuredClone(serverProfile)
+    );
+    vi.spyOn(apiClient, 'listCourses').mockResolvedValue(COURSES);
+    vi.spyOn(apiClient, 'updateLearnerProfile').mockImplementation(
+      async (patch: UpdateLearnerProfileRequest) => {
+        // Simulate JSON response returning fresh root & nested object references
+        serverProfile = {
+          ...structuredClone(serverProfile),
+          ...(patch.effectivePatterns !== undefined
+            ? { effectivePatterns: [...patch.effectivePatterns] }
+            : {}),
+          ...(patch.avoidPatterns !== undefined ? { avoidPatterns: [...patch.avoidPatterns] } : {}),
+          ...(patch.blindSpots !== undefined
+            ? {
+                blindSpots: patch.blindSpots.map((spot) => ({
+                  ...spot,
+                  observedAt: spot.observedAt ?? '2026-11-21T12:00:00.000Z',
+                })),
+              }
+            : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        return structuredClone(serverProfile);
+      }
+    );
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <LearnerProfilePage />
+      </QueryClientProvider>
+    );
+
+    // Wait for live profile to load
+    const dailyGoalInput = await screen.findByLabelText(/Daily goal \(minutes\)/i);
+    const stepInput = screen.getByLabelText(/Preferred step \(minutes\)/i);
+    const quietCheckbox = screen.getByRole('checkbox', { name: /Enable quiet hours/i });
+
+    // Edit preferences WITHOUT saving
+    await user.clear(dailyGoalInput);
+    await user.type(dailyGoalInput, '45');
+    await user.clear(stepInput);
+    await user.type(stepInput, '12');
+    await user.click(quietCheckbox);
+
+    expect(dailyGoalInput).toHaveValue(45);
+    expect(stepInput).toHaveValue(12);
+    expect(quietCheckbox).not.toBeChecked();
+
+    // 1. Add an Effective Pattern (mutates server profile and updates React Query cache)
+    await user.type(
+      screen.getByLabelText(/New effective explanation pattern/i),
+      'Visualize invariants before writing proofs'
+    );
+    await user.click(screen.getByRole('button', { name: /Add Effective Pattern/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/Effective pattern added\./i);
+
+    expect(dailyGoalInput).toHaveValue(45);
+    expect(stepInput).toHaveValue(12);
+    expect(quietCheckbox).not.toBeChecked();
+
+    // 2. Delete an Effective Pattern
+    await user.click(
+      screen.getByRole('button', {
+        name: /Delete effective pattern: Small concrete examples before formal definitions/i,
+      })
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent(/Effective pattern removed\./i);
+
+    expect(dailyGoalInput).toHaveValue(45);
+    expect(stepInput).toHaveValue(12);
+    expect(quietCheckbox).not.toBeChecked();
+
+    // 3. Add a Blind Spot
+    await user.type(screen.getByLabelText(/Blind spot domain/i), 'Graph Theory');
+    await user.type(
+      screen.getByLabelText(/Blind spot description/i),
+      'Confuses BFS queue invariant with DFS recursion order'
+    );
+    await user.click(screen.getByRole('button', { name: /Add Blind Spot/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/Blind spot recorded\./i);
+
+    // All unsaved preference drafts must still survive untouched
+    expect(dailyGoalInput).toHaveValue(45);
+    expect(stepInput).toHaveValue(12);
+    expect(quietCheckbox).not.toBeChecked();
   });
 });
 
