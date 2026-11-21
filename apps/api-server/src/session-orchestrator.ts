@@ -544,13 +544,17 @@ export class SessionOrchestrator {
       }
     }
 
+    const learnerProfile = this.store.queue.getLearnerProfile();
+    const initialStage: SessionStage = req.mode === 'LowEnergyWin' ? 'CoreWork' : 'Setup';
+
     const created = this.store.sessions.createSession({
       courseId: req.courseId,
       mode: req.mode,
-      stage: 'Setup',
+      stage: initialStage,
       energyLevel: req.energyLevel ?? (req.mode === 'LowEnergyWin' ? 'Low' : 'Normal'),
       status: 'Active',
       targetDurationMin: req.targetDurationMin ?? defaultDuration,
+      idleTimeoutSec: learnerProfile.idleTimeoutSec,
       linkedLectureIds,
       linkedAssignmentId: req.linkedAssignmentId ?? null,
       linkedExamId: req.linkedExamId ?? null,

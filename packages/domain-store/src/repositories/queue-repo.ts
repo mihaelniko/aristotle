@@ -124,6 +124,13 @@ export interface StreakSummary extends StreakRow {
   totalXp: number;
 }
 
+export interface InactivitySummary {
+  lastActiveDayDate: string | null;
+  inactiveDays: number;
+  openCatchUpCount: number;
+  shouldOfferTriage: boolean;
+}
+
 export interface TodayQueueLecture {
   id: string;
   courseId: string;
@@ -336,6 +343,12 @@ export interface QueueRepo {
   ): LearnerProfile;
 
   getStreakSummary(dayDate: string): StreakSummary;
+  listRecentStreakDays(limit?: number): StreakRow[];
+  getInactivitySummary(nowIsoStr: string): InactivitySummary;
+  seedStreakLedgerDay(
+    row: StreakRow,
+    options?: { clearAfterDayDate?: boolean }
+  ): StreakRow;
   recordDailyStudyActivity(
     dayDate: string,
     activeSecDelta: number,
@@ -688,12 +701,14 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
 
     let streakCount = prev.streakCount;
     let freezeTokensBalance = prev.freezeTokensBalance;
+    let freezeTokenUsed = false;
 
     if (dayDiff > 1) {
       const missedIntermediateDays = dayDiff - 1;
       if (streakCount > 0) {
         if (missedIntermediateDays <= freezeTokensBalance) {
           freezeTokensBalance -= missedIntermediateDays;
+          freezeTokenUsed = true;
         } else {
           freezeTokensBalance = 0;
           streakCount = 0;
@@ -706,13 +721,132 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
       activeStudySec: 0,
       winSessionCompleted: false,
       dailyGoalMet: false,
-      freezeTokenUsed: false,
+      freezeTokenUsed,
       freezeTokensBalance,
       streakCount,
       xpEarned: 0,
       dailyGoalMin: profile.dailyGoalMin,
       totalXp,
     };
+  }
+
+  function listRecentStreakDays(limit = 14): StreakRow[] {
+    const safeLimit = Math.max(1, Math.min(90, Math.floor(limit)));
+    const rows = db.raw
+      .prepare('SELECT * FROM streak_ledger ORDER BY day_date DESC LIMIT ?')
+      .all(safeLimit) as unknown as StreakDbRow[];
+    return rows.map(mapStreakRow).reverse();
+  }
+
+  function getInactivitySummary(nowIsoStr: string): InactivitySummary {
+    const dayDate = nowIsoStr.slice(0, 10);
+    const todayMs = Date.parse(`${dayDate}T00:00:00Z`);
+
+    const latestStreakRow = db.raw
+      .prepare(
+        `SELECT day_date FROM streak_ledger
+         WHERE day_date <= ?
+           AND (active_study_sec > 0 OR win_session_completed = 1 OR daily_goal_met = 1)
+         ORDER BY day_date DESC
+         LIMIT 1`
+      )
+      .get(dayDate) as unknown as { day_date: string } | undefined;
+
+    let lastActiveDayDate: string | null = latestStreakRow?.day_date ?? null;
+
+    if (!lastActiveDayDate) {
+      const latestSessionRow = db.raw
+        .prepare(
+          `SELECT MAX(COALESCE(last_activity_at, started_at)) AS ts
+           FROM study_sessions
+           WHERE substr(COALESCE(last_activity_at, started_at), 1, 10) <= ?`
+        )
+        .get(dayDate) as unknown as { ts: string | null } | undefined;
+
+      const latestTimeLogRow = db.raw
+        .prepare(
+          `SELECT MAX(started_at) AS ts
+           FROM time_log_slices
+           WHERE substr(started_at, 1, 10) <= ?`
+        )
+        .get(dayDate) as unknown as { ts: string | null } | undefined;
+
+      const candidates = [latestSessionRow?.ts, latestTimeLogRow?.ts]
+        .filter((ts): ts is string => typeof ts === 'string' && ts.length >= 10)
+        .map((ts) => ts.slice(0, 10))
+        .filter((d) => d <= dayDate)
+        .sort();
+
+      if (candidates.length > 0) {
+        lastActiveDayDate = candidates[candidates.length - 1] ?? null;
+      }
+    }
+
+    let inactiveDays = 0;
+    if (lastActiveDayDate) {
+      const lastActiveMs = Date.parse(`${lastActiveDayDate}T00:00:00Z`);
+      if (!Number.isNaN(todayMs) && !Number.isNaN(lastActiveMs)) {
+        inactiveDays = Math.max(0, Math.round((todayMs - lastActiveMs) / DAY_MS));
+      }
+    }
+
+    const openCatchUpRow = db.raw
+      .prepare("SELECT COUNT(*) AS cnt FROM catchup_items WHERE status = 'Open'")
+      .get() as unknown as { cnt: number };
+    const openCatchUpCount = Number(openCatchUpRow?.cnt ?? 0);
+
+    return {
+      lastActiveDayDate,
+      inactiveDays,
+      openCatchUpCount,
+      shouldOfferTriage: openCatchUpCount >= 3 || inactiveDays >= 3,
+    };
+  }
+
+  function seedStreakLedgerDay(
+    row: StreakRow,
+    options?: { clearAfterDayDate?: boolean }
+  ): StreakRow {
+    return db.withTransaction(() => {
+      if (options?.clearAfterDayDate) {
+        db.raw.prepare('DELETE FROM streak_ledger WHERE day_date > ?').run(row.dayDate);
+      }
+
+      const clampedBalance = Math.min(2, Math.max(0, Math.floor(row.freezeTokensBalance)));
+      const now = nowIso();
+      db.raw
+        .prepare(
+          `INSERT INTO streak_ledger (
+            day_date, active_study_sec, win_session_completed, daily_goal_met,
+            freeze_token_used, freeze_tokens_balance, streak_count, xp_earned, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(day_date) DO UPDATE SET
+            active_study_sec = excluded.active_study_sec,
+            win_session_completed = excluded.win_session_completed,
+            daily_goal_met = excluded.daily_goal_met,
+            freeze_token_used = excluded.freeze_token_used,
+            freeze_tokens_balance = excluded.freeze_tokens_balance,
+            streak_count = excluded.streak_count,
+            xp_earned = excluded.xp_earned,
+            updated_at = excluded.updated_at`
+        )
+        .run(
+          row.dayDate,
+          Math.max(0, Math.floor(row.activeStudySec)),
+          row.winSessionCompleted ? 1 : 0,
+          row.dailyGoalMet ? 1 : 0,
+          row.freezeTokenUsed ? 1 : 0,
+          clampedBalance,
+          Math.max(0, Math.floor(row.streakCount)),
+          Math.max(0, Math.floor(row.xpEarned)),
+          now
+        );
+
+      const saved = db.raw
+        .prepare('SELECT * FROM streak_ledger WHERE day_date = ?')
+        .get(row.dayDate) as unknown as StreakDbRow;
+      return mapStreakRow(saved);
+    });
   }
 
   function recordDailyStudyActivity(
@@ -1123,6 +1257,9 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
     updateLearnerProfile,
     appendLearnerObservation,
     getStreakSummary,
+    listRecentStreakDays,
+    getInactivitySummary,
+    seedStreakLedgerDay,
     recordDailyStudyActivity,
     buildTodayQueue,
   };

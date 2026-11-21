@@ -1,6 +1,6 @@
 import { useContext, useState } from 'react';
 import { QueryClientContext, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { MasteryState, SessionMode, TriageTier } from '@aristotle/shared';
+import type { EnergyLevel, MasteryState, SessionMode, TriageTier } from '@aristotle/shared';
 import {
   ArrowRight,
   BookOpen,
@@ -21,13 +21,19 @@ import {
   CourseFormModal,
   QuartileFormModal,
 } from '../components/QuartileCourseModals.js';
+import { CatchUpTriageModal } from '../components/dashboard/CatchUpTriageModal.js';
+import { ExamReadinessCard } from '../components/dashboard/ExamReadinessCard.js';
+import { StreakFreezeWidget } from '../components/dashboard/StreakFreezeWidget.js';
 import {
   apiClient,
+  type AnalyticsOverviewResponse,
   type Course,
   type CreateCourseRequest,
   type CreateQuartileRequest,
   type Quartile,
+  type RecommendedWinTarget,
   type StreakSummary,
+  type UpdateCatchUpRequest,
 } from '../lib/api-client.js';
 
 export interface DashboardLaunchIntent {
@@ -38,6 +44,9 @@ export interface DashboardLaunchIntent {
   assignmentId?: string;
   examId?: string;
   catchUpId?: string;
+  conceptId?: string;
+  energyLevel?: EnergyLevel;
+  targetDurationMin?: number;
 }
 
 export interface DashboardQueueInput {
@@ -107,7 +116,9 @@ export interface DashboardQueueInput {
 
 export interface DashboardPageProps {
   queue?: DashboardQueueInput;
+  analytics?: AnalyticsOverviewResponse;
   onLaunchSession?: (intent: DashboardLaunchIntent) => void;
+  onUpdateCatchUpItem?: (id: string, patch: UpdateCatchUpRequest) => Promise<void>;
   quartiles?: Quartile[];
   courses?: Course[];
   onCreateQuartile?: (payload: CreateQuartileRequest) => Promise<void>;
@@ -142,7 +153,9 @@ const MASTERY_COLOR: Record<MasteryState, string> = {
 
 function DashboardView({
   queue,
+  analytics,
   onLaunchSession,
+  onUpdateCatchUpItem,
   quartiles = [],
   courses = [],
   onCreateQuartile,
@@ -153,6 +166,7 @@ function DashboardView({
   const inRouter = useInRouterContext();
   const [quartileModalOpen, setQuartileModalOpen] = useState(false);
   const [courseModalOpen, setCourseModalOpen] = useState(false);
+  const [triageOpenOverride, setTriageOpenOverride] = useState<boolean | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [submittingModal, setSubmittingModal] = useState(false);
 
@@ -160,6 +174,26 @@ function DashboardView({
     quartiles.find((q) => q.status === 'Active') ?? quartiles[0] ?? null;
 
   const courseById = new Map(courses.map((c) => [c.id, c]));
+
+  const launch = (intent: DashboardLaunchIntent) => {
+    onLaunchSession?.(intent);
+  };
+
+  const triageModalOpen =
+    Boolean(analytics?.triage) &&
+    (triageOpenOverride !== null ? triageOpenOverride : Boolean(analytics?.triage.shouldOfferTriage));
+
+  const launchMinWin = (target: RecommendedWinTarget | null) => {
+    const fallbackCourse = courses[0];
+    launch({
+      mode: 'LowEnergyWin',
+      courseId: target?.courseId ?? fallbackCourse?.id,
+      courseCode: target?.courseCode ?? fallbackCourse?.code,
+      conceptId: target?.conceptId,
+      energyLevel: 'Low',
+      targetDurationMin: 15,
+    });
+  };
 
   const handleSaveQuartile = async (payload: CreateQuartileRequest) => {
     if (!onCreateQuartile) return;
@@ -187,10 +221,6 @@ function DashboardView({
     } finally {
       setSubmittingModal(false);
     }
-  };
-
-  const launch = (intent: DashboardLaunchIntent) => {
-    onLaunchSession?.(intent);
   };
 
   const weeklyMinutes = queue?.weeklyActiveMinutes ?? 0;
@@ -376,6 +406,59 @@ function DashboardView({
         >
           {errorMessage}
         </div>
+      )}
+
+      {/* Calm Triage Trigger Banner when open items or absence exist */}
+      {analytics && (analytics.triage.openCount > 0 || analytics.triage.inactiveDays >= 3) && (
+        <section
+          aria-label="Calm Triage Banner"
+          className="desk-pane px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          style={{
+            backgroundColor: 'var(--accent-indigo-soft)',
+            borderColor: 'color-mix(in srgb, var(--accent-indigo) 30%, transparent)',
+          }}
+        >
+          <p className="text-xs sm:text-sm" style={{ color: 'var(--ink-primary)' }}>
+            {analytics.triage.reason ??
+              `${analytics.triage.openCount} open catch-up item${analytics.triage.openCount === 1 ? '' : 's'} (~${analytics.triage.totalEstMinutes} min) ready for calm triage.`}
+          </p>
+          <button
+            type="button"
+            onClick={() => setTriageOpenOverride(true)}
+            className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer shrink-0"
+          >
+            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+            Open Calm Triage Wizard
+          </button>
+        </section>
+      )}
+
+      {/* Motivation & Forecasting Row: Streak/Freeze + 15-Min Win and Exam-Readiness Meter */}
+      {analytics && (
+        <section className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+          <div className="xl:col-span-1">
+            <StreakFreezeWidget
+              streak={analytics.streak}
+              recommendedWinTarget={analytics.recommendedWinTarget}
+              onLaunchMinWin={launchMinWin}
+            />
+          </div>
+          <div className="xl:col-span-2">
+            <ExamReadinessCard
+              examReadiness={analytics.examReadiness}
+              quartileForecast={analytics.quartileForecast}
+              onLaunchExamPrep={(exam) =>
+                launch({
+                  mode: 'ExamPrepCoached',
+                  courseId: exam.courseId,
+                  courseCode: exam.courseCode,
+                  examId: exam.examId,
+                  conceptId: exam.weakConcepts[0]?.id,
+                })
+              }
+            />
+          </div>
+        </section>
       )}
 
       {/* Single Top Catch-Up Item Card (Zero-Guilt Cap: strictly 1 item shown on Dashboard) */}
@@ -744,6 +827,9 @@ function DashboardView({
                             mode: 'LowEnergyWin',
                             courseId: recall.courseId,
                             courseCode: recall.courseCode,
+                            conceptId: recall.conceptId,
+                            energyLevel: 'Low',
+                            targetDurationMin: 15,
                           })
                         }
                         className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs shrink-0 cursor-pointer"
@@ -777,6 +863,33 @@ function DashboardView({
         submitting={submittingModal}
         errorMessage={modalError}
       />
+
+      {analytics && (
+        <CatchUpTriageModal
+          open={triageModalOpen}
+          triage={analytics.triage}
+          recommendedWinTarget={analytics.recommendedWinTarget}
+          onUpdateItem={async (id, patch) => {
+            if (onUpdateCatchUpItem) {
+              await onUpdateCatchUpItem(id, patch);
+            }
+          }}
+          onLaunchMinWin={() => {
+            setTriageOpenOverride(false);
+            launchMinWin(analytics.recommendedWinTarget);
+          }}
+          onLaunchTriageSession={(targetCourseId) => {
+            setTriageOpenOverride(false);
+            const fallbackCourse = courses[0];
+            launch({
+              mode: 'CatchUpTriage',
+              courseId: targetCourseId ?? fallbackCourse?.id,
+              courseCode: targetCourseId ? courseById.get(targetCourseId)?.code : fallbackCourse?.code,
+            });
+          }}
+          onClose={() => setTriageOpenOverride(false)}
+        />
+      )}
     </div>
   );
 }
@@ -790,6 +903,12 @@ function LiveDashboardPage(props: DashboardPageProps) {
     queryKey: ['dashboard-today'],
     queryFn: () => apiClient.getTodayQueue(),
     enabled: props.queue === undefined,
+  });
+
+  const analyticsQuery = useQuery({
+    queryKey: ['analytics-overview'],
+    queryFn: () => apiClient.getAnalyticsOverview(),
+    enabled: props.analytics === undefined,
   });
 
   const quartilesQuery = useQuery({
@@ -809,6 +928,7 @@ function LiveDashboardPage(props: DashboardPageProps) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['quartiles'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
   });
 
@@ -817,6 +937,17 @@ function LiveDashboardPage(props: DashboardPageProps) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['courses'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+    },
+  });
+
+  const updateCatchUpMutation = useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: UpdateCatchUpRequest }) =>
+      apiClient.updateCatchUp(id, patch),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['catchup'] });
     },
   });
 
@@ -836,13 +967,19 @@ function LiveDashboardPage(props: DashboardPageProps) {
     setLaunchError(null);
     try {
       const assets = await apiClient.listAssets(courseId);
-      const newestPdf = assets.find(
-        (a) => a.mimeType === 'application/pdf' || a.originalFilename.toLowerCase().endsWith('.pdf')
-      );
+      const newestPdf = [...assets]
+        .filter(
+          (a) => a.mimeType === 'application/pdf' || a.originalFilename.toLowerCase().endsWith('.pdf')
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
       const session = await apiClient.createSession({
         courseId,
         mode: intent.mode,
+        energyLevel: intent.energyLevel ?? (intent.mode === 'LowEnergyWin' ? 'Low' : undefined),
+        targetDurationMin:
+          intent.targetDurationMin ?? (intent.mode === 'LowEnergyWin' ? 15 : undefined),
         linkedLectureIds: intent.lectureId ? [intent.lectureId] : undefined,
+        targetConceptIds: intent.conceptId ? [intent.conceptId] : undefined,
         linkedAssignmentId: intent.assignmentId ?? null,
         linkedExamId: intent.examId ?? null,
         activeAssetId: newestPdf?.id ?? null,
@@ -853,12 +990,28 @@ function LiveDashboardPage(props: DashboardPageProps) {
     }
   };
 
+  const combinedError =
+    launchError ??
+    (todayQuery.isError
+      ? 'Could not load Today Study Queue from the API server.'
+      : analyticsQuery.isError
+        ? 'Could not load Exam-Readiness & Streak Analytics from the API server.'
+        : null);
+
   return (
     <DashboardView
       queue={props.queue ?? todayQuery.data}
+      analytics={props.analytics ?? analyticsQuery.data}
       quartiles={props.quartiles ?? quartilesQuery.data ?? []}
       courses={props.courses ?? coursesQuery.data ?? []}
       onLaunchSession={(intent) => void handleLiveLaunch(intent)}
+      onUpdateCatchUpItem={async (id, patch) => {
+        if (props.onUpdateCatchUpItem) {
+          await props.onUpdateCatchUpItem(id, patch);
+        } else {
+          await updateCatchUpMutation.mutateAsync({ id, patch });
+        }
+      }}
       onCreateQuartile={async (payload) => {
         if (props.onCreateQuartile) {
           await props.onCreateQuartile(payload);
@@ -873,11 +1026,13 @@ function LiveDashboardPage(props: DashboardPageProps) {
           await createCourseMutation.mutateAsync(payload);
         }
       }}
-      isLoading={todayQuery.isLoading || quartilesQuery.isLoading || coursesQuery.isLoading}
-      errorMessage={
-        launchError ??
-        (todayQuery.isError ? 'Could not load Today Study Queue from the API server.' : null)
+      isLoading={
+        todayQuery.isLoading ||
+        analyticsQuery.isLoading ||
+        quartilesQuery.isLoading ||
+        coursesQuery.isLoading
       }
+      errorMessage={combinedError}
     />
   );
 }

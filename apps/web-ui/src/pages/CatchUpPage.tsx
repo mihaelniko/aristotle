@@ -8,7 +8,12 @@ import {
 } from '@aristotle/shared';
 import { Check, Clock, Layers, Play, Plus, Sparkles, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { apiClient } from '../lib/api-client.js';
+import { CatchUpTriageModal } from '../components/dashboard/CatchUpTriageModal.js';
+import {
+  apiClient,
+  type AnalyticsTriageSummary,
+  type UpdateCatchUpRequest,
+} from '../lib/api-client.js';
 
 type TierFilter = 'All' | TriageTier;
 
@@ -36,6 +41,7 @@ export function CatchUpPage() {
 
   const [tierFilter, setTierFilter] = useState<TierFilter>('All');
   const [showClosed, setShowClosed] = useState(false);
+  const [triageModalOpen, setTriageModalOpen] = useState(false);
 
   const [courseId, setCourseId] = useState('');
   const [kind, setKind] = useState<CatchUpKind>('MissedLecture');
@@ -57,6 +63,11 @@ export function CatchUpPage() {
       }),
   });
 
+  const analyticsQuery = useQuery({
+    queryKey: ['analytics-overview'],
+    queryFn: () => apiClient.getAnalyticsOverview(),
+  });
+
   const createMutation = useMutation({
     mutationFn: () =>
       apiClient.createCatchUp({
@@ -71,6 +82,7 @@ export function CatchUpPage() {
       setErrorMsg(null);
       void queryClient.invalidateQueries({ queryKey: ['catchup'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to add catch-up item.');
@@ -78,14 +90,15 @@ export function CatchUpPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: 'Resolved' | 'Dismissed' | 'Open' }) =>
-      apiClient.updateCatchUp(id, {
-        status,
-        resolvedAt: status === 'Resolved' ? new Date().toISOString() : null,
-      }),
+    mutationFn: ({ id, patch }: { id: string; patch: UpdateCatchUpRequest }) =>
+      apiClient.updateCatchUp(id, patch),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['catchup'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+    },
+    onError: (err) => {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to update catch-up item.');
     },
   });
 
@@ -100,6 +113,26 @@ export function CatchUpPage() {
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to launch triage session.');
+    },
+  });
+
+  const launchMinWinMutation = useMutation({
+    mutationFn: () => {
+      const target = analyticsQuery.data?.recommendedWinTarget;
+      const targetCourseId = target?.courseId ?? coursesQuery.data?.[0]?.id ?? '';
+      return apiClient.createSession({
+        courseId: targetCourseId,
+        mode: 'LowEnergyWin',
+        energyLevel: 'Low',
+        targetDurationMin: 15,
+        targetConceptIds: target?.conceptId ? [target.conceptId] : undefined,
+      });
+    },
+    onSuccess: (session) => {
+      navigate(`/sessions/${session.id}`);
+    },
+    onError: (err) => {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to launch 15-Min Win session.');
     },
   });
 
@@ -134,11 +167,22 @@ export function CatchUpPage() {
           </p>
         </div>
 
-        <div className="desk-pane px-4 py-2.5 flex items-center gap-3 text-xs">
-          <Clock className="w-4 h-4" style={{ color: 'var(--accent-amber)' }} aria-hidden="true" />
-          <div>
-            <p className="font-mono-code font-semibold text-sm">{openMinutes} min</p>
-            <p style={{ color: 'var(--ink-muted)' }}>Estimated open triage</p>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setTriageModalOpen(true)}
+            className="desk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+            Calm Triage Wizard
+          </button>
+
+          <div className="desk-pane px-4 py-2.5 flex items-center gap-3 text-xs">
+            <Clock className="w-4 h-4" style={{ color: 'var(--accent-amber)' }} aria-hidden="true" />
+            <div>
+              <p className="font-mono-code font-semibold text-sm">{openMinutes} min</p>
+              <p style={{ color: 'var(--ink-muted)' }}>Estimated open triage</p>
+            </div>
           </div>
         </div>
       </div>
@@ -223,9 +267,12 @@ export function CatchUpPage() {
           </button>
         </form>
 
-        {errorMsg && (
+        {(errorMsg || catchUpQuery.isError || analyticsQuery.isError) && (
           <p role="alert" className="text-xs" style={{ color: 'var(--accent-amber)' }}>
-            {errorMsg}
+            {errorMsg ??
+              (catchUpQuery.isError
+                ? 'Could not load catch-up items from the API server.'
+                : 'Could not load ranked triage analytics from the API server.')}
           </p>
         )}
       </section>
@@ -317,7 +364,12 @@ export function CatchUpPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => updateMutation.mutate({ id: item.id, status: 'Resolved' })}
+                        onClick={() =>
+                          updateMutation.mutate({
+                            id: item.id,
+                            patch: { status: 'Resolved', resolvedAt: new Date().toISOString() },
+                          })
+                        }
                         className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs cursor-pointer"
                       >
                         <Check className="w-3 h-3" />
@@ -325,7 +377,12 @@ export function CatchUpPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => updateMutation.mutate({ id: item.id, status: 'Dismissed' })}
+                        onClick={() =>
+                          updateMutation.mutate({
+                            id: item.id,
+                            patch: { status: 'Dismissed', resolvedAt: null },
+                          })
+                        }
                         className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs cursor-pointer"
                         title="Skip without guilt"
                       >
@@ -336,7 +393,12 @@ export function CatchUpPage() {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => updateMutation.mutate({ id: item.id, status: 'Open' })}
+                      onClick={() =>
+                        updateMutation.mutate({
+                          id: item.id,
+                          patch: { status: 'Open', resolvedAt: null },
+                        })
+                      }
                       className="desk-btn-secondary px-2.5 py-1.5 text-xs cursor-pointer shrink-0"
                     >
                       Reopen
@@ -348,6 +410,57 @@ export function CatchUpPage() {
           </ul>
         )}
       </section>
+
+      <CatchUpTriageModal
+        open={triageModalOpen}
+        triage={
+          analyticsQuery.data?.triage ??
+          (() => {
+            const openItems = allItems
+              .filter((i) => i.status === 'Open')
+              .map((i) => ({
+                ...i,
+                examLinked: false,
+                prerequisiteCount: 0,
+                examYieldWeight: 0,
+                courseCode: courseMap.get(i.courseId)?.code ?? '',
+                courseName: courseMap.get(i.courseId)?.name ?? '',
+              }));
+            const fallback: AnalyticsTriageSummary = {
+              openCount: openItems.length,
+              inactiveDays: 0,
+              shouldOfferTriage: openItems.length >= 3,
+              reason: null,
+              totalEstMinutes: openItems.reduce((sum, i) => sum + i.estMinutes, 0),
+              items: openItems,
+              byTier: {
+                Critical: openItems.filter((i) => i.triageTier === 'Critical'),
+                Important: openItems.filter((i) => i.triageTier === 'Important'),
+                Skippable: openItems.filter((i) => i.triageTier === 'Skippable'),
+              },
+            };
+            return fallback;
+          })()
+        }
+        recommendedWinTarget={analyticsQuery.data?.recommendedWinTarget}
+        onUpdateItem={async (id, patch) => {
+          await updateMutation.mutateAsync({ id, patch });
+        }}
+        onLaunchMinWin={() => {
+          setTriageModalOpen(false);
+          if (analyticsQuery.data?.recommendedWinTarget?.courseId || courses[0]?.id) {
+            launchMinWinMutation.mutate();
+          }
+        }}
+        onLaunchTriageSession={(targetCourseId) => {
+          setTriageModalOpen(false);
+          const resolvedCourseId = targetCourseId ?? courses[0]?.id;
+          if (resolvedCourseId) {
+            launchTriageMutation.mutate(resolvedCourseId);
+          }
+        }}
+        onClose={() => setTriageModalOpen(false)}
+      />
     </div>
   );
 }

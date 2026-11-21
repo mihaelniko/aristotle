@@ -768,7 +768,7 @@ export interface TodayQueueDueRecall {
   examYieldWeight: number;
 }
 
-export interface StreakSummary {
+export interface StreakDayRow {
   dayDate: string;
   activeStudySec: number;
   winSessionCompleted: boolean;
@@ -777,8 +777,92 @@ export interface StreakSummary {
   freezeTokensBalance: number;
   streakCount: number;
   xpEarned: number;
+}
+
+export interface StreakSummary extends StreakDayRow {
   dailyGoalMin: number;
   totalXp: number;
+}
+
+export interface AnalyticsStreakSummary extends StreakSummary {
+  nextFreezeInDays: number;
+  lastActiveDayDate: string | null;
+  inactiveDays: number;
+  recentDays: StreakDayRow[];
+}
+
+export interface AnalyticsTriageItem extends RankedCatchUpItem {
+  courseCode: string;
+  courseName: string;
+}
+
+export interface AnalyticsTriageSummary {
+  openCount: number;
+  inactiveDays: number;
+  shouldOfferTriage: boolean;
+  reason: string | null;
+  totalEstMinutes: number;
+  items: AnalyticsTriageItem[];
+  byTier: {
+    Critical: AnalyticsTriageItem[];
+    Important: AnalyticsTriageItem[];
+    Skippable: AnalyticsTriageItem[];
+  };
+}
+
+export interface AnalyticsExamReadinessItem {
+  examId: string;
+  courseId: string;
+  courseCode: string;
+  courseName: string;
+  title: string;
+  kind: ExamKind;
+  examAt: string;
+  daysRemaining: number;
+  allowedAids: AllowedAids;
+  passThreshold: number | null;
+  conceptCount: number;
+  readiness: ExamReadinessBreakdown;
+  weakConcepts: Array<{
+    id: string;
+    title: string;
+    masteryState: MasteryState;
+    examYieldWeight: number;
+  }>;
+  passFloorAlert: {
+    hasRisk: boolean;
+    violatedFloors: string[];
+    warning: string | null;
+  };
+}
+
+export interface AnalyticsQuartileForecast {
+  activeQuartileLabel: string | null;
+  totalCourses: number;
+  totalConcepts: number;
+  solidOrExamReadyConcepts: number;
+  overallMasteryPct: number;
+  weeklyActiveMinutes: number;
+  quartileActiveMinutes: number;
+  highRiskExamCount: number;
+}
+
+export interface RecommendedWinTarget {
+  courseId: string;
+  courseCode: string;
+  conceptId?: string;
+  title: string;
+  reason: string;
+}
+
+export interface AnalyticsOverviewResponse {
+  generatedAt: string;
+  dayDate: string;
+  streak: AnalyticsStreakSummary;
+  triage: AnalyticsTriageSummary;
+  examReadiness: AnalyticsExamReadinessItem[];
+  quartileForecast: AnalyticsQuartileForecast;
+  recommendedWinTarget: RecommendedWinTarget | null;
 }
 
 export interface TodayStudyQueue {
@@ -1583,6 +1667,10 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(courseId ? { courseId } : {}),
     }),
+  getAnalyticsOverview: (nowIso?: string) =>
+    requestJson<AnalyticsOverviewResponse>(
+      `/api/v1/analytics/overview${buildQuery({ nowIso })}`
+    ),
 
   // Personal Learner Model & Aha! Journal
   getLearnerProfile: () => requestJson<LearnerProfile>('/api/v1/learner-profile'),

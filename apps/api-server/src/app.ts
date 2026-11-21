@@ -11,6 +11,7 @@ import {
 import { createDomainStore, type DomainStore } from '@aristotle/domain-store';
 import { mapErrorToHttp } from './http-utils.js';
 import { registerAcademicRoutes } from './routes/academic.js';
+import { registerAnalyticsRoutes } from './routes/analytics.js';
 import { registerCodeWorkspaceRoutes } from './routes/code-workspace.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerExamRoutes } from './routes/exams.js';
@@ -168,6 +169,11 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
 
   await registerDashboardRoutes(app, {
     store,
+  });
+
+  await registerAnalyticsRoutes(app, {
+    store,
+    enableTestHooks,
   });
 
   await registerExamRoutes(app, {
