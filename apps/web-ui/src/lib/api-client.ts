@@ -589,6 +589,41 @@ export interface ResolveProposalResponse {
   committedEntityId: string | null;
 }
 
+// ── Whiteboard Snapshots ──────────────────────────────────────────────────────
+
+export interface ExcalidrawSceneData {
+  elements: unknown[];
+  appState?: Record<string, unknown>;
+  files?: Record<string, unknown>;
+}
+
+export interface WhiteboardSnapshotDto {
+  id: string;
+  sessionId: string;
+  courseId: string;
+  title: string;
+  sceneRelPath: string;
+  pngRelPath: string;
+  pngUrl: string;
+  createdAt: string;
+}
+
+export interface WhiteboardSnapshotWithScene extends WhiteboardSnapshotDto {
+  scene: ExcalidrawSceneData;
+  pngBase64?: string;
+}
+
+export interface SessionWhiteboardSnapshotsResponse {
+  snapshots: WhiteboardSnapshotDto[];
+  latest: WhiteboardSnapshotWithScene | null;
+}
+
+export interface SaveWhiteboardSnapshotRequest {
+  title?: string;
+  scene: ExcalidrawSceneData;
+  pngBase64: string;
+}
+
 // ── HTTP Client Helpers ───────────────────────────────────────────────────────
 
 export class ApiError extends Error {
@@ -863,6 +898,28 @@ export const apiClient = {
         body: JSON.stringify(input),
       }
     ),
+
+  // Whiteboard Snapshots
+  listWhiteboardSnapshots: (sessionId: string) =>
+    requestJson<SessionWhiteboardSnapshotsResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/whiteboard/snapshots`
+    ),
+  saveWhiteboardSnapshot: (sessionId: string, input: SaveWhiteboardSnapshotRequest) =>
+    requestJson<WhiteboardSnapshotDto>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/whiteboard/snapshots`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    ),
+  getWhiteboardSnapshot: (snapshotId: string, opts?: { includePngBase64?: boolean }) =>
+    requestJson<WhiteboardSnapshotWithScene>(
+      `/api/v1/whiteboard/snapshots/${encodeURIComponent(snapshotId)}${buildQuery({
+        includePngBase64: opts?.includePngBase64 ? '1' : undefined,
+      })}`
+    ),
+  getWhiteboardSnapshotPngUrl: (snapshotId: string) =>
+    `/api/v1/whiteboard/snapshots/${encodeURIComponent(snapshotId)}/png`,
 
   // Dashboard, Time Logs, Catch-Up
   getTodayQueue: (nowIso?: string) =>

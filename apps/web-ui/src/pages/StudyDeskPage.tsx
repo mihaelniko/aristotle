@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -60,6 +62,14 @@ import {
   createIdleHeartbeatController,
 } from '../components/study-desk/idle-heartbeat.js';
 
+const LazyWhiteboardPane = lazy(() =>
+  import('../components/study-desk/WhiteboardPane.js').then((mod) => ({
+    default: mod.WhiteboardPane,
+  }))
+);
+
+type LeftWorkspaceTab = 'slides' | 'whiteboard';
+
 interface StreamingToolCall {
   callId: string;
   toolName: string;
@@ -103,6 +113,8 @@ export function StudyDeskPage() {
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [syncWithAristotle, setSyncWithAristotle] = useState<boolean>(true);
+  const [activeLeftTab, setActiveLeftTab] = useState<LeftWorkspaceTab>('slides');
+  const [whiteboardMounted, setWhiteboardMounted] = useState<boolean>(false);
   const [agendaOpen, setAgendaOpen] = useState<boolean>(false);
   const [leftPanePct, setLeftPanePct] = useState<number>(52);
   const [connectionState, setConnectionState] = useState<WsConnectionState>('idle');
@@ -224,6 +236,8 @@ export function StudyDeskPage() {
     setComposerText('');
     setAutoPausedIdle(false);
     setAhaNotice(null);
+    setActiveLeftTab('slides');
+    setWhiteboardMounted(false);
 
     if (!sessionId) return;
 
@@ -489,6 +503,7 @@ export function StudyDeskPage() {
 
   const handleJumpToSlide = useCallback(
     (pageNumber: number, assetId?: string | null) => {
+      setActiveLeftTab('slides');
       if (assetId && assetId !== activeAssetId) {
         setActiveAssetId(assetId);
       }
@@ -518,9 +533,19 @@ export function StudyDeskPage() {
       if (!session || session.status === 'Completed' || session.status === 'Abandoned') return;
 
       const clientMessageId = createClientMessageId();
-      const textToSend =
-        trimmed ||
-        `Please examine the attached ${pendingAttachments.length === 1 ? 'slide region' : 'slide regions'}.`;
+      const hasWhiteboard = pendingAttachments.some((a) => a.kind === 'whiteboard');
+      const hasSlides = pendingAttachments.some(
+        (a) => a.kind === 'slide_crop' || a.kind === 'slide_page'
+      );
+      const defaultAttachmentPrompt =
+        hasWhiteboard && !hasSlides
+          ? pendingAttachments.length === 1
+            ? 'Please critique my attached whiteboard sketch.'
+            : 'Please critique my attached whiteboard sketches.'
+          : hasWhiteboard && hasSlides
+            ? 'Please examine my attached whiteboard sketch and slide.'
+            : `Please examine the attached ${pendingAttachments.length === 1 ? 'slide region' : 'slide regions'}.`;
+      const textToSend = trimmed || defaultAttachmentPrompt;
       const attachmentsToSend = [...pendingAttachments];
 
       // Optimistically render student message immediately
@@ -770,6 +795,8 @@ export function StudyDeskPage() {
         >
           {/* Left Pane Tabs */}
           <div
+            role="tablist"
+            aria-label="Study workspace tabs"
             className="px-3 pt-2 border-b flex items-center gap-1.5"
             style={{
               backgroundColor: 'var(--bg-pane-elevated)',
@@ -778,12 +805,23 @@ export function StudyDeskPage() {
           >
             <button
               type="button"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg border-b-2"
-              style={{
-                borderColor: 'var(--accent-indigo)',
-                color: 'var(--accent-indigo)',
-                backgroundColor: 'var(--bg-pane)',
-              }}
+              role="tab"
+              aria-selected={activeLeftTab === 'slides'}
+              onClick={() => setActiveLeftTab('slides')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg cursor-pointer transition-colors ${
+                activeLeftTab === 'slides' ? 'border-b-2' : 'hover:opacity-90'
+              }`}
+              style={
+                activeLeftTab === 'slides'
+                  ? {
+                      borderColor: 'var(--accent-indigo)',
+                      color: 'var(--accent-indigo)',
+                      backgroundColor: 'var(--bg-pane)',
+                    }
+                  : {
+                      color: 'var(--ink-muted)',
+                    }
+              }
             >
               <FileText className="w-3.5 h-3.5" aria-hidden="true" />
               PDF Slides
@@ -791,19 +829,29 @@ export function StudyDeskPage() {
 
             <button
               type="button"
-              disabled
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-t-lg opacity-60 cursor-not-allowed"
-              style={{ color: 'var(--ink-muted)' }}
-              title="Available in Phase 2"
+              role="tab"
+              aria-selected={activeLeftTab === 'whiteboard'}
+              onClick={() => {
+                setWhiteboardMounted(true);
+                setActiveLeftTab('whiteboard');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg cursor-pointer transition-colors ${
+                activeLeftTab === 'whiteboard' ? 'border-b-2' : 'hover:opacity-90'
+              }`}
+              style={
+                activeLeftTab === 'whiteboard'
+                  ? {
+                      borderColor: 'var(--accent-indigo)',
+                      color: 'var(--accent-indigo)',
+                      backgroundColor: 'var(--bg-pane)',
+                    }
+                  : {
+                      color: 'var(--ink-muted)',
+                    }
+              }
             >
               <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
               Whiteboard
-              <span
-                className="px-1 py-0.2 rounded text-[10px] font-mono-code"
-                style={{ backgroundColor: 'var(--bg-subtle)' }}
-              >
-                P2
-              </span>
             </button>
 
             <button
@@ -824,16 +872,44 @@ export function StudyDeskPage() {
             </button>
           </div>
 
-          <PdfSlideViewer
-            assets={assets}
-            activeAssetId={activeAssetId}
-            pageNumber={currentPage}
-            onSelectAsset={handleSelectAsset}
-            onPageChange={handlePageChange}
-            onAttachImage={handleAttachImage}
-            syncWithAristotle={syncWithAristotle}
-            onToggleSync={setSyncWithAristotle}
-          />
+          <div className={activeLeftTab === 'slides' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
+            <PdfSlideViewer
+              assets={assets}
+              activeAssetId={activeAssetId}
+              pageNumber={currentPage}
+              onSelectAsset={handleSelectAsset}
+              onPageChange={handlePageChange}
+              onAttachImage={handleAttachImage}
+              syncWithAristotle={syncWithAristotle}
+              onToggleSync={setSyncWithAristotle}
+            />
+          </div>
+
+          {whiteboardMounted && (
+            <div
+              className={
+                activeLeftTab === 'whiteboard' ? 'flex-1 flex flex-col min-h-0' : 'hidden'
+              }
+            >
+              <Suspense
+                fallback={
+                  <div
+                    className="flex-1 flex items-center justify-center p-8 text-xs"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    Loading whiteboard canvas…
+                  </div>
+                }
+              >
+                <LazyWhiteboardPane
+                  sessionId={session.id}
+                  onAttachImage={handleAttachImage}
+                  disabled={isCompleted}
+                  visible={activeLeftTab === 'whiteboard'}
+                />
+              </Suspense>
+            </div>
+          )}
         </section>
 
         {/* Drag Divider (desktop) */}

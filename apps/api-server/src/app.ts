@@ -15,6 +15,7 @@ import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerInternalRoutes } from './routes/internal.js';
 import { registerSessionRoutes } from './routes/sessions.js';
+import { registerWhiteboardRoutes } from './routes/whiteboard.js';
 import { PdfService } from './services/pdf-service.js';
 import { MAX_VAULT_FILE_BYTES, VaultService } from './services/vault-service.js';
 import { SessionOrchestrator } from './session-orchestrator.js';
@@ -151,6 +152,11 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
     store,
     orchestrator,
     enableTestHooks,
+  });
+
+  await registerWhiteboardRoutes(app, {
+    store,
+    vaultService,
   });
 
   await registerDashboardRoutes(app, {

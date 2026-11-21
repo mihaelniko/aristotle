@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@aristotle/shared": "workspace:*",
+    "@excalidraw/excalidraw": "^0.18.1",
     "@tanstack/react-query": "^5.66.0",
     "katex": "^0.19.1",
     "lucide-react": "^0.475.0",

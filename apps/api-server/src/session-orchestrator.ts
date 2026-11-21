@@ -640,14 +640,33 @@ export class SessionOrchestrator {
     return hydrated;
   }
 
+  private isPreSubmitTimedSimulation(session: StudySession): boolean {
+    if (session.mode !== 'ExamPrepTimedSimulation') {
+      return false;
+    }
+    let attempt = session.linkedAttemptId
+      ? this.store.academic.getExamAttempt(session.linkedAttemptId)
+      : null;
+    if (!attempt && session.linkedExamId) {
+      attempt =
+        this.store.academic
+          .listExamAttempts(session.linkedExamId)
+          .find((a) => a.sessionId === session.id) ?? null;
+    }
+    const submitted =
+      attempt !== null && (attempt.status === 'Submitted' || attempt.status === 'Graded');
+    return !submitted;
+  }
+
   private async resolveAttachments(
-    courseId: string,
+    session: StudySession,
     inputs: TurnAttachmentInput[] | undefined
   ): Promise<TurnAttachment[]> {
     if (!inputs || inputs.length === 0) {
       return [];
     }
 
+    const preSubmitTimedSim = this.isPreSubmitTimedSimulation(session);
     const resolved: TurnAttachment[] = [];
     for (const item of inputs) {
       let base64Data = item.base64Data;
@@ -658,7 +677,7 @@ export class SessionOrchestrator {
       ) {
         const parsed = parseSlideRef(item.refId);
         const asset = this.store.academic.getMaterialAsset(parsed.assetId);
-        if (asset && asset.courseId === courseId && parsed.pageNumber) {
+        if (asset && asset.courseId === session.courseId && parsed.pageNumber) {
           const pdfAbsPath = this.vaultService.resolveVaultPath(asset.vaultRelPath);
           const rendered = await this.pdfService.renderPagePng({
             assetId: asset.id,
@@ -667,6 +686,19 @@ export class SessionOrchestrator {
             crop: parsed.crop,
           });
           base64Data = rendered.buffer.toString('base64');
+        }
+      } else if (!base64Data && item.kind === 'whiteboard' && item.refId) {
+        const snapshot = this.store.sessions.getWhiteboardSnapshot(item.refId);
+        const allowed =
+          snapshot !== null &&
+          snapshot.courseId === session.courseId &&
+          (!preSubmitTimedSim || snapshot.sessionId === session.id);
+        if (allowed) {
+          const pngAbsPath = this.vaultService.resolveVaultPath(snapshot.pngRelPath);
+          if (fs.existsSync(pngAbsPath)) {
+            const pngBuffer = await fs.promises.readFile(pngAbsPath);
+            base64Data = pngBuffer.toString('base64');
+          }
         }
       }
 
@@ -803,7 +835,7 @@ export class SessionOrchestrator {
       }
 
       const resolvedAttachments = await this.resolveAttachments(
-        session.courseId,
+        session,
         frame.attachments
       );
 
