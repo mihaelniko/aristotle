@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { QueryClientContext, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { EnergyLevel, MasteryState, SessionMode, TriageTier } from '@aristotle/shared';
 import {
@@ -166,9 +166,21 @@ function DashboardView({
   const inRouter = useInRouterContext();
   const [quartileModalOpen, setQuartileModalOpen] = useState(false);
   const [courseModalOpen, setCourseModalOpen] = useState(false);
-  const [triageOpenOverride, setTriageOpenOverride] = useState<boolean | null>(null);
+  const [triageModalOpen, setTriageModalOpen] = useState(() =>
+    Boolean(analytics?.triage.shouldOfferTriage)
+  );
+  const [hasAutoOfferedTriage, setHasAutoOfferedTriage] = useState(() =>
+    Boolean(analytics?.triage.shouldOfferTriage)
+  );
   const [modalError, setModalError] = useState<string | null>(null);
   const [submittingModal, setSubmittingModal] = useState(false);
+
+  useEffect(() => {
+    if (!hasAutoOfferedTriage && analytics?.triage.shouldOfferTriage) {
+      setTriageModalOpen(true);
+      setHasAutoOfferedTriage(true);
+    }
+  }, [hasAutoOfferedTriage, analytics?.triage.shouldOfferTriage]);
 
   const activeQuartile =
     quartiles.find((q) => q.status === 'Active') ?? quartiles[0] ?? null;
@@ -178,10 +190,6 @@ function DashboardView({
   const launch = (intent: DashboardLaunchIntent) => {
     onLaunchSession?.(intent);
   };
-
-  const triageModalOpen =
-    Boolean(analytics?.triage) &&
-    (triageOpenOverride !== null ? triageOpenOverride : Boolean(analytics?.triage.shouldOfferTriage));
 
   const launchMinWin = (target: RecommendedWinTarget | null) => {
     const fallbackCourse = courses[0];
@@ -424,7 +432,7 @@ function DashboardView({
           </p>
           <button
             type="button"
-            onClick={() => setTriageOpenOverride(true)}
+            onClick={() => setTriageModalOpen(true)}
             className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer shrink-0"
           >
             <Layers className="w-3.5 h-3.5" aria-hidden="true" />
@@ -875,11 +883,11 @@ function DashboardView({
             }
           }}
           onLaunchMinWin={() => {
-            setTriageOpenOverride(false);
+            setTriageModalOpen(false);
             launchMinWin(analytics.recommendedWinTarget);
           }}
           onLaunchTriageSession={(targetCourseId) => {
-            setTriageOpenOverride(false);
+            setTriageModalOpen(false);
             const fallbackCourse = courses[0];
             launch({
               mode: 'CatchUpTriage',
@@ -887,7 +895,7 @@ function DashboardView({
               courseCode: targetCourseId ? courseById.get(targetCourseId)?.code : fallbackCourse?.code,
             });
           }}
-          onClose={() => setTriageOpenOverride(false)}
+          onClose={() => setTriageModalOpen(false)}
         />
       )}
     </div>

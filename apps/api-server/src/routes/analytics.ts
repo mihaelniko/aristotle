@@ -155,36 +155,79 @@ function resolveExamPassFloorAlert(
     }
   }
 
-  const evaluation = evaluateTueGrading(course.gradingRules, recordedGrades, {
-    verifiedExamMasteryPct: Math.round(readiness.weightedMasteryPct),
+  const weightedComponents = course.gradingRules.components.filter((c) => c.weightPct > 0);
+  const allWeightedComponentsRecorded =
+    weightedComponents.length > 0 &&
+    weightedComponents.every((c) => recordedComponentIds.has(c.id));
+
+  const recordedPassThresholds = course.gradingRules.passThresholds.filter((threshold) => {
+    if (threshold.scope === 'component' && threshold.componentId) {
+      return recordedComponentIds.has(threshold.componentId);
+    }
+    if (threshold.scope === 'overall') {
+      return allWeightedComponentsRecorded;
+    }
+    return false;
   });
 
-  // Only keep component floor violations that come from actual recorded grades,
-  // or project pass-floor risk when readiness itself is at High risk for this exam.
-  const violatedFloors: string[] = [];
-  const hasRecordedGrades = recordedGrades.length > 0;
+  const filteredComponents = course.gradingRules.components.filter((c) =>
+    recordedComponentIds.has(c.id)
+  );
+  const masteryCtx = {
+    verifiedExamMasteryPct: Math.round(readiness.weightedMasteryPct),
+  };
 
-  if (hasRecordedGrades) {
-    for (const threshold of course.gradingRules.passThresholds) {
-      if (threshold.scope === 'component' && threshold.componentId) {
-        if (recordedComponentIds.has(threshold.componentId)) {
-          const avg = evaluation.componentAverages[threshold.componentId] ?? 0;
-          if (avg < threshold.minGrade) {
-            const comp = course.gradingRules.components.find((c) => c.id === threshold.componentId);
-            const compName = comp?.name ?? threshold.componentId;
-            violatedFloors.push(
-              `${compName} (${avg.toFixed(2)} < min ${threshold.minGrade.toFixed(1)})`
-            );
-          }
-        }
-      } else if (threshold.scope === 'overall') {
-        if (evaluation.overallWeightedGrade < threshold.minGrade) {
-          violatedFloors.push(
-            `Overall Grade (${evaluation.overallWeightedGrade.toFixed(2)} < min ${threshold.minGrade.toFixed(1)})`
-          );
-        }
-      }
+  const recordedEvaluation =
+    recordedGrades.length > 0
+      ? evaluateTueGrading(
+          {
+            components: filteredComponents,
+            passThresholds: recordedPassThresholds,
+          },
+          recordedGrades,
+          masteryCtx
+        )
+      : null;
+
+  const violatedFloors = [...(recordedEvaluation?.violatedFloors ?? [])];
+
+  // Check for high coursework/quiz vs low exam mastery illusion-of-competence risk
+  // without synthesizing false 0.00 violations for unrecorded exam components.
+  let illusionWarning =
+    recordedEvaluation?.passRiskWarning?.includes('Illusion-of-competence')
+      ? recordedEvaluation.passRiskWarning
+      : null;
+
+  if (
+    !illusionWarning &&
+    recordedGrades.length > 0 &&
+    course.gradingRules.passThresholds.some(
+      (t) => t.scope === 'component' && Boolean(t.componentId)
+    )
+  ) {
+    const illusionCheck = evaluateTueGrading(
+      {
+        components: filteredComponents,
+        passThresholds: [
+          { scope: 'component', componentId: recordedGrades[0]!.componentId, minGrade: 0 },
+        ],
+      },
+      recordedGrades,
+      masteryCtx
+    );
+    if (illusionCheck.passRiskWarning?.includes('Illusion-of-competence')) {
+      illusionWarning = illusionCheck.passRiskWarning;
     }
+  }
+
+  if (violatedFloors.length > 0) {
+    return {
+      hasRisk: true,
+      violatedFloors,
+      warning:
+        recordedEvaluation?.passRiskWarning ??
+        `Pass floor violated: ${violatedFloors.join('; ')}.`,
+    };
   }
 
   const practiceBelowFloor =
@@ -192,29 +235,18 @@ function resolveExamPassFloorAlert(
     exam.passThreshold !== null &&
     readiness.practiceAccuracyPct < exam.passThreshold * 10;
 
-  if (violatedFloors.length === 0 && (readiness.passRiskLevel === 'High' || practiceBelowFloor)) {
+  if (readiness.passRiskLevel === 'High' || practiceBelowFloor) {
     const floorLabel =
       exam.passThreshold !== null
         ? `${exam.title} (min ${exam.passThreshold.toFixed(1)} pass floor)`
         : `${exam.title} (pass-rule risk)`;
-    violatedFloors.push(floorLabel);
-  }
-
-  const illusionWarning =
-    evaluation.passRiskWarning && evaluation.passRiskWarning.includes('Illusion-of-competence')
-      ? evaluation.passRiskWarning
-      : null;
-
-  if (violatedFloors.length > 0) {
     const warning =
-      hasRecordedGrades && evaluation.passRiskWarning
-        ? evaluation.passRiskWarning
-        : exam.passThreshold !== null
-          ? `TU/e pass floor alert: ${exam.title} requires >= ${exam.passThreshold.toFixed(1)}, while current readiness is ${Math.round(readiness.overallReadinessPct)}% (${readiness.weakConceptCount} weak concept(s)).`
-          : `TU/e pass-rule alert: ${readiness.passRiskReason}`;
+      exam.passThreshold !== null
+        ? `TU/e pass floor alert: ${exam.title} requires >= ${exam.passThreshold.toFixed(1)}, while current readiness is ${Math.round(readiness.overallReadinessPct)}% (${readiness.weakConceptCount} weak concept(s)).`
+        : `TU/e pass-rule alert: ${readiness.passRiskReason}`;
     return {
       hasRisk: true,
-      violatedFloors,
+      violatedFloors: [floorLabel],
       warning,
     };
   }

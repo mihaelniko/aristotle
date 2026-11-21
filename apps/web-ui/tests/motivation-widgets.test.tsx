@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -376,6 +377,100 @@ describe('Motivation Widgets: ExamReadinessCard, StreakFreezeWidget, CatchUpTria
     expect(screen.queryByRole('dialog', { name: /Catch-Up Triage/i })).not.toBeInTheDocument();
 
     // Can reopen via calm Dashboard button
+    await user.click(screen.getByRole('button', { name: /Open Calm Triage Wizard/i }));
+    expect(screen.getByRole('dialog', { name: /Catch-Up Triage/i })).toBeInTheDocument();
+  });
+
+  it('keeps auto-opened CatchUpTriageModal open when resolving or skipping drops openCount from 3 to 2, closing only on explicit user action', async () => {
+    const user = userEvent.setup();
+    const initialOverview = syncedOverview({
+      triage: {
+        ...makeOverview().triage,
+        inactiveDays: 0,
+        openCount: 3,
+        shouldOfferTriage: true,
+        reason: '3 open catch-up items (~65 min) have gathered.',
+      },
+    });
+
+    function StatefulDashboard() {
+      const [overview, setOverview] = useState(initialOverview);
+
+      return (
+        <DashboardPage
+          queue={{
+            todaysLectures: [],
+            urgentAssignments: [],
+            examPrepBlocks: [],
+            dueRecalls: [],
+            topCatchUpItem: null,
+            weeklyActiveMinutes: 140,
+          }}
+          analytics={overview}
+          onLaunchSession={vi.fn()}
+          onUpdateCatchUpItem={async (id, patch) => {
+            if (patch.status === 'Resolved' || patch.status === 'Dismissed') {
+              setOverview((prev) => {
+                const remaining = prev.triage.items.filter((item) => item.id !== id);
+                const openCount = remaining.length;
+                const shouldOfferTriage = openCount >= 3 || prev.triage.inactiveDays >= 3;
+                return {
+                  ...prev,
+                  triage: {
+                    ...prev.triage,
+                    openCount,
+                    shouldOfferTriage,
+                    reason: shouldOfferTriage ? prev.triage.reason : null,
+                    totalEstMinutes: remaining.reduce((sum, i) => sum + i.estMinutes, 0),
+                    items: remaining,
+                    byTier: {
+                      Critical: remaining.filter((i) => i.triageTier === 'Critical'),
+                      Important: remaining.filter((i) => i.triageTier === 'Important'),
+                      Skippable: remaining.filter((i) => i.triageTier === 'Skippable'),
+                    },
+                  },
+                };
+              });
+            }
+          }}
+        />
+      );
+    }
+
+    render(
+      <MemoryRouter>
+        <StatefulDashboard />
+      </MemoryRouter>
+    );
+
+    const dialog = screen.getByRole('dialog', { name: /Catch-Up Triage/i });
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText(/3 open items/i)).toBeInTheDocument();
+
+    // Skipping the first item drops openCount from 3 -> 2 (shouldOfferTriage -> false)
+    const skipButtons = within(dialog).getAllByRole('button', { name: /Skip without guilt/i });
+    await user.click(skipButtons[0]!);
+
+    // Modal must stay latched open while user continues triaging the remaining 2 items
+    const stillOpenDialog = screen.getByRole('dialog', { name: /Catch-Up Triage/i });
+    expect(stillOpenDialog).toBeInTheDocument();
+    expect(within(stillOpenDialog).getByText(/2 open items/i)).toBeInTheDocument();
+    expect(within(stillOpenDialog).getByText(/Finish Homework Set 3 Q2/)).toBeInTheDocument();
+    expect(
+      within(stillOpenDialog).getByText(/Optional historical note on Russell paradox/)
+    ).toBeInTheDocument();
+
+    // Resolving a second item drops openCount from 2 -> 1; modal still stays open
+    const resolveButtons = within(stillOpenDialog).getAllByRole('button', { name: /^Resolve$/i });
+    await user.click(resolveButtons[0]!);
+    expect(screen.getByRole('dialog', { name: /Catch-Up Triage/i })).toBeInTheDocument();
+    expect(within(stillOpenDialog).getByText(/1 open item\b/i)).toBeInTheDocument();
+
+    // Explicit close dismisses the modal
+    await user.click(within(stillOpenDialog).getByRole('button', { name: /Close for now/i }));
+    expect(screen.queryByRole('dialog', { name: /Catch-Up Triage/i })).not.toBeInTheDocument();
+
+    // Can still reopen anytime via the banner button
     await user.click(screen.getByRole('button', { name: /Open Calm Triage Wizard/i }));
     expect(screen.getByRole('dialog', { name: /Catch-Up Triage/i })).toBeInTheDocument();
   });

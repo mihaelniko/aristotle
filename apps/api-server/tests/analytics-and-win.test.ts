@@ -320,4 +320,187 @@ describe('Analytics Overview, Streaks with Grace/Freeze, Calm Triage & 15-Min Wi
     });
     expect(res.statusCode).toBe(404);
   });
+
+  it('does not emit false pass-floor alerts on a passing recorded Midterm with an ungraded upcoming Final Exam, while still alerting on genuine floor or readiness risks', async () => {
+    const { app, quartile } = await createAnalyticsFixture();
+    const now = '2026-11-21T10:00:00.000Z';
+
+    const course = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/courses',
+        payload: {
+          quartileId: quartile.id,
+          code: '2WBB0',
+          name: 'Calculus Variant 2',
+          ects: 5,
+          archetype: 'MathTheory',
+          gradingRules: {
+            components: [
+              { id: 'midterm', name: 'Midterm Exam', category: 'Midterm', weightPct: 30, dropLowestK: 0 },
+              { id: 'final', name: 'Final Exam', category: 'FinalExam', weightPct: 70, dropLowestK: 0 },
+            ],
+            passThresholds: [
+              { scope: 'component', componentId: 'midterm', minGrade: 5.0 },
+              { scope: 'component', componentId: 'final', minGrade: 5.0 },
+              { scope: 'overall', minGrade: 5.5 },
+            ],
+          },
+        },
+      })
+    ).json();
+
+    const calcConcept1 = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/courses/${course.id}/concepts`,
+        payload: {
+          title: 'Integration by Parts',
+          summary: 'Product rule inversion for definite integrals',
+          examYieldWeight: 2.0,
+        },
+      })
+    ).json();
+
+    const calcConcept2 = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/courses/${course.id}/concepts`,
+        payload: {
+          title: 'Taylor Polynomials',
+          summary: 'Lagrange remainder estimation around expansion point',
+          examYieldWeight: 1.5,
+        },
+      })
+    ).json();
+
+    // Promote both concepts to Solid/ExamReady (>= 85% readiness)
+    const session = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/sessions',
+        payload: { courseId: course.id, mode: 'ExamPrepCoached' },
+      })
+    ).json();
+
+    for (const c of [calcConcept1, calcConcept2]) {
+      app.aristotleStore.concepts.recordMasteryCheck({
+        conceptId: c.id,
+        sessionId: session.id,
+        method: 'ExamQuestion',
+        outcome: 'Pass',
+        requestedState: 'ExamReady',
+        evidenceNote: 'Solved unseen exam proof completely without hints.',
+        nowIso: now,
+      });
+    }
+
+    // Completed Midterm with passing recorded grade 8.0
+    const midterm = app.aristotleStore.academic.createExam({
+      courseId: course.id,
+      kind: 'Midterm',
+      title: '2WBB0 Midterm',
+      examAt: '2026-11-10T09:00:00.000Z',
+      durationMinutes: 90,
+      allowedAids: 'ClosedBook',
+      passThreshold: 5.0,
+      status: 'Completed',
+      recordedGrade: 8.0,
+    });
+
+    // Upcoming Final Exam (ungraded) with min 5.0 floor and linked strong concepts
+    const finalRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/exams`,
+      payload: {
+        kind: 'Final',
+        title: '2WBB0 Final Exam',
+        examAt: '2026-12-01T09:00:00.000Z',
+        durationMinutes: 180,
+        allowedAids: 'ClosedBook',
+        passThreshold: 5.0,
+        rampUpLeadDays: 14,
+        conceptIds: [calcConcept1.id, calcConcept2.id],
+      },
+    });
+    expect(finalRes.statusCode).toBe(201);
+    const finalExam = finalRes.json();
+
+    // 1) Passing Midterm (8.0) + ungraded Final + >= 85% readiness => NO false pass-floor alert
+    const cleanOverview = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/analytics/overview?nowIso=${encodeURIComponent(now)}`,
+      })
+    ).json();
+
+    const cleanCard = cleanOverview.examReadiness.find(
+      (item: { examId: string }) => item.examId === finalExam.id
+    );
+    expect(cleanCard).toBeDefined();
+    expect(cleanCard.readiness.overallReadinessPct).toBeGreaterThanOrEqual(85);
+    expect(cleanCard.readiness.passRiskLevel).toBe('Low');
+    expect(cleanCard.passFloorAlert).toEqual({
+      hasRisk: false,
+      violatedFloors: [],
+      warning: null,
+    });
+    expect(cleanOverview.quartileForecast.highRiskExamCount).toBe(0);
+
+    // 2) Recorded Midterm genuinely violates its 5.0 floor (4.0) => alerts ONLY on Midterm, NOT ungraded Final (0.00) or Overall
+    app.aristotleStore.academic.updateExam(midterm.id, { recordedGrade: 4.0 });
+
+    const failedMidtermOverview = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/analytics/overview?nowIso=${encodeURIComponent(now)}`,
+      })
+    ).json();
+
+    const failedMidtermCard = failedMidtermOverview.examReadiness.find(
+      (item: { examId: string }) => item.examId === finalExam.id
+    );
+    expect(failedMidtermCard.passFloorAlert.hasRisk).toBe(true);
+    expect(failedMidtermCard.passFloorAlert.violatedFloors).toEqual([
+      'Midterm Exam (4.00 < min 5.0)',
+    ]);
+    expect(failedMidtermCard.passFloorAlert.warning).toContain('Midterm Exam (4.00 < min 5.0)');
+    expect(failedMidtermCard.passFloorAlert.warning).not.toContain('0.00');
+    expect(failedMidtermCard.passFloorAlert.warning).not.toContain('Overall Grade');
+    expect(failedMidtermOverview.quartileForecast.highRiskExamCount).toBe(1);
+
+    // 3) Passing Midterm (8.0) + weak exam mastery relative to Final Exam floor => readiness alert WITHOUT 0.00 unrecorded warning
+    app.aristotleStore.academic.updateExam(midterm.id, { recordedGrade: 8.0 });
+    for (const c of [calcConcept1, calcConcept2]) {
+      app.aristotleStore.concepts.recordMasteryCheck({
+        conceptId: c.id,
+        sessionId: session.id,
+        method: 'ColdRecall',
+        outcome: 'Fail',
+        requestedState: 'Shaky',
+        evidenceNote: 'Forgot key formula conditions during cold recall.',
+        nowIso: now,
+      });
+    }
+
+    const weakMasteryOverview = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/analytics/overview?nowIso=${encodeURIComponent(now)}`,
+      })
+    ).json();
+
+    const weakMasteryCard = weakMasteryOverview.examReadiness.find(
+      (item: { examId: string }) => item.examId === finalExam.id
+    );
+    expect(weakMasteryCard.readiness.passRiskLevel).toBe('High');
+    expect(weakMasteryCard.passFloorAlert.hasRisk).toBe(true);
+    expect(weakMasteryCard.passFloorAlert.violatedFloors).toEqual([
+      '2WBB0 Final Exam (min 5.0 pass floor)',
+    ]);
+    expect(weakMasteryCard.passFloorAlert.warning).toContain('2WBB0 Final Exam requires >= 5.0');
+    expect(weakMasteryCard.passFloorAlert.warning).not.toContain('0.00');
+    expect(weakMasteryCard.passFloorAlert.warning).not.toContain('Overall Grade');
+    expect(weakMasteryOverview.quartileForecast.highRiskExamCount).toBe(1);
+  });
 });
