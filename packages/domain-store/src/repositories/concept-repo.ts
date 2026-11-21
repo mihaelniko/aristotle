@@ -103,6 +103,30 @@ export interface UpsertConceptInput {
   prerequisiteIds?: string[];
 }
 
+export interface CreateConceptInput {
+  courseId: string;
+  lectureId?: string | null;
+  title: string;
+  summary?: string;
+  sourceAssetId?: string | null;
+  sourcePageStart?: number | null;
+  sourcePageEnd?: number | null;
+  examYieldWeight?: number;
+  sortOrder?: number;
+  prerequisiteIds?: string[];
+}
+
+export interface UpdateConceptPatch {
+  lectureId?: string | null;
+  title?: string;
+  summary?: string;
+  sourceAssetId?: string | null;
+  sourcePageStart?: number | null;
+  sourcePageEnd?: number | null;
+  examYieldWeight?: number;
+  sortOrder?: number;
+}
+
 export interface MasteryCheckEvent {
   id: string;
   conceptId: string;
@@ -235,6 +259,9 @@ const XP_REWARDS = {
 } as const;
 
 export interface ConceptRepo {
+  createConcept(input: CreateConceptInput): ConceptNode;
+  updateConcept(id: string, patch: UpdateConceptPatch): ConceptNode | null;
+  deleteConcept(id: string): boolean;
   upsertLectureConcepts(lectureId: string, concepts: UpsertConceptInput[]): ConceptNode[];
   addConceptEdge(courseId: string, prerequisiteId: string, dependentId: string): ConceptEdge;
   removeConceptEdge(courseId: string, prerequisiteId: string, dependentId: string): boolean;
@@ -245,9 +272,159 @@ export interface ConceptRepo {
   listMasteryCheckEvents(conceptId: string): MasteryCheckEvent[];
   logAhaMoment(input: LogAhaMomentInput): AhaEntry;
   listAhaEntries(courseId?: string): AhaEntry[];
+  listAhaEntriesByConcept(conceptId: string): AhaEntry[];
 }
 
 export function createConceptRepo(db: AristotleDb): ConceptRepo {
+  function assertLectureInCourse(lectureId: string, courseId: string): void {
+    const row = db.raw
+      .prepare('SELECT id, course_id FROM lectures WHERE id = ?')
+      .get(lectureId) as unknown as { id: string; course_id: string } | undefined;
+    if (!row) {
+      throw new ConceptError('ERR_LECTURE_NOT_FOUND', `Lecture ${lectureId} not found.`);
+    }
+    if (row.course_id !== courseId) {
+      throw new ConceptError(
+        'ERR_CROSS_COURSE_DENIED',
+        `Lecture ${lectureId} does not belong to course ${courseId}.`
+      );
+    }
+  }
+
+  function assertAssetInCourse(assetId: string, courseId: string): void {
+    const row = db.raw
+      .prepare('SELECT id, course_id FROM material_assets WHERE id = ?')
+      .get(assetId) as unknown as { id: string; course_id: string } | undefined;
+    if (!row) {
+      throw new ConceptError('ERR_ASSET_NOT_FOUND', `Material asset ${assetId} not found.`);
+    }
+    if (row.course_id !== courseId) {
+      throw new ConceptError(
+        'ERR_CROSS_COURSE_DENIED',
+        `Material asset ${assetId} does not belong to course ${courseId}.`
+      );
+    }
+  }
+
+  function createConcept(input: CreateConceptInput): ConceptNode {
+    return db.withTransaction(() => {
+      const courseRow = db.raw
+        .prepare('SELECT id FROM courses WHERE id = ?')
+        .get(input.courseId) as unknown as { id: string } | undefined;
+      if (!courseRow) {
+        throw new ConceptError('ERR_COURSE_NOT_FOUND', `Course ${input.courseId} not found.`);
+      }
+
+      if (input.lectureId) {
+        assertLectureInCourse(input.lectureId, input.courseId);
+      }
+      if (input.sourceAssetId) {
+        assertAssetInCourse(input.sourceAssetId, input.courseId);
+      }
+
+      const id = newId();
+      const now = nowIso();
+      db.raw
+        .prepare(
+          `INSERT INTO concept_nodes (
+            id, course_id, lecture_id, title, summary,
+            source_asset_id, source_page_start, source_page_end,
+            mastery_state, exam_yield_weight, sort_order, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Untouched', ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          input.courseId,
+          input.lectureId ?? null,
+          input.title.trim(),
+          input.summary ?? '',
+          input.sourceAssetId ?? null,
+          input.sourcePageStart ?? null,
+          input.sourcePageEnd ?? null,
+          input.examYieldWeight ?? 1.0,
+          input.sortOrder ?? 0,
+          now,
+          now
+        );
+
+      if (input.prerequisiteIds && input.prerequisiteIds.length > 0) {
+        for (const prereqId of input.prerequisiteIds) {
+          addConceptEdge(input.courseId, prereqId, id);
+        }
+      }
+
+      return getConcept(id)!;
+    });
+  }
+
+  function updateConcept(id: string, patch: UpdateConceptPatch): ConceptNode | null {
+    return db.withTransaction(() => {
+      const existing = getConcept(id);
+      if (!existing) {
+        return null;
+      }
+
+      if (patch.lectureId !== undefined && patch.lectureId !== null) {
+        assertLectureInCourse(patch.lectureId, existing.courseId);
+      }
+      if (patch.sourceAssetId !== undefined && patch.sourceAssetId !== null) {
+        assertAssetInCourse(patch.sourceAssetId, existing.courseId);
+      }
+
+      const nextLectureId =
+        patch.lectureId !== undefined ? patch.lectureId : existing.lectureId;
+      const nextTitle =
+        patch.title !== undefined ? patch.title.trim() : existing.title;
+      const nextSummary =
+        patch.summary !== undefined ? patch.summary : existing.summary;
+      const nextSourceAssetId =
+        patch.sourceAssetId !== undefined ? patch.sourceAssetId : existing.sourceAssetId;
+      const nextSourcePageStart =
+        patch.sourcePageStart !== undefined ? patch.sourcePageStart : existing.sourcePageStart;
+      const nextSourcePageEnd =
+        patch.sourcePageEnd !== undefined ? patch.sourcePageEnd : existing.sourcePageEnd;
+      const nextExamYieldWeight =
+        patch.examYieldWeight !== undefined ? patch.examYieldWeight : existing.examYieldWeight;
+      const nextSortOrder =
+        patch.sortOrder !== undefined ? patch.sortOrder : existing.sortOrder;
+
+      // Hard Invariant #3: never mutate mastery_state, first_solid_at, last_verified_at, or next_review_at here.
+      db.raw
+        .prepare(
+          `UPDATE concept_nodes SET
+            lecture_id = ?,
+            title = ?,
+            summary = ?,
+            source_asset_id = ?,
+            source_page_start = ?,
+            source_page_end = ?,
+            exam_yield_weight = ?,
+            sort_order = ?,
+            updated_at = ?
+          WHERE id = ?`
+        )
+        .run(
+          nextLectureId,
+          nextTitle,
+          nextSummary,
+          nextSourceAssetId,
+          nextSourcePageStart,
+          nextSourcePageEnd,
+          nextExamYieldWeight,
+          nextSortOrder,
+          nowIso(),
+          id
+        );
+
+      return getConcept(id)!;
+    });
+  }
+
+  function deleteConcept(id: string): boolean {
+    const res = db.raw.prepare('DELETE FROM concept_nodes WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
   function getConcept(id: string): ConceptNode | null {
     const row = db.raw
       .prepare('SELECT * FROM concept_nodes WHERE id = ?')
@@ -664,7 +841,17 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
     return rows.map(mapAhaRow);
   }
 
+  function listAhaEntriesByConcept(conceptId: string): AhaEntry[] {
+    const rows = db.raw
+      .prepare('SELECT * FROM aha_entries WHERE concept_id = ? ORDER BY created_at DESC, id DESC')
+      .all(conceptId) as unknown as AhaEntryRow[];
+    return rows.map(mapAhaRow);
+  }
+
   return {
+    createConcept,
+    updateConcept,
+    deleteConcept,
     upsertLectureConcepts,
     addConceptEdge,
     removeConceptEdge,
@@ -675,5 +862,6 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
     listMasteryCheckEvents,
     logAhaMoment,
     listAhaEntries,
+    listAhaEntriesByConcept,
   };
 }

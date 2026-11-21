@@ -230,6 +230,73 @@ const PageRenderQuerySchema = z.object({
   h: z.coerce.number().int().positive().optional(),
 });
 
+const CreateConceptBodySchema = z
+  .object({
+    lectureId: z.string().min(1).nullable().optional(),
+    title: z.string().trim().min(1),
+    summary: z.string().optional(),
+    sourceAssetId: z.string().min(1).nullable().optional(),
+    sourcePageStart: z.number().int().min(1).nullable().optional(),
+    sourcePageEnd: z.number().int().min(1).nullable().optional(),
+    examYieldWeight: z.number().min(0).optional(),
+    sortOrder: z.number().int().optional(),
+    prerequisiteIds: z.array(z.string().min(1)).optional(),
+  })
+  .refine(
+    (v) =>
+      v.sourcePageStart == null ||
+      v.sourcePageEnd == null ||
+      v.sourcePageEnd >= v.sourcePageStart,
+    { message: 'sourcePageEnd must be greater than or equal to sourcePageStart.' }
+  );
+
+const UpdateConceptBaseSchema = z.object({
+  lectureId: z.string().min(1).nullable().optional(),
+  title: z.string().trim().min(1).optional(),
+  summary: z.string().optional(),
+  sourceAssetId: z.string().min(1).nullable().optional(),
+  sourcePageStart: z.number().int().min(1).nullable().optional(),
+  sourcePageEnd: z.number().int().min(1).nullable().optional(),
+  examYieldWeight: z.number().min(0).optional(),
+  sortOrder: z.number().int().optional(),
+});
+
+const UpdateConceptBodySchema = UpdateConceptBaseSchema.refine(
+  (v) =>
+    v.sourcePageStart == null ||
+    v.sourcePageEnd == null ||
+    v.sourcePageEnd >= v.sourcePageStart,
+  { message: 'sourcePageEnd must be greater than or equal to sourcePageStart.' }
+);
+
+const CoursePatchConceptBodySchema = UpdateConceptBaseSchema.extend({
+  conceptId: z.string().min(1),
+}).refine(
+  (v) =>
+    v.sourcePageStart == null ||
+    v.sourcePageEnd == null ||
+    v.sourcePageEnd >= v.sourcePageStart,
+  { message: 'sourcePageEnd must be greater than or equal to sourcePageStart.' }
+);
+
+const ConceptEdgeBodySchema = z.object({
+  prerequisiteId: z.string().min(1),
+  dependentId: z.string().min(1),
+});
+
+function assertNoManualMasteryMutation(rawBody: unknown): void {
+  if (rawBody && typeof rawBody === 'object') {
+    const record = rawBody as Record<string, unknown>;
+    if ('masteryState' in record || 'mastery_state' in record) {
+      throw new HttpError(
+        400,
+        'ERR_MASTERY_REQUIRES_CHECK',
+        'Mastery state can only be updated through a verified mastery check, never manually.'
+      );
+    }
+  }
+}
+
 function inferAssetKind(filename: string, fallback: AssetKind = 'Slides'): AssetKind {
   const ext = path.extname(filename).toLowerCase();
   if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) {
@@ -412,6 +479,180 @@ export async function registerAcademicRoutes(
     }
     return deps.store.concepts.getConceptGraph(course.id);
   });
+
+  app.post<{ Params: { courseId: string } }>(
+    '/api/v1/courses/:courseId/concepts',
+    async (request, reply) => {
+      assertNoManualMasteryMutation(request.body);
+      const course = deps.store.academic.getCourse(request.params.courseId);
+      if (!course) {
+        throw new HttpError(
+          404,
+          'ERR_COURSE_NOT_FOUND',
+          `Course '${request.params.courseId}' not found.`
+        );
+      }
+      const body = parseBody(CreateConceptBodySchema, request.body);
+      const created = deps.store.concepts.createConcept({
+        courseId: course.id,
+        ...body,
+      });
+      return reply.code(201).send(created);
+    }
+  );
+
+  app.patch<{ Params: { courseId: string } }>(
+    '/api/v1/courses/:courseId/concepts',
+    async (request) => {
+      assertNoManualMasteryMutation(request.body);
+      const course = deps.store.academic.getCourse(request.params.courseId);
+      if (!course) {
+        throw new HttpError(
+          404,
+          'ERR_COURSE_NOT_FOUND',
+          `Course '${request.params.courseId}' not found.`
+        );
+      }
+      const { conceptId, ...patch } = parseBody(CoursePatchConceptBodySchema, request.body);
+      const existing = deps.store.concepts.getConcept(conceptId);
+      if (!existing) {
+        throw new HttpError(404, 'ERR_CONCEPT_NOT_FOUND', `Concept '${conceptId}' not found.`);
+      }
+      if (existing.courseId !== course.id) {
+        throw new HttpError(
+          403,
+          'ERR_CROSS_COURSE_DENIED',
+          `Concept '${conceptId}' does not belong to course '${course.id}'.`
+        );
+      }
+      const updated = deps.store.concepts.updateConcept(conceptId, patch);
+      return updated!;
+    }
+  );
+
+  app.get<{ Params: { id: string } }>('/api/v1/concepts/:id', async (request) => {
+    const concept = deps.store.concepts.getConcept(request.params.id);
+    if (!concept) {
+      throw new HttpError(
+        404,
+        'ERR_CONCEPT_NOT_FOUND',
+        `Concept '${request.params.id}' not found.`
+      );
+    }
+    const lecture = concept.lectureId ? deps.store.academic.getLecture(concept.lectureId) : null;
+    const sourceAsset = concept.sourceAssetId
+      ? deps.store.academic.getMaterialAsset(concept.sourceAssetId)
+      : null;
+    const masteryChecks = deps.store.concepts.listMasteryCheckEvents(concept.id);
+    const ahaEntries = deps.store.concepts.listAhaEntriesByConcept(concept.id);
+    const graph = deps.store.concepts.getConceptGraph(concept.courseId);
+    const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+    const prerequisites = graph.edges
+      .filter((e) => e.dependentId === concept.id)
+      .map((e) => nodeById.get(e.prerequisiteId))
+      .filter((n): n is NonNullable<typeof n> => Boolean(n));
+    const dependents = graph.edges
+      .filter((e) => e.prerequisiteId === concept.id)
+      .map((e) => nodeById.get(e.dependentId))
+      .filter((n): n is NonNullable<typeof n> => Boolean(n));
+
+    return {
+      concept,
+      lecture,
+      sourceAsset,
+      masteryChecks,
+      ahaEntries,
+      prerequisites,
+      dependents,
+    };
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/v1/concepts/:id', async (request) => {
+    assertNoManualMasteryMutation(request.body);
+    const patch = parseBody(UpdateConceptBodySchema, request.body);
+    const updated = deps.store.concepts.updateConcept(request.params.id, patch);
+    if (!updated) {
+      throw new HttpError(
+        404,
+        'ERR_CONCEPT_NOT_FOUND',
+        `Concept '${request.params.id}' not found.`
+      );
+    }
+    return updated;
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/v1/concepts/:id', async (request) => {
+    const deleted = deps.store.concepts.deleteConcept(request.params.id);
+    if (!deleted) {
+      throw new HttpError(
+        404,
+        'ERR_CONCEPT_NOT_FOUND',
+        `Concept '${request.params.id}' not found.`
+      );
+    }
+    return { deleted: true };
+  });
+
+  app.post<{ Params: { courseId: string } }>(
+    '/api/v1/courses/:courseId/concept-edges',
+    async (request, reply) => {
+      const course = deps.store.academic.getCourse(request.params.courseId);
+      if (!course) {
+        throw new HttpError(
+          404,
+          'ERR_COURSE_NOT_FOUND',
+          `Course '${request.params.courseId}' not found.`
+        );
+      }
+      const body = parseBody(ConceptEdgeBodySchema, request.body);
+      const edge = deps.store.concepts.addConceptEdge(
+        course.id,
+        body.prerequisiteId,
+        body.dependentId
+      );
+      return reply.code(201).send(edge);
+    }
+  );
+
+  app.delete<{ Params: { courseId: string } }>(
+    '/api/v1/courses/:courseId/concept-edges',
+    async (request) => {
+      const course = deps.store.academic.getCourse(request.params.courseId);
+      if (!course) {
+        throw new HttpError(
+          404,
+          'ERR_COURSE_NOT_FOUND',
+          `Course '${request.params.courseId}' not found.`
+        );
+      }
+      const queryRecord =
+        request.query && typeof request.query === 'object'
+          ? (request.query as Record<string, unknown>)
+          : {};
+      const bodyRecord =
+        request.body && typeof request.body === 'object'
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const merged = {
+        prerequisiteId: queryRecord.prerequisiteId ?? bodyRecord.prerequisiteId,
+        dependentId: queryRecord.dependentId ?? bodyRecord.dependentId,
+      };
+      const parsed = parseBody(ConceptEdgeBodySchema, merged);
+      const deleted = deps.store.concepts.removeConceptEdge(
+        course.id,
+        parsed.prerequisiteId,
+        parsed.dependentId
+      );
+      if (!deleted) {
+        throw new HttpError(
+          404,
+          'ERR_CONCEPT_EDGE_NOT_FOUND',
+          `Concept edge '${parsed.prerequisiteId} -> ${parsed.dependentId}' not found.`
+        );
+      }
+      return { deleted: true };
+    }
+  );
 
   // ── Lectures ───────────────────────────────────────────────────────────────
   app.get<{ Params: { courseId: string } }>('/api/v1/courses/:courseId/lectures', async (request) => {

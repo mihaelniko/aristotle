@@ -1,6 +1,7 @@
 import {
   WsServerFrameSchema,
   type ActivityType,
+  type AhaEntryDto,
   type AllowedAids,
   type AssetKind,
   type AssignmentPlatform,
@@ -25,6 +26,7 @@ import {
   type HintTier,
   type HydratedSessionDto,
   type LectureStatus,
+  type MasteryCheckEventDto,
   type MasteryState,
   type ProposalResolutionAction,
   type QuartileStatus,
@@ -183,6 +185,39 @@ export interface CoursePassRiskResponse {
 export interface ConceptGraphResponse {
   nodes: ConceptNodeDto[];
   edges: ConceptEdgeDto[];
+}
+
+export interface CreateConceptRequest {
+  lectureId?: string | null;
+  title: string;
+  summary?: string;
+  sourceAssetId?: string | null;
+  sourcePageStart?: number | null;
+  sourcePageEnd?: number | null;
+  examYieldWeight?: number;
+  sortOrder?: number;
+  prerequisiteIds?: string[];
+}
+
+export interface UpdateConceptRequest {
+  lectureId?: string | null;
+  title?: string;
+  summary?: string;
+  sourceAssetId?: string | null;
+  sourcePageStart?: number | null;
+  sourcePageEnd?: number | null;
+  examYieldWeight?: number;
+  sortOrder?: number;
+}
+
+export interface ConceptDetailResponse {
+  concept: ConceptNodeDto;
+  lecture: Lecture | null;
+  sourceAsset: MaterialAsset | null;
+  masteryChecks: MasteryCheckEventDto[];
+  ahaEntries: AhaEntryDto[];
+  prerequisites: ConceptNodeDto[];
+  dependents: ConceptNodeDto[];
 }
 
 export interface Lecture {
@@ -1089,6 +1124,48 @@ export const apiClient = {
     requestJson<CoursePassRiskResponse>(`/api/v1/courses/${encodeURIComponent(id)}/pass-risk`),
   getCourseConcepts: (courseId: string) =>
     requestJson<ConceptGraphResponse>(`/api/v1/courses/${encodeURIComponent(courseId)}/concepts`),
+  getConceptGraph: (courseId: string) =>
+    requestJson<ConceptGraphResponse>(`/api/v1/courses/${encodeURIComponent(courseId)}/concepts`),
+  createConcept: (courseId: string, input: CreateConceptRequest) =>
+    requestJson<ConceptNodeDto>(`/api/v1/courses/${encodeURIComponent(courseId)}/concepts`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateConcept: (id: string, patch: UpdateConceptRequest) =>
+    requestJson<ConceptNodeDto>(`/api/v1/concepts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteConcept: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/api/v1/concepts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getConceptDetails: (id: string) =>
+    requestJson<ConceptDetailResponse>(`/api/v1/concepts/${encodeURIComponent(id)}`),
+  addConceptEdge: (
+    courseId: string,
+    input: { prerequisiteId: string; dependentId: string }
+  ) =>
+    requestJson<ConceptEdgeDto>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/concept-edges`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    ),
+  removeConceptEdge: (
+    courseId: string,
+    input: { prerequisiteId: string; dependentId: string }
+  ) =>
+    requestJson<{ deleted: boolean }>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/concept-edges${buildQuery({
+        prerequisiteId: input.prerequisiteId,
+        dependentId: input.dependentId,
+      })}`,
+      {
+        method: 'DELETE',
+      }
+    ),
 
   // Lectures
   listLectures: (courseId: string) =>

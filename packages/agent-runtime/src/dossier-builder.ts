@@ -410,12 +410,31 @@ export function buildSessionDossier(
 
   // Concepts & prerequisites
   const graph = store.concepts.getConceptGraph(session.courseId);
+  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+
+  const agendaNodes: typeof graph.nodes = [];
+  if (session.agenda.length > 0) {
+    const seenAgendaIds = new Set<string>();
+    for (const item of session.agenda) {
+      if (seenAgendaIds.has(item.conceptId)) continue;
+      const node = nodeById.get(item.conceptId);
+      if (node) {
+        seenAgendaIds.add(node.id);
+        agendaNodes.push(node);
+      }
+    }
+  }
+
   const lectureFiltered =
     linkedLectureSet.size > 0
       ? graph.nodes.filter((n) => n.lectureId !== null && linkedLectureSet.has(n.lectureId))
       : [];
   const targetNodes =
-    lectureFiltered.length > 0 ? lectureFiltered : graph.nodes.slice(0, 20);
+    agendaNodes.length > 0
+      ? agendaNodes
+      : lectureFiltered.length > 0
+        ? lectureFiltered
+        : graph.nodes.slice(0, 20);
 
   const targetIdSet = new Set(targetNodes.map((n) => n.id));
   const prereqIds = new Set<string>();
@@ -424,7 +443,6 @@ export function buildSessionDossier(
       prereqIds.add(edge.prerequisiteId);
     }
   }
-  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
   const prerequisiteSnapshots: SessionDossier['prerequisiteSnapshots'] = Array.from(prereqIds)
     .map((id) => nodeById.get(id))
     .filter((n): n is NonNullable<typeof n> => Boolean(n))

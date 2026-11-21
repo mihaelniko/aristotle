@@ -46,10 +46,12 @@ export const CreateSessionRequestSchema = z.object({
   energyLevel: EnergyLevelSchema.optional(),
   targetDurationMin: z.number().int().positive().optional(),
   linkedLectureIds: z.array(z.string()).optional(),
+  targetConceptIds: z.array(z.string().min(1)).optional(),
   linkedAssignmentId: z.string().nullable().optional(),
   linkedExamId: z.string().nullable().optional(),
   linkedAttemptId: z.string().nullable().optional(),
   activeAssetId: z.string().nullable().optional(),
+  activePageNumber: z.number().int().min(1).nullable().optional(),
 });
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
 

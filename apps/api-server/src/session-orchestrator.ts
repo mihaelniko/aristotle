@@ -440,9 +440,59 @@ export class SessionOrchestrator {
     return this.toHydratedDto(session);
   }
 
-  private buildInitialAgenda(courseId: string, linkedLectureIds: string[]): SessionAgendaItemDto[] {
+  private buildInitialAgenda(
+    courseId: string,
+    linkedLectureIds: string[],
+    targetConceptIds: string[] = []
+  ): SessionAgendaItemDto[] {
     const graph = this.store.concepts.getConceptGraph(courseId);
     const lectureSet = new Set(linkedLectureIds);
+
+    if (targetConceptIds.length > 0) {
+      const agenda: SessionAgendaItemDto[] = [];
+      const seen = new Set<string>();
+
+      for (const conceptId of targetConceptIds) {
+        if (seen.has(conceptId)) continue;
+        const concept = this.store.concepts.getConcept(conceptId);
+        if (!concept) {
+          throw new HttpError(
+            404,
+            'ERR_CONCEPT_NOT_FOUND',
+            `Target concept '${conceptId}' not found.`
+          );
+        }
+        if (concept.courseId !== courseId) {
+          throw new HttpError(
+            403,
+            'ERR_CROSS_COURSE_DENIED',
+            `Target concept '${conceptId}' does not belong to course '${courseId}'.`
+          );
+        }
+        seen.add(concept.id);
+        agenda.push({
+          conceptId: concept.id,
+          title: concept.title,
+          status: concept.masteryState,
+        });
+      }
+
+      if (lectureSet.size > 0) {
+        for (const node of graph.nodes) {
+          if (node.lectureId !== null && lectureSet.has(node.lectureId) && !seen.has(node.id)) {
+            seen.add(node.id);
+            agenda.push({
+              conceptId: node.id,
+              title: node.title,
+              status: node.masteryState,
+            });
+          }
+        }
+      }
+
+      return agenda;
+    }
+
     const filtered =
       lectureSet.size > 0
         ? graph.nodes.filter((n) => n.lectureId !== null && lectureSet.has(n.lectureId))
@@ -464,7 +514,8 @@ export class SessionOrchestrator {
     }
 
     const linkedLectureIds = req.linkedLectureIds ?? [];
-    const agenda = this.buildInitialAgenda(req.courseId, linkedLectureIds);
+    const targetConceptIds = req.targetConceptIds ?? [];
+    const agenda = this.buildInitialAgenda(req.courseId, linkedLectureIds, targetConceptIds);
     const defaultDuration = req.mode === 'LowEnergyWin' ? 15 : 45;
 
     let sanitizedActiveAssetId: string | null = req.activeAssetId ?? null;
@@ -505,6 +556,7 @@ export class SessionOrchestrator {
       linkedExamId: req.linkedExamId ?? null,
       linkedAttemptId: req.linkedAttemptId ?? null,
       activeAssetId: sanitizedActiveAssetId,
+      activePageNumber: sanitizedActiveAssetId && req.activePageNumber ? req.activePageNumber : null,
       agenda,
       parentSessionId: opts?.parentSessionId ?? null,
     });

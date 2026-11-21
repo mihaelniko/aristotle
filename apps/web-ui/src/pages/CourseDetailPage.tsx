@@ -22,6 +22,7 @@ import {
   ClipboardList,
   ExternalLink,
   FileText,
+  GitBranch,
   GraduationCap,
   Play,
   Plus,
@@ -31,9 +32,10 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ARCHETYPE_LABELS } from '../components/QuartileCourseModals.js';
+import { CourseSkillTree } from '../components/skill-tree/CourseSkillTree.js';
 import { apiClient, type MaterialAsset } from '../lib/api-client.js';
 
-type DetailTab = 'lectures' | 'assignments' | 'exams' | 'dbl';
+type DetailTab = 'lectures' | 'skill-tree' | 'assignments' | 'exams' | 'dbl';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -155,6 +157,12 @@ export function CourseDetailPage() {
     enabled: Boolean(courseId),
   });
 
+  const conceptsQuery = useQuery({
+    queryKey: ['course-concepts', courseId],
+    queryFn: () => apiClient.getConceptGraph(courseId),
+    enabled: Boolean(courseId),
+  });
+
   const uploadMutation = useMutation({
     mutationFn: (files: File[]) =>
       apiClient.uploadAssets(courseId, files, uploadKind ? { kind: uploadKind } : undefined),
@@ -262,17 +270,21 @@ export function CourseDetailPage() {
     mutationFn: (params: {
       mode: 'LectureLearning' | 'AssignmentCoach' | 'ExamPrepCoached';
       lectureId?: string;
+      targetConceptIds?: string[];
       assignmentId?: string;
       examId?: string;
       activeAssetId?: string | null;
+      activePageNumber?: number | null;
     }) =>
       apiClient.createSession({
         courseId,
         mode: params.mode,
         linkedLectureIds: params.lectureId ? [params.lectureId] : undefined,
+        targetConceptIds: params.targetConceptIds,
         linkedAssignmentId: params.assignmentId ?? null,
         linkedExamId: params.examId ?? null,
         activeAssetId: params.activeAssetId ?? null,
+        activePageNumber: params.activePageNumber ?? null,
       }),
     onSuccess: (session) => {
       navigate(`/sessions/${session.id}`);
@@ -287,6 +299,7 @@ export function CourseDetailPage() {
   const assignments = assignmentsQuery.data ?? [];
   const exams = examsQuery.data ?? [];
   const dblMilestones = dblQuery.data ?? [];
+  const conceptCount = conceptsQuery.data?.nodes.length ?? 0;
 
   const newestPdfAsset = [...assets]
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
@@ -565,6 +578,7 @@ export function CourseDetailPage() {
           {(
             [
               { id: 'lectures', label: `Lectures (${lectures.length})`, icon: BookOpen },
+              { id: 'skill-tree', label: `Skill Tree (${conceptCount})`, icon: GitBranch },
               { id: 'assignments', label: `Assignments (${assignments.length})`, icon: ClipboardList },
               { id: 'exams', label: `Exams (${exams.length})`, icon: GraduationCap },
               { id: 'dbl', label: `DBL Milestones (${dblMilestones.length})`, icon: Users },
@@ -673,6 +687,25 @@ export function CourseDetailPage() {
               </ul>
             )}
           </div>
+        )}
+
+        {/* Skill Tree Tab */}
+        {activeTab === 'skill-tree' && (
+          <CourseSkillTree
+            courseId={courseId}
+            lectures={lectures}
+            assets={assets}
+            studyPending={startSessionMutation.isPending}
+            onStudyConcept={(concept) =>
+              startSessionMutation.mutate({
+                mode: 'LectureLearning',
+                lectureId: concept.lectureId ?? undefined,
+                targetConceptIds: [concept.id],
+                activeAssetId: concept.sourceAssetId ?? newestPdfAsset?.id ?? null,
+                activePageNumber: concept.sourcePageStart ?? null,
+              })
+            }
+          />
         )}
 
         {/* Assignments Tab */}

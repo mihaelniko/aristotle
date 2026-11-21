@@ -164,8 +164,56 @@ body,
   cursor: not-allowed;
 }
 
+@keyframes aristotle-refresh-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px var(--mastery-refresh-ring),
+      0 0 12px 0 rgba(245, 158, 11, 0.16);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px var(--mastery-refresh-ring),
+      0 0 18px 2px rgba(245, 158, 11, 0.24);
+  }
+}
+
 .needs-refresh-ring {
   box-shadow: 0 0 0 2px var(--mastery-refresh-ring);
+  animation: aristotle-refresh-pulse 3.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .needs-refresh-ring {
+    animation: none;
+  }
+}
+
+/* Calm Academic React Flow theme overrides (dark & light modes) */
+.aristotle-skill-tree-flow.react-flow {
+  --xy-background-color: var(--bg-canvas);
+  --xy-edge-stroke: var(--border-strong);
+  --xy-edge-stroke-selected: var(--accent-indigo);
+  --xy-connectionline-stroke: var(--accent-indigo);
+  --xy-controls-button-background-color: var(--bg-pane-elevated);
+  --xy-controls-button-background-color-hover: var(--bg-subtle);
+  --xy-controls-button-color: var(--ink-primary);
+  --xy-controls-button-border-color: var(--border-subtle);
+  --xy-minimap-background-color: var(--bg-pane);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg-canvas) 75%, transparent);
+  --xy-attribution-background-color: transparent;
+}
+
+.aristotle-skill-tree-flow .react-flow__controls {
+  box-shadow: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.aristotle-skill-tree-flow .react-flow__minimap {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
 }
 
 .tutor-prose ul,

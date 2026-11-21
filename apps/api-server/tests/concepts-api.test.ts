@@ -1,0 +1,469 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  MockRuntimeAdapter,
+  type AgentRuntimeAdapter,
+  type SessionStartParams,
+} from '@aristotle/agent-runtime';
+import { buildApiServer } from '../src/app.js';
+import { writeMinimalTwoPagePdf } from './pdf-fixture.js';
+
+const cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0).reverse()) {
+    await fn();
+  }
+});
+
+function createCapturingRuntime(inner: MockRuntimeAdapter): {
+  adapter: AgentRuntimeAdapter;
+  capturedStarts: SessionStartParams[];
+} {
+  const capturedStarts: SessionStartParams[] = [];
+  const adapter: AgentRuntimeAdapter = {
+    checkAuth: () => inner.checkAuth(),
+    startSession: (params) => {
+      capturedStarts.push(params);
+      return inner.startSession(params);
+    },
+    resumeSession: (params) => inner.resumeSession(params),
+    sendTurn: (handle, text, attachments, onEvent) =>
+      inner.sendTurn(handle, text, attachments, onEvent),
+    cancelTurn: (handle) => inner.cancelTurn(handle),
+    endSession: (handle) => inner.endSession(handle),
+  };
+  return { adapter, capturedStarts };
+}
+
+async function createConceptFixture() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aristotle-concepts-'));
+  const mock = new MockRuntimeAdapter({ scriptedReplies: ['Great intuition!'] });
+  const { adapter, capturedStarts } = createCapturingRuntime(mock);
+  const app = await buildApiServer({
+    dataRoot: dir,
+    runtimeAdapter: adapter,
+    bindHost: '127.0.0.1',
+    port: 0,
+  });
+  await app.listen({ host: '127.0.0.1', port: 0 });
+
+  cleanups.push(async () => {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const qRes = await app.inject({
+    method: 'POST',
+    url: '/api/v1/quartiles',
+    payload: {
+      academicYearLabel: '2026-2027',
+      number: 2,
+      startDate: '2026-11-09',
+      endDate: '2027-01-24',
+      examStartDate: '2027-01-11',
+      examEndDate: '2027-01-24',
+      status: 'Active',
+    },
+  });
+  const quartile = qRes.json();
+
+  const c1Res = await app.inject({
+    method: 'POST',
+    url: '/api/v1/courses',
+    payload: {
+      quartileId: quartile.id,
+      code: '2IT60',
+      name: 'Logic and Set Theory',
+      ects: 5,
+      archetype: 'MathTheory',
+    },
+  });
+  const course = c1Res.json();
+
+  const c2Res = await app.inject({
+    method: 'POST',
+    url: '/api/v1/courses',
+    payload: {
+      quartileId: quartile.id,
+      code: '2IL50',
+      name: 'Data Structures',
+      ects: 5,
+      archetype: 'Hybrid',
+    },
+  });
+  const otherCourse = c2Res.json();
+
+  const l1Res = await app.inject({
+    method: 'POST',
+    url: `/api/v1/courses/${course.id}/lectures`,
+    payload: { weekNumber: 1, title: 'Lecture 1: Propositional Logic' },
+  });
+  const lecture1 = l1Res.json();
+
+  const l2Res = await app.inject({
+    method: 'POST',
+    url: `/api/v1/courses/${course.id}/lectures`,
+    payload: { weekNumber: 2, title: 'Lecture 2: Natural Deduction' },
+  });
+  const lecture2 = l2Res.json();
+
+  const otherLectureRes = await app.inject({
+    method: 'POST',
+    url: `/api/v1/courses/${otherCourse.id}/lectures`,
+    payload: { weekNumber: 1, title: 'Heaps & Priority Queues' },
+  });
+  const otherLecture = otherLectureRes.json();
+
+  // Upload a minimal PDF slide deck to course
+  const pdfPath = path.join(dir, 'week1-slides.pdf');
+  writeMinimalTwoPagePdf(pdfPath, ['Propositional Logic', 'Natural Deduction']);
+  const pdfBuf = fs.readFileSync(pdfPath);
+  const boundary = '----AristotleTestBoundary';
+  const multipartPayload = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="kind"\r\n\r\nSlides\r\n` +
+        `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="file"; filename="week1-slides.pdf"\r\n` +
+        `Content-Type: application/pdf\r\n\r\n`
+    ),
+    pdfBuf,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+
+  const uploadRes = await app.inject({
+    method: 'POST',
+    url: `/api/v1/courses/${course.id}/assets`,
+    headers: {
+      'content-type': `multipart/form-data; boundary=${boundary}`,
+    },
+    payload: multipartPayload,
+  });
+  const uploadedAsset = uploadRes.json().assets[0];
+
+  return {
+    app,
+    course,
+    otherCourse,
+    lecture1,
+    lecture2,
+    otherLecture,
+    uploadedAsset,
+    capturedStarts,
+  };
+}
+
+describe('Concepts & Concept Edges API (Task 3.1)', () => {
+  it('supports concept CRUD, prerequisite edges, cycle detection (409), and hydrated concept detail', async () => {
+    const { app, course, lecture1, lecture2, uploadedAsset } = await createConceptFixture();
+
+    // Create root concept A
+    const createA = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: {
+        lectureId: lecture1.id,
+        title: 'Truth Tables',
+        summary: 'Evaluating propositional formulas exhaustively',
+        sourceAssetId: uploadedAsset.id,
+        sourcePageStart: 1,
+        sourcePageEnd: 2,
+        examYieldWeight: 1.8,
+        sortOrder: 0,
+      },
+    });
+    expect(createA.statusCode).toBe(201);
+    const conceptA = createA.json();
+    expect(conceptA.masteryState).toBe('Untouched');
+    expect(conceptA.sourceAssetId).toBe(uploadedAsset.id);
+    expect(conceptA.sourcePageStart).toBe(1);
+    expect(conceptA.sourcePageEnd).toBe(2);
+
+    // Create concept B with prerequisite A inline
+    const createB = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: {
+        lectureId: lecture2.id,
+        title: 'Implication Introduction',
+        summary: 'Discharging assumptions in natural deduction',
+        prerequisiteIds: [conceptA.id],
+      },
+    });
+    expect(createB.statusCode).toBe(201);
+    const conceptB = createB.json();
+
+    // Create concept C independently and link B -> C via concept-edges endpoint
+    const createC = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: {
+        lectureId: lecture2.id,
+        title: 'Proof by Contradiction',
+        summary: 'Deriving falsum to conclude negation',
+      },
+    });
+    expect(createC.statusCode).toBe(201);
+    const conceptC = createC.json();
+
+    const addEdgeBC = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concept-edges`,
+      payload: { prerequisiteId: conceptB.id, dependentId: conceptC.id },
+    });
+    expect(addEdgeBC.statusCode).toBe(201);
+    expect(addEdgeBC.json()).toMatchObject({
+      courseId: course.id,
+      prerequisiteId: conceptB.id,
+      dependentId: conceptC.id,
+    });
+
+    // Attempting C -> A must fail with 409 ERR_CONCEPT_CYCLE
+    const cycleRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concept-edges`,
+      payload: { prerequisiteId: conceptC.id, dependentId: conceptA.id },
+    });
+    expect(cycleRes.statusCode).toBe(409);
+    expect(cycleRes.json().error).toBe('ERR_CONCEPT_CYCLE');
+
+    // GET graph returns all 3 nodes and 2 edges
+    const graphRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/courses/${course.id}/concepts`,
+    });
+    expect(graphRes.statusCode).toBe(200);
+    expect(graphRes.json().nodes).toHaveLength(3);
+    expect(graphRes.json().edges).toHaveLength(2);
+
+    // Update concept B via PATCH /api/v1/concepts/:id and via PATCH /api/v1/courses/:courseId/concepts
+    const patchDirect = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/concepts/${conceptB.id}`,
+      payload: { summary: 'Updated deduction rule summary', examYieldWeight: 2.0 },
+    });
+    expect(patchDirect.statusCode).toBe(200);
+    expect(patchDirect.json().summary).toBe('Updated deduction rule summary');
+    expect(patchDirect.json().examYieldWeight).toBe(2.0);
+
+    const patchCourseScoped = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: { conceptId: conceptB.id, title: 'Implication Intro (→I)' },
+    });
+    expect(patchCourseScoped.statusCode).toBe(200);
+    expect(patchCourseScoped.json().title).toBe('Implication Intro (→I)');
+
+    // Record a verified mastery check and log an Aha! entry on concept B
+    const sessRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sessions',
+      payload: { courseId: course.id, mode: 'LectureLearning' },
+    });
+    const session = sessRes.json();
+
+    const checkRes = app.aristotleStore.concepts.recordMasteryCheck({
+      conceptId: conceptB.id,
+      sessionId: session.id,
+      method: 'TeachBack',
+      outcome: 'Pass',
+      requestedState: 'Solid',
+      evidenceNote: 'Student explained box discharge cleanly.',
+    });
+    expect(checkRes.ok).toBe(true);
+
+    app.aristotleStore.concepts.logAhaMoment({
+      courseId: course.id,
+      conceptId: conceptB.id,
+      sessionId: session.id,
+      studentInsight: 'Assuming P opens a temporary sandbox whose scope closes on →I.',
+      triggerAnalogy: 'Local variable scope block in programming',
+    });
+
+    // Hydrated GET /api/v1/concepts/:id returns concept, lecture, sourceAsset, masteryChecks, ahaEntries, prerequisites, dependents
+    const detailB = await app.inject({
+      method: 'GET',
+      url: `/api/v1/concepts/${conceptB.id}`,
+    });
+    expect(detailB.statusCode).toBe(200);
+    const detailBody = detailB.json();
+    expect(detailBody.concept.id).toBe(conceptB.id);
+    expect(detailBody.concept.masteryState).toBe('Solid');
+    expect(detailBody.lecture.id).toBe(lecture2.id);
+    expect(detailBody.sourceAsset).toBeNull();
+    expect(detailBody.masteryChecks).toHaveLength(1);
+    expect(detailBody.masteryChecks[0].method).toBe('TeachBack');
+    expect(detailBody.ahaEntries).toHaveLength(1);
+    expect(detailBody.ahaEntries[0].triggerAnalogy).toContain('Local variable scope');
+    expect(detailBody.prerequisites.map((p: { id: string }) => p.id)).toEqual([conceptA.id]);
+    expect(detailBody.dependents.map((d: { id: string }) => d.id)).toEqual([conceptC.id]);
+
+    // Check sourceAsset hydration on concept A
+    const detailA = await app.inject({
+      method: 'GET',
+      url: `/api/v1/concepts/${conceptA.id}`,
+    });
+    expect(detailA.statusCode).toBe(200);
+    expect(detailA.json().sourceAsset.id).toBe(uploadedAsset.id);
+
+    // Delete edge B -> C via query params
+    const delEdge = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/courses/${course.id}/concept-edges?prerequisiteId=${conceptB.id}&dependentId=${conceptC.id}`,
+    });
+    expect(delEdge.statusCode).toBe(200);
+    expect(delEdge.json()).toEqual({ deleted: true });
+
+    // Deleting non-existent edge returns 404
+    const delEdgeAgain = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/courses/${course.id}/concept-edges`,
+      payload: { prerequisiteId: conceptB.id, dependentId: conceptC.id },
+    });
+    expect(delEdgeAgain.statusCode).toBe(404);
+
+    // Delete concept C
+    const delC = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/concepts/${conceptC.id}`,
+    });
+    expect(delC.statusCode).toBe(200);
+    expect(delC.json()).toEqual({ deleted: true });
+
+    const missingC = await app.inject({
+      method: 'GET',
+      url: `/api/v1/concepts/${conceptC.id}`,
+    });
+    expect(missingC.statusCode).toBe(404);
+  });
+
+  it('enforces Hard Invariant #3 by rejecting manual masteryState mutation on PATCH endpoints', async () => {
+    const { app, course, lecture1, otherLecture } = await createConceptFixture();
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: { lectureId: lecture1.id, title: 'Equivalence Laws' },
+    });
+    const concept = createRes.json();
+
+    // Attempt PATCH /api/v1/concepts/:id with masteryState
+    const badPatch1 = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/concepts/${concept.id}`,
+      payload: { masteryState: 'Solid' },
+    });
+    expect(badPatch1.statusCode).toBe(400);
+    expect(badPatch1.json().error).toBe('ERR_MASTERY_REQUIRES_CHECK');
+
+    // Attempt PATCH /api/v1/courses/:courseId/concepts with mastery_state
+    const badPatch2 = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: { conceptId: concept.id, mastery_state: 'ExamReady' },
+    });
+    expect(badPatch2.statusCode).toBe(400);
+    expect(badPatch2.json().error).toBe('ERR_MASTERY_REQUIRES_CHECK');
+
+    // Reject cross-course lectureId on create
+    const crossLectureRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: { lectureId: otherLecture.id, title: 'Sneaky Cross-Course Concept' },
+    });
+    expect(crossLectureRes.statusCode).toBe(403);
+    expect(crossLectureRes.json().error).toBe('ERR_CROSS_COURSE_DENIED');
+
+    // Confirm masteryState is still Untouched
+    const checkConcept = app.aristotleStore.concepts.getConcept(concept.id);
+    expect(checkConcept?.masteryState).toBe('Untouched');
+  });
+
+  it('honors targetConceptIds and activePageNumber when starting a Skill Tree study session and builds matching dossier', async () => {
+    const { app, course, otherCourse, lecture1, lecture2, uploadedAsset, capturedStarts } =
+      await createConceptFixture();
+
+    const cPrereq = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/courses/${course.id}/concepts`,
+        payload: { lectureId: lecture1.id, title: 'Boolean Connectives' },
+      })
+    ).json();
+
+    const cTarget = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/courses/${course.id}/concepts`,
+        payload: {
+          lectureId: lecture2.id,
+          title: 'Predicate Quantifiers',
+          sourceAssetId: uploadedAsset.id,
+          sourcePageStart: 2,
+          sourcePageEnd: 2,
+          prerequisiteIds: [cPrereq.id],
+        },
+      })
+    ).json();
+
+    const cSibling = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/courses/${course.id}/concepts`,
+        payload: { lectureId: lecture2.id, title: 'Free vs Bound Variables' },
+      })
+    ).json();
+
+    const cOtherCourse = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/courses/${otherCourse.id}/concepts`,
+        payload: { title: 'Red-Black Trees' },
+      })
+    ).json();
+
+    // Reject cross-course targetConceptIds cleanly
+    const crossRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sessions',
+      payload: {
+        courseId: course.id,
+        mode: 'LectureLearning',
+        targetConceptIds: [cOtherCourse.id],
+      },
+    });
+    expect(crossRes.statusCode).toBe(403);
+    expect(crossRes.json().error).toBe('ERR_CROSS_COURSE_DENIED');
+
+    // Start focused study session for cTarget at page 2
+    const startRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sessions',
+      payload: {
+        courseId: course.id,
+        mode: 'LectureLearning',
+        linkedLectureIds: [lecture2.id],
+        targetConceptIds: [cTarget.id],
+        activeAssetId: uploadedAsset.id,
+        activePageNumber: 2,
+      },
+    });
+    expect(startRes.statusCode).toBe(201);
+    const session = startRes.json();
+    expect(session.activeAssetId).toBe(uploadedAsset.id);
+    expect(session.activePageNumber).toBe(2);
+    // Agenda puts cTarget first, followed by sibling lecture concept deduplicated
+    expect(session.agenda.map((a: { conceptId: string }) => a.conceptId)).toEqual([
+      cTarget.id,
+      cSibling.id,
+    ]);
+
+    // Captured dossier prioritizes cTarget and computes cPrereq in prerequisiteSnapshots
+    const lastStart = capturedStarts[capturedStarts.length - 1];
+    expect(lastStart).toBeDefined();
+    expect(lastStart.dossier.targetConcepts[0]?.id).toBe(cTarget.id);
+    expect(lastStart.dossier.prerequisiteSnapshots.map((p) => p.id)).toContain(cPrereq.id);
+  });
+});
