@@ -23,6 +23,7 @@ import {
 } from '@aristotle/domain-store';
 import {
   buildTutorSystemPrompt,
+  wrapUntrustedMaterial,
   type CreateSessionRequest,
   type HydratedSessionDto,
   type SessionAgendaItemDto,
@@ -670,6 +671,7 @@ export class SessionOrchestrator {
     const resolved: TurnAttachment[] = [];
     for (const item of inputs) {
       let base64Data = item.base64Data;
+      let textContent = item.textContent;
       if (
         !base64Data &&
         (item.kind === 'slide_crop' || item.kind === 'slide_page') &&
@@ -700,13 +702,39 @@ export class SessionOrchestrator {
             base64Data = pngBuffer.toString('base64');
           }
         }
+      } else if (item.kind === 'code' && !textContent) {
+        const ws = this.store.sessions.getCodeWorkspace(session.id);
+        if (ws && ws.courseId === session.courseId) {
+          const wrappedSource = wrapUntrustedMaterial(ws.sourceCode, {
+            assetId: ws.id,
+            label: ws.filename,
+          });
+          const run = ws.lastRun as Record<string, unknown> | null;
+          const runLines: string[] = [];
+          if (run) {
+            runLines.push(
+              `Last Run: exitCode=${String(run.exitCode ?? 'null')}, timedOut=${Boolean(run.timedOut)}, oomKilled=${Boolean(run.oomKilled)}, durationMs=${String(run.durationMs ?? 0)}`
+            );
+            if (typeof run.stdout === 'string' && run.stdout.trim().length > 0) {
+              runLines.push(`stdout:\n${run.stdout}`);
+            }
+            if (typeof run.stderr === 'string' && run.stderr.trim().length > 0) {
+              runLines.push(`stderr:\n${run.stderr}`);
+            }
+          }
+          textContent = [
+            `Code Workspace: ${ws.filename} (${ws.language})`,
+            wrappedSource,
+            ...(runLines.length > 0 ? [runLines.join('\n')] : []),
+          ].join('\n\n');
+        }
       }
 
       resolved.push({
         kind: item.kind,
         mimeType: item.mimeType,
         ...(base64Data ? { base64Data } : {}),
-        ...(item.textContent !== undefined ? { textContent: item.textContent } : {}),
+        ...(textContent !== undefined ? { textContent } : {}),
         caption: item.caption ?? '',
       });
     }

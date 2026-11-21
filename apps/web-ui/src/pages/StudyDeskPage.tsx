@@ -68,7 +68,13 @@ const LazyWhiteboardPane = lazy(() =>
   }))
 );
 
-type LeftWorkspaceTab = 'slides' | 'whiteboard';
+const LazyCodeWorkspacePane = lazy(() =>
+  import('../components/study-desk/CodeWorkspacePane.js').then((mod) => ({
+    default: mod.CodeWorkspacePane,
+  }))
+);
+
+type LeftWorkspaceTab = 'slides' | 'whiteboard' | 'code';
 
 interface StreamingToolCall {
   callId: string;
@@ -115,6 +121,7 @@ export function StudyDeskPage() {
   const [syncWithAristotle, setSyncWithAristotle] = useState<boolean>(true);
   const [activeLeftTab, setActiveLeftTab] = useState<LeftWorkspaceTab>('slides');
   const [whiteboardMounted, setWhiteboardMounted] = useState<boolean>(false);
+  const [codeMounted, setCodeMounted] = useState<boolean>(false);
   const [agendaOpen, setAgendaOpen] = useState<boolean>(false);
   const [leftPanePct, setLeftPanePct] = useState<number>(52);
   const [connectionState, setConnectionState] = useState<WsConnectionState>('idle');
@@ -238,6 +245,7 @@ export function StudyDeskPage() {
     setAhaNotice(null);
     setActiveLeftTab('slides');
     setWhiteboardMounted(false);
+    setCodeMounted(false);
 
     if (!sessionId) return;
 
@@ -524,6 +532,16 @@ export function StudyDeskPage() {
     setPendingAttachments((prev) => [...prev, attachment]);
   }, []);
 
+  const handleAttachCode = useCallback(
+    (attachment: TurnAttachmentInput, suggestedPrompt?: string) => {
+      setPendingAttachments((prev) => [...prev, attachment]);
+      if (suggestedPrompt) {
+        setComposerText((prev) => (prev.trim().length === 0 ? suggestedPrompt : prev));
+      }
+    },
+    []
+  );
+
   const handleSendTurn = useCallback(
     (e?: FormEvent) => {
       e?.preventDefault();
@@ -533,18 +551,23 @@ export function StudyDeskPage() {
       if (!session || session.status === 'Completed' || session.status === 'Abandoned') return;
 
       const clientMessageId = createClientMessageId();
+      const hasCode = pendingAttachments.some((a) => a.kind === 'code');
       const hasWhiteboard = pendingAttachments.some((a) => a.kind === 'whiteboard');
       const hasSlides = pendingAttachments.some(
         (a) => a.kind === 'slide_crop' || a.kind === 'slide_page'
       );
       const defaultAttachmentPrompt =
-        hasWhiteboard && !hasSlides
-          ? pendingAttachments.length === 1
-            ? 'Please critique my attached whiteboard sketch.'
-            : 'Please critique my attached whiteboard sketches.'
-          : hasWhiteboard && hasSlides
-            ? 'Please examine my attached whiteboard sketch and slide.'
-            : `Please examine the attached ${pendingAttachments.length === 1 ? 'slide region' : 'slide regions'}.`;
+        hasCode && !hasWhiteboard && !hasSlides
+          ? session.mode === 'AssignmentCoach'
+            ? "Please look at my attached code attempt. Don't write the full solution — give me a small debugging hint."
+            : 'Please help me examine my attached code and output.'
+          : hasWhiteboard && !hasSlides && !hasCode
+            ? pendingAttachments.length === 1
+              ? 'Please critique my attached whiteboard sketch.'
+              : 'Please critique my attached whiteboard sketches.'
+            : hasWhiteboard && hasSlides
+              ? 'Please examine my attached whiteboard sketch and slide.'
+              : `Please examine the attached ${pendingAttachments.length === 1 ? 'study material' : 'study materials'}.`;
       const textToSend = trimmed || defaultAttachmentPrompt;
       const attachmentsToSend = [...pendingAttachments];
 
@@ -856,19 +879,29 @@ export function StudyDeskPage() {
 
             <button
               type="button"
-              disabled
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-t-lg opacity-60 cursor-not-allowed"
-              style={{ color: 'var(--ink-muted)' }}
-              title="Available in Phase 2"
+              role="tab"
+              aria-selected={activeLeftTab === 'code'}
+              onClick={() => {
+                setCodeMounted(true);
+                setActiveLeftTab('code');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg cursor-pointer transition-colors ${
+                activeLeftTab === 'code' ? 'border-b-2' : 'hover:opacity-90'
+              }`}
+              style={
+                activeLeftTab === 'code'
+                  ? {
+                      borderColor: 'var(--accent-indigo)',
+                      color: 'var(--accent-indigo)',
+                      backgroundColor: 'var(--bg-pane)',
+                    }
+                  : {
+                      color: 'var(--ink-muted)',
+                    }
+              }
             >
               <Code2 className="w-3.5 h-3.5" aria-hidden="true" />
               Code
-              <span
-                className="px-1 py-0.2 rounded text-[10px] font-mono-code"
-                style={{ backgroundColor: 'var(--bg-subtle)' }}
-              >
-                P2
-              </span>
             </button>
           </div>
 
@@ -906,6 +939,32 @@ export function StudyDeskPage() {
                   onAttachImage={handleAttachImage}
                   disabled={isCompleted}
                   visible={activeLeftTab === 'whiteboard'}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {codeMounted && (
+            <div
+              className={activeLeftTab === 'code' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}
+            >
+              <Suspense
+                fallback={
+                  <div
+                    className="flex-1 flex items-center justify-center p-8 text-xs"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    Loading code workspace…
+                  </div>
+                }
+              >
+                <LazyCodeWorkspacePane
+                  sessionId={session.id}
+                  sessionMode={session.mode}
+                  defaultLanguage={courseQuery.data?.defaultCodeLanguage ?? 'python'}
+                  onAttachCode={handleAttachCode}
+                  disabled={isCompleted}
+                  visible={activeLeftTab === 'code'}
                 />
               </Suspense>
             </div>
@@ -1096,7 +1155,11 @@ export function StudyDeskPage() {
                               color: 'var(--ink-secondary)',
                             }}
                           >
-                            <ImageIcon className="w-3 h-3" aria-hidden="true" />
+                            {att.kind === 'code' ? (
+                              <Code2 className="w-3 h-3" aria-hidden="true" />
+                            ) : (
+                              <ImageIcon className="w-3 h-3" aria-hidden="true" />
+                            )}
                             {typeof att.caption === 'string' && att.caption
                               ? att.caption
                               : String(att.kind ?? 'attachment')}
@@ -1318,6 +1381,8 @@ export function StudyDeskPage() {
                       alt={att.caption || 'Slide attachment'}
                       className="w-7 h-7 object-cover rounded"
                     />
+                  ) : att.kind === 'code' ? (
+                    <Code2 className="w-4 h-4" style={{ color: 'var(--accent-indigo)' }} />
                   ) : (
                     <ImageIcon className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
                   )}

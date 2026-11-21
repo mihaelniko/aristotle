@@ -31,6 +31,7 @@
   "dependencies": {
     "@aristotle/agent-runtime": "workspace:*",
     "@aristotle/aristotle-mcp": "workspace:*",
+    "@aristotle/code-sandbox": "workspace:*",
     "@aristotle/domain-store": "workspace:*",
     "@aristotle/shared": "workspace:*",
     "@fastify/cors": "^11.0.0",

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { AgentRuntimeAdapter } from '@aristotle/agent-runtime';
+import { checkLanguageToolchains } from '@aristotle/code-sandbox';
 import type { DomainStore } from '@aristotle/domain-store';
 import type { PdfService } from '../services/pdf-service.js';
 
@@ -35,11 +36,12 @@ export async function registerHealthRoutes(
       | undefined;
     const journalMode = (journalRow?.journal_mode ?? 'unknown').toLowerCase();
 
-    const [runtime, poppler, bwrap, javac] = await Promise.all([
+    const [runtime, poppler, bwrap, javac, toolchains] = await Promise.all([
       deps.runtimeAdapter.checkAuth(),
       deps.pdfService.checkPopplerAvailable(),
       checkBinaryAvailable('bwrap', ['--version']),
       checkBinaryAvailable('javac', ['-version']),
+      checkLanguageToolchains(),
     ]);
 
     const cache = deps.pdfService.getCacheStats();
@@ -55,6 +57,9 @@ export async function registerHealthRoutes(
         poppler,
         bwrap,
         javac,
+        sandboxReady: toolchains.sandboxReady,
+        sandboxPrimitives: toolchains.sandboxPrimitives,
+        languages: toolchains.languages,
       },
       cache,
     };

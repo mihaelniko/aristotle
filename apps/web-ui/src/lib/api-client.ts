@@ -54,6 +54,9 @@ export interface HealthResponse {
     poppler: boolean;
     bwrap: boolean;
     javac: boolean;
+    sandboxReady?: boolean;
+    sandboxPrimitives?: ToolchainAvailabilityDto['sandboxPrimitives'];
+    languages?: ToolchainAvailabilityDto['languages'];
   };
   cache: Record<string, unknown>;
 }
@@ -624,6 +627,98 @@ export interface SaveWhiteboardSnapshotRequest {
   pngBase64: string;
 }
 
+// ── Code Workspaces & Sandbox Execution ───────────────────────────────────────
+
+export interface SandboxBinaryCheckDto {
+  available: boolean;
+  path: string | null;
+}
+
+export interface LanguageToolchainStatusDto {
+  available: boolean;
+  missingBinaries: string[];
+}
+
+export interface ToolchainAvailabilityDto {
+  sandboxReady: boolean;
+  sandboxPrimitives: {
+    bwrap: SandboxBinaryCheckDto;
+    prlimit: SandboxBinaryCheckDto;
+    timeout: SandboxBinaryCheckDto;
+  };
+  languages: Record<CodeLanguage, LanguageToolchainStatusDto>;
+}
+
+export interface CodeStarterTemplateDto {
+  language: CodeLanguage;
+  displayName?: string;
+  filename: string;
+  sourceCode: string;
+}
+
+export interface SandboxRunResultDto {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  durationMs: number;
+  timedOut: boolean;
+  oomKilled: boolean;
+  ranAt: string;
+  compileError?: boolean;
+  toolchainMissing?: boolean;
+}
+
+export interface CodeWorkspaceDto {
+  id: string;
+  sessionId: string;
+  courseId: string;
+  assignmentId: string | null;
+  language: CodeLanguage;
+  filename: string;
+  sourceCode: string;
+  stdinText: string;
+  lastRun: SandboxRunResultDto | null;
+  updatedAt: string;
+}
+
+export interface GetCodeWorkspaceResponse {
+  id: string | null;
+  sessionId: string;
+  courseId: string;
+  assignmentId: string | null;
+  language: CodeLanguage;
+  filename: string;
+  sourceCode: string;
+  stdinText: string;
+  lastRun: SandboxRunResultDto | null;
+  updatedAt: string | null;
+  persisted: boolean;
+  templates: Record<CodeLanguage, CodeStarterTemplateDto>;
+  toolchains: ToolchainAvailabilityDto;
+}
+
+export interface SaveCodeWorkspaceRequest {
+  language: CodeLanguage;
+  filename: string;
+  sourceCode: string;
+  stdinText?: string;
+  assignmentId?: string | null;
+}
+
+export interface RunCodeWorkspaceRequest {
+  language?: CodeLanguage;
+  filename?: string;
+  sourceCode?: string;
+  stdinText?: string;
+  wallTimeoutSec?: number;
+  assignmentId?: string | null;
+}
+
+export interface RunCodeWorkspaceResponse {
+  workspace: CodeWorkspaceDto;
+  result: SandboxRunResultDto;
+}
+
 // ── HTTP Client Helpers ───────────────────────────────────────────────────────
 
 export class ApiError extends Error {
@@ -920,6 +1015,28 @@ export const apiClient = {
     ),
   getWhiteboardSnapshotPngUrl: (snapshotId: string) =>
     `/api/v1/whiteboard/snapshots/${encodeURIComponent(snapshotId)}/png`,
+
+  // Code Workspaces
+  getCodeWorkspace: (sessionId: string) =>
+    requestJson<GetCodeWorkspaceResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/code`
+    ),
+  saveCodeWorkspace: (sessionId: string, input: SaveCodeWorkspaceRequest) =>
+    requestJson<CodeWorkspaceDto>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/code`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(input),
+      }
+    ),
+  runCodeWorkspace: (sessionId: string, input: RunCodeWorkspaceRequest = {}) =>
+    requestJson<RunCodeWorkspaceResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/code/run`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    ),
 
   // Dashboard, Time Logs, Catch-Up
   getTodayQueue: (nowIso?: string) =>

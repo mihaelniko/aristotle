@@ -11,6 +11,7 @@ import {
 import { createDomainStore, type DomainStore } from '@aristotle/domain-store';
 import { mapErrorToHttp } from './http-utils.js';
 import { registerAcademicRoutes } from './routes/academic.js';
+import { registerCodeWorkspaceRoutes } from './routes/code-workspace.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerInternalRoutes } from './routes/internal.js';
@@ -157,6 +158,10 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
   await registerWhiteboardRoutes(app, {
     store,
     vaultService,
+  });
+
+  await registerCodeWorkspaceRoutes(app, {
+    store,
   });
 
   await registerDashboardRoutes(app, {

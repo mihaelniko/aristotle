@@ -201,7 +201,7 @@ describe('WhiteboardPane & Study Desk Whiteboard tab', () => {
     expect(screen.getByTestId('mock-excalidraw')).toHaveAttribute('data-theme', 'light');
   });
 
-  it('enables the Whiteboard tab in StudyDeskPage without disturbing PDF Slides or disabled Code P2 tab', async () => {
+  it('enables the Whiteboard tab in StudyDeskPage without disturbing PDF Slides or Code tabs', async () => {
     const fakeSession: HydratedSessionDto = {
       id: 'sess-wb-ui',
       courseId: 'course-1',
@@ -296,8 +296,8 @@ describe('WhiteboardPane & Study Desk Whiteboard tab', () => {
     const whiteboardTab = await screen.findByRole('tab', { name: /^Whiteboard$/i });
     expect(whiteboardTab).not.toBeDisabled();
 
-    const codeTab = screen.getByRole('button', { name: /Code/i });
-    expect(codeTab).toBeDisabled();
+    const codeTab = screen.getByRole('tab', { name: /^Code$/i });
+    expect(codeTab).not.toBeDisabled();
 
     fireEvent.click(whiteboardTab);
 
