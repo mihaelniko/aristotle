@@ -91,7 +91,8 @@ export function mapErrorToHttp(err: unknown): {
         domainCode === 'ERR_INVALID_SYNTHETIC_EXAM' ||
         domainCode === 'ERR_MISSING_SOURCE_CITATIONS' ||
         domainCode === 'ERR_INVALID_ATTEMPT' ||
-        domainCode === 'ERR_EXAM_SCOPE_MISMATCH'
+        domainCode === 'ERR_EXAM_SCOPE_MISMATCH' ||
+        domainCode === 'ERR_INVALID_PAGE_RANGE'
       ) {
         return { statusCode: 400, code: domainCode, message };
       }

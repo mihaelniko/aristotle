@@ -9,6 +9,7 @@ import {
   Link2,
   Play,
   Plus,
+  RefreshCw,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -18,10 +19,11 @@ import { formatSlidePageCitation, MASTERY_VISUAL_META } from './ConceptNodeCard.
 export interface ConceptInspectorDrawerProps {
   detail: ConceptDetailResponse | null;
   loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   needsRefresh: boolean;
   allConcepts: ConceptNodeDto[];
   studyPending?: boolean;
-  edgeError?: string | null;
   onClose: () => void;
   onSelectConcept: (conceptId: string) => void;
   onStudyConcept: (concept: ConceptNodeDto) => void;
@@ -42,10 +44,11 @@ function formatDate(iso: string): string {
 export function ConceptInspectorDrawer({
   detail,
   loading = false,
+  error = null,
+  onRetry,
   needsRefresh,
   allConcepts,
   studyPending = false,
-  edgeError = null,
   onClose,
   onSelectConcept,
   onStudyConcept,
@@ -55,8 +58,6 @@ export function ConceptInspectorDrawer({
   const [selectedPrereqId, setSelectedPrereqId] = useState('');
   const [edgePending, setEdgePending] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
-
-  const displayedError = localError ?? edgeError;
 
   if (loading && !detail) {
     return (
@@ -76,6 +77,53 @@ export function ConceptInspectorDrawer({
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      </aside>
+    );
+  }
+
+  if (error && !detail) {
+    return (
+      <aside
+        aria-label="Concept Inspector"
+        className="desk-pane-subtle p-4 space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold" style={{ color: 'var(--ink-primary)' }}>
+            Concept Details
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close concept inspector"
+            className="desk-btn-secondary p-1 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <div
+          role="alert"
+          className="rounded-lg p-3 space-y-2 text-xs"
+          style={{
+            backgroundColor: 'var(--accent-amber-soft)',
+            color: 'var(--accent-amber)',
+            border: '1px solid color-mix(in srgb, var(--accent-amber) 35%, transparent)',
+          }}
+        >
+          <p className="font-medium" style={{ color: 'var(--ink-primary)' }}>
+            Could not load concept details.
+          </p>
+          <p>{error}</p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" aria-hidden />
+              Retry
+            </button>
+          )}
         </div>
       </aside>
     );
@@ -167,6 +215,31 @@ export function ConceptInspectorDrawer({
         </button>
       </div>
 
+      {/* Background Refetch Error */}
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
+          style={{
+            backgroundColor: 'var(--accent-amber-soft)',
+            color: 'var(--accent-amber)',
+            border: '1px solid color-mix(in srgb, var(--accent-amber) 35%, transparent)',
+          }}
+        >
+          <span>{error}</span>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="desk-btn-secondary inline-flex items-center gap-1 px-2 py-0.5 text-[11px] shrink-0 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" aria-hidden />
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Summary & Metadata */}
       <div className="space-y-2 text-xs">
         {concept.summary ? (
@@ -253,7 +326,7 @@ export function ConceptInspectorDrawer({
           Prerequisites &amp; Dependents
         </h4>
 
-        {displayedError && (
+        {localError && (
           <div
             role="alert"
             className="rounded-lg px-2.5 py-2 text-xs"
@@ -263,7 +336,7 @@ export function ConceptInspectorDrawer({
               border: '1px solid color-mix(in srgb, var(--accent-amber) 35%, transparent)',
             }}
           >
-            {displayedError}
+            {localError}
           </div>
         )}
 

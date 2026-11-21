@@ -306,6 +306,22 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
     }
   }
 
+  function assertValidPageRange(
+    sourcePageStart: number | null | undefined,
+    sourcePageEnd: number | null | undefined
+  ): void {
+    if (
+      sourcePageStart != null &&
+      sourcePageEnd != null &&
+      sourcePageEnd < sourcePageStart
+    ) {
+      throw new ConceptError(
+        'ERR_INVALID_PAGE_RANGE',
+        `sourcePageEnd (${sourcePageEnd}) must be greater than or equal to sourcePageStart (${sourcePageStart}).`
+      );
+    }
+  }
+
   function createConcept(input: CreateConceptInput): ConceptNode {
     return db.withTransaction(() => {
       const courseRow = db.raw
@@ -321,6 +337,7 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
       if (input.sourceAssetId) {
         assertAssetInCourse(input.sourceAssetId, input.courseId);
       }
+      assertValidPageRange(input.sourcePageStart ?? null, input.sourcePageEnd ?? null);
 
       const id = newId();
       const now = nowIso();
@@ -383,6 +400,7 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
         patch.sourcePageStart !== undefined ? patch.sourcePageStart : existing.sourcePageStart;
       const nextSourcePageEnd =
         patch.sourcePageEnd !== undefined ? patch.sourcePageEnd : existing.sourcePageEnd;
+      assertValidPageRange(nextSourcePageStart, nextSourcePageEnd);
       const nextExamYieldWeight =
         patch.examYieldWeight !== undefined ? patch.examYieldWeight : existing.examYieldWeight;
       const nextSortOrder =
@@ -603,6 +621,11 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
         }
 
         if (resolvedId) {
+          const existing = getConcept(resolvedId);
+          assertValidPageRange(
+            item.sourcePageStart ?? existing?.sourcePageStart ?? null,
+            item.sourcePageEnd ?? existing?.sourcePageEnd ?? null
+          );
           updateStmt.run(
             lectureId,
             item.title,
@@ -616,6 +639,7 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
             resolvedId
           );
         } else {
+          assertValidPageRange(item.sourcePageStart ?? null, item.sourcePageEnd ?? null);
           resolvedId = item.id ?? newId();
           insertStmt.run(
             resolvedId,

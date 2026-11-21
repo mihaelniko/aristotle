@@ -381,6 +381,78 @@ describe('Concepts & Concept Edges API (Task 3.1)', () => {
     expect(checkConcept?.masteryState).toBe('Untouched');
   });
 
+  it('rejects inverted slide page ranges on partial PATCH and direct repo create/update with 400 ERR_INVALID_PAGE_RANGE', async () => {
+    const { app, course, lecture1 } = await createConceptFixture();
+
+    // Direct repo createConcept with inverted page range throws ERR_INVALID_PAGE_RANGE
+    expect(() =>
+      app.aristotleStore.concepts.createConcept({
+        courseId: course.id,
+        lectureId: lecture1.id,
+        title: 'Bad Create Range',
+        sourcePageStart: 12,
+        sourcePageEnd: 8,
+      })
+    ).toThrow(/ERR_INVALID_PAGE_RANGE/);
+
+    // Create a valid concept with pages 10..15
+    const createRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: {
+        lectureId: lecture1.id,
+        title: 'Semantic Equivalence',
+        sourcePageStart: 10,
+        sourcePageEnd: 15,
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const concept = createRes.json();
+
+    // Partial PATCH setting only sourcePageEnd < existing sourcePageStart (10) -> 400 ERR_INVALID_PAGE_RANGE
+    const badEndPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/concepts/${concept.id}`,
+      payload: { sourcePageEnd: 5 },
+    });
+    expect(badEndPatch.statusCode).toBe(400);
+    expect(badEndPatch.json().error).toBe('ERR_INVALID_PAGE_RANGE');
+
+    // Partial course-scoped PATCH setting only sourcePageStart > existing sourcePageEnd (15) -> 400 ERR_INVALID_PAGE_RANGE
+    const badStartPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: { conceptId: concept.id, sourcePageStart: 20 },
+    });
+    expect(badStartPatch.statusCode).toBe(400);
+    expect(badStartPatch.json().error).toBe('ERR_INVALID_PAGE_RANGE');
+
+    // Persisted range remains intact (10..15)
+    const afterInvalid = app.aristotleStore.concepts.getConcept(concept.id);
+    expect(afterInvalid?.sourcePageStart).toBe(10);
+    expect(afterInvalid?.sourcePageEnd).toBe(15);
+
+    // Valid partial update succeeds (10..18)
+    const validPartial = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/concepts/${concept.id}`,
+      payload: { sourcePageEnd: 18 },
+    });
+    expect(validPartial.statusCode).toBe(200);
+    expect(validPartial.json().sourcePageStart).toBe(10);
+    expect(validPartial.json().sourcePageEnd).toBe(18);
+
+    // Clearing sourcePageEnd to null while keeping sourcePageStart is allowed
+    const clearEnd = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/concepts/${concept.id}`,
+      payload: { sourcePageEnd: null },
+    });
+    expect(clearEnd.statusCode).toBe(200);
+    expect(clearEnd.json().sourcePageStart).toBe(10);
+    expect(clearEnd.json().sourcePageEnd).toBeNull();
+  });
+
   it('honors targetConceptIds and activePageNumber when starting a Skill Tree study session and builds matching dossier', async () => {
     const { app, course, otherCourse, lecture1, lecture2, uploadedAsset, capturedStarts } =
       await createConceptFixture();

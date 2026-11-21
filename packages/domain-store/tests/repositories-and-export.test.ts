@@ -773,4 +773,44 @@ describe('domain-store repositories, DAG cycles, proposals, and Markdown export'
 
     store.close();
   });
+
+  it('rejects inverted slide page ranges in createConcept and partial updateConcept with ERR_INVALID_PAGE_RANGE', () => {
+    const { store } = createTempStore();
+    const { course, lecture } = seedCourseFixture(store);
+
+    expect(() =>
+      store.concepts.createConcept({
+        courseId: course.id,
+        lectureId: lecture.id,
+        title: 'Inverted Create',
+        sourcePageStart: 12,
+        sourcePageEnd: 10,
+      })
+    ).toThrow(/ERR_INVALID_PAGE_RANGE/);
+
+    const created = store.concepts.createConcept({
+      courseId: course.id,
+      lectureId: lecture.id,
+      title: 'Valid Range',
+      sourcePageStart: 10,
+      sourcePageEnd: 15,
+    });
+
+    expect(() => store.concepts.updateConcept(created.id, { sourcePageEnd: 5 })).toThrow(
+      /ERR_INVALID_PAGE_RANGE/
+    );
+    expect(() => store.concepts.updateConcept(created.id, { sourcePageStart: 20 })).toThrow(
+      /ERR_INVALID_PAGE_RANGE/
+    );
+
+    const unchanged = store.concepts.getConcept(created.id);
+    expect(unchanged?.sourcePageStart).toBe(10);
+    expect(unchanged?.sourcePageEnd).toBe(15);
+
+    const updated = store.concepts.updateConcept(created.id, { sourcePageEnd: 18 });
+    expect(updated?.sourcePageStart).toBe(10);
+    expect(updated?.sourcePageEnd).toBe(18);
+
+    store.close();
+  });
 });

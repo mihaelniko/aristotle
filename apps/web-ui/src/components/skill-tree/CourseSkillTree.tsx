@@ -61,16 +61,27 @@ export interface CourseSkillTreeProps {
   onRemoveEdge?: (prerequisiteId: string, dependentId: string) => Promise<void> | void;
 }
 
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim()) {
+    return err.message;
+  }
+  return fallback;
+}
+
 interface CourseSkillTreeViewProps {
   nodes: ConceptNodeDto[];
   edges: ConceptEdgeDto[];
   lectures: Lecture[];
   assets: MaterialAsset[];
   loadingGraph?: boolean;
+  graphError?: string | null;
+  onRetryGraph?: () => void;
   selectedConceptId: string | null;
   onSelectConcept: (id: string | null) => void;
   selectedDetail: ConceptDetailResponse | null;
   loadingDetail?: boolean;
+  detailError?: string | null;
+  onRetryDetail?: () => void;
   nowMs: number;
   studyPending?: boolean;
   onStudyConcept: (concept: ConceptNodeDto) => void;
@@ -85,10 +96,14 @@ function CourseSkillTreeView({
   lectures,
   assets,
   loadingGraph = false,
+  graphError = null,
+  onRetryGraph,
   selectedConceptId,
   onSelectConcept,
   selectedDetail,
   loadingDetail = false,
+  detailError = null,
+  onRetryDetail,
   nowMs,
   studyPending = false,
   onStudyConcept,
@@ -98,7 +113,8 @@ function CourseSkillTreeView({
 }: CourseSkillTreeViewProps) {
   const [activeFilter, setActiveFilter] = useState<SkillTreeFilter>('All');
   const [showAddForm, setShowAddForm] = useState(false);
-  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [canvasEdgeError, setCanvasEdgeError] = useState<string | null>(null);
+  const [addConceptError, setAddConceptError] = useState<string | null>(null);
   const [createPending, setCreatePending] = useState(false);
 
   // Add Concept inline form fields
@@ -203,20 +219,39 @@ function CourseSkillTreeView({
     [filteredEdges]
   );
 
+  const handleSelectConcept = (id: string | null) => {
+    setCanvasEdgeError(null);
+    onSelectConcept(id);
+  };
+
   const handleConnect = async (connection: Connection) => {
     if (!connection.source || !connection.target || !onAddEdge) return;
-    setBannerError(null);
+    setCanvasEdgeError(null);
     try {
       await onAddEdge(connection.source, connection.target);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Could not add prerequisite edge.');
+      setCanvasEdgeError(getErrorMessage(err, 'Could not add prerequisite edge.'));
     }
   };
+
+  const handleInspectorAddEdge = onAddEdge
+    ? async (prerequisiteId: string, dependentId: string) => {
+        setCanvasEdgeError(null);
+        await onAddEdge(prerequisiteId, dependentId);
+      }
+    : undefined;
+
+  const handleInspectorRemoveEdge = onRemoveEdge
+    ? async (prerequisiteId: string, dependentId: string) => {
+        setCanvasEdgeError(null);
+        await onRemoveEdge(prerequisiteId, dependentId);
+      }
+    : undefined;
 
   const handleAddConcept = async (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !onCreateConcept) return;
-    setBannerError(null);
+    setAddConceptError(null);
     setCreatePending(true);
     try {
       const parsedStart = sourcePageStart ? Number.parseInt(sourcePageStart, 10) : null;
@@ -237,9 +272,10 @@ function CourseSkillTreeView({
       setSourcePageStart('');
       setSourcePageEnd('');
       setPrerequisiteId('');
+      setAddConceptError(null);
       setShowAddForm(false);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Could not create concept.');
+      setAddConceptError(getErrorMessage(err, 'Could not create concept.'));
     } finally {
       setCreatePending(false);
     }
@@ -294,7 +330,10 @@ function CourseSkillTreeView({
           {onCreateConcept && (
             <button
               type="button"
-              onClick={() => setShowAddForm((prev) => !prev)}
+              onClick={() => {
+                setAddConceptError(null);
+                setShowAddForm((prev) => !prev);
+              }}
               className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden />
@@ -451,11 +490,25 @@ function CourseSkillTreeView({
           >
             {createPending ? 'Saving...' : 'Save Concept'}
           </button>
+
+          {addConceptError && (
+            <div
+              role="alert"
+              className="sm:col-span-12 rounded-lg px-3 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--accent-amber-soft)',
+                color: 'var(--accent-amber)',
+                border: '1px solid color-mix(in srgb, var(--accent-amber) 35%, transparent)',
+              }}
+            >
+              {addConceptError}
+            </div>
+          )}
         </form>
       )}
 
-      {/* Calm Amber Error Banner */}
-      {bannerError && (
+      {/* Calm Amber Canvas Edge Error Banner */}
+      {canvasEdgeError && (
         <div
           role="alert"
           className="rounded-xl px-4 py-2.5 text-xs"
@@ -465,7 +518,32 @@ function CourseSkillTreeView({
             border: '1px solid color-mix(in srgb, var(--accent-amber) 35%, transparent)',
           }}
         >
-          {bannerError}
+          {canvasEdgeError}
+        </div>
+      )}
+
+      {/* Background Graph Refetch Error Banner */}
+      {graphError && nodes.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+          style={{
+            backgroundColor: 'var(--accent-amber-soft)',
+            color: 'var(--accent-amber)',
+            border: '1px solid color-mix(in srgb, var(--accent-amber) 35%, transparent)',
+          }}
+        >
+          <span>{graphError}</span>
+          {onRetryGraph && (
+            <button
+              type="button"
+              onClick={onRetryGraph}
+              className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs shrink-0 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" aria-hidden />
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -473,6 +551,33 @@ function CourseSkillTreeView({
       {loadingGraph ? (
         <div className="desk-pane-subtle p-8 text-xs" style={{ color: 'var(--ink-muted)' }}>
           Loading course skill tree...
+        </div>
+      ) : graphError && nodes.length === 0 ? (
+        <div
+          role="alert"
+          className="rounded-xl p-6 text-center space-y-3"
+          style={{
+            backgroundColor: 'var(--accent-amber-soft)',
+            color: 'var(--accent-amber)',
+            border: '1px solid color-mix(in srgb, var(--accent-amber) 35%, transparent)',
+          }}
+        >
+          <div className="space-y-1">
+            <p className="text-sm font-medium" style={{ color: 'var(--ink-primary)' }}>
+              Could not load course skill tree.
+            </p>
+            <p className="text-xs max-w-md mx-auto">{graphError}</p>
+          </div>
+          {onRetryGraph && (
+            <button
+              type="button"
+              onClick={onRetryGraph}
+              className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden />
+              Retry
+            </button>
+          )}
         </div>
       ) : nodes.length === 0 ? (
         <div className="desk-pane-subtle p-8 text-center space-y-2">
@@ -513,7 +618,7 @@ function CourseSkillTreeView({
                 fitView
                 minZoom={0.35}
                 maxZoom={1.6}
-                onNodeClick={(_, node) => onSelectConcept(node.id)}
+                onNodeClick={(_, node) => handleSelectConcept(node.id)}
                 onConnect={(conn) => void handleConnect(conn)}
                 proOptions={{ hideAttribution: true }}
               >
@@ -536,15 +641,16 @@ function CourseSkillTreeView({
               key={selectedConceptId}
               detail={selectedDetail}
               loading={loadingDetail}
+              error={detailError}
+              onRetry={onRetryDetail}
               needsRefresh={selectedNeedsRefresh}
               allConcepts={nodes}
               studyPending={studyPending}
-              edgeError={bannerError}
-              onClose={() => onSelectConcept(null)}
-              onSelectConcept={(id) => onSelectConcept(id)}
+              onClose={() => handleSelectConcept(null)}
+              onSelectConcept={(id) => handleSelectConcept(id)}
               onStudyConcept={onStudyConcept}
-              onAddEdge={onAddEdge}
-              onRemoveEdge={onRemoveEdge}
+              onAddEdge={handleInspectorAddEdge}
+              onRemoveEdge={handleInspectorRemoveEdge}
             />
           )}
         </div>
@@ -607,6 +713,12 @@ function LiveCourseSkillTree({
   });
 
   const nowMs = nowIso ? Date.parse(nowIso) : Date.now();
+  const graphError = graphQuery.isError
+    ? getErrorMessage(graphQuery.error, 'Could not load course skill tree.')
+    : null;
+  const detailError = detailQuery.isError
+    ? getErrorMessage(detailQuery.error, 'Could not load concept details.')
+    : null;
 
   return (
     <CourseSkillTreeView
@@ -615,10 +727,18 @@ function LiveCourseSkillTree({
       lectures={lectures}
       assets={assets}
       loadingGraph={graphQuery.isLoading}
+      graphError={graphError}
+      onRetryGraph={() => {
+        void graphQuery.refetch();
+      }}
       selectedConceptId={selectedConceptId}
       onSelectConcept={setSelectedConceptId}
       selectedDetail={detailQuery.data ?? null}
       loadingDetail={detailQuery.isLoading}
+      detailError={detailError}
+      onRetryDetail={() => {
+        void detailQuery.refetch();
+      }}
       nowMs={Number.isNaN(nowMs) ? Date.now() : nowMs}
       studyPending={studyPending}
       onStudyConcept={onStudyConcept}
@@ -635,21 +755,12 @@ function LiveCourseSkillTree({
   );
 }
 
-export function CourseSkillTree(props: CourseSkillTreeProps) {
-  const [selectedConceptId, setSelectedConceptId] = useState<string | null>(null);
+type ControlledCourseSkillTreeProps = Omit<CourseSkillTreeProps, 'nodes'> & {
+  nodes: ConceptNodeDto[];
+};
 
-  if (props.nodes === undefined) {
-    return (
-      <LiveCourseSkillTree
-        courseId={props.courseId}
-        lectures={props.lectures}
-        assets={props.assets}
-        nowIso={props.nowIso}
-        studyPending={props.studyPending}
-        onStudyConcept={props.onStudyConcept}
-      />
-    );
-  }
+function ControlledCourseSkillTree(props: ControlledCourseSkillTreeProps) {
+  const [selectedConceptId, setSelectedConceptId] = useState<string | null>(null);
 
   const nodes = props.nodes;
   const edges = props.edges ?? [];
@@ -700,4 +811,21 @@ export function CourseSkillTree(props: CourseSkillTreeProps) {
       onRemoveEdge={props.onRemoveEdge}
     />
   );
+}
+
+export function CourseSkillTree(props: CourseSkillTreeProps) {
+  if (props.nodes === undefined) {
+    return (
+      <LiveCourseSkillTree
+        courseId={props.courseId}
+        lectures={props.lectures}
+        assets={props.assets}
+        nowIso={props.nowIso}
+        studyPending={props.studyPending}
+        onStudyConcept={props.onStudyConcept}
+      />
+    );
+  }
+
+  return <ControlledCourseSkillTree {...props} nodes={props.nodes} />;
 }

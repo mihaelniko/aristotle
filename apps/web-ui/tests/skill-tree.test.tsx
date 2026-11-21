@@ -1,13 +1,32 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ConceptEdgeDto, ConceptNodeDto } from '@aristotle/shared';
-import type { ConceptDetailResponse, Lecture, MaterialAsset } from '../src/lib/api-client.js';
+import {
+  apiClient,
+  type ConceptDetailResponse,
+  type Lecture,
+  type MaterialAsset,
+} from '../src/lib/api-client.js';
 import {
   computeSkillTreeLayout,
   isConceptDueForRefresh,
 } from '../src/components/skill-tree/layout.js';
 import { CourseSkillTree } from '../src/components/skill-tree/CourseSkillTree.js';
+
+function makeQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 beforeAll(() => {
   // jsdom lacks ResizeObserver & DOMMatrixReadOnly geometry required by @xyflow/react
@@ -404,5 +423,169 @@ describe('CourseSkillTree UI & ConceptInspectorDrawer', () => {
     );
 
     expect(screen.getByText(/No concepts mapped for this course yet/i)).toBeInTheDocument();
+  });
+
+  it('switches cleanly between live mode (nodes=undefined) and controlled mode without hook-order violations', async () => {
+    vi.spyOn(apiClient, 'getConceptGraph').mockResolvedValue({
+      nodes: [CONCEPTS[3]],
+      edges: [],
+    });
+
+    const queryClient = makeQueryClient();
+    const onStudyConcept = vi.fn();
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <CourseSkillTree
+          courseId="course-1"
+          lectures={LECTURES}
+          assets={ASSETS}
+          nowIso={NOW_ISO}
+          onStudyConcept={onStudyConcept}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText('Truth Tables')).toBeInTheDocument();
+
+    // Switch from live mode (nodes=undefined) to controlled mode (nodes=CONCEPTS)
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CourseSkillTree
+          courseId="course-1"
+          nodes={CONCEPTS}
+          edges={EDGES}
+          lectures={LECTURES}
+          assets={ASSETS}
+          nowIso={NOW_ISO}
+          onStudyConcept={onStudyConcept}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText('Skolem Normal Form')).toBeInTheDocument();
+
+    // Switch back from controlled mode to live mode
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CourseSkillTree
+          courseId="course-1"
+          lectures={LECTURES}
+          assets={ASSETS}
+          nowIso={NOW_ISO}
+          onStudyConcept={onStudyConcept}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText('Truth Tables')).toBeInTheDocument();
+  });
+
+  it('surfaces calm amber error states with Retry when live graph or concept detail queries fail', async () => {
+    const user = userEvent.setup();
+    const graphSpy = vi
+      .spyOn(apiClient, 'getConceptGraph')
+      .mockRejectedValueOnce(new Error('Network offline while fetching skill tree'))
+      .mockResolvedValue({
+        nodes: CONCEPTS,
+        edges: EDGES,
+      });
+
+    const detailSpy = vi
+      .spyOn(apiClient, 'getConceptDetails')
+      .mockRejectedValueOnce(new Error('Concept detail endpoint returned 500'))
+      .mockResolvedValue(DETAILS_BY_ID['c-shaky']);
+
+    const queryClient = makeQueryClient();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CourseSkillTree
+          courseId="course-1"
+          lectures={LECTURES}
+          assets={ASSETS}
+          nowIso={NOW_ISO}
+          onStudyConcept={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+
+    // Failed graph query shows calm amber alert with Retry instead of empty state
+    const graphAlert = await screen.findByRole('alert');
+    expect(graphAlert).toHaveTextContent(/Network offline while fetching skill tree/i);
+    expect(screen.queryByText(/No concepts mapped for this course yet/i)).not.toBeInTheDocument();
+
+    // Clicking Retry recovers and renders the concept graph
+    await user.click(within(graphAlert).getByRole('button', { name: /Retry/i }));
+    expect(await screen.findByText('Implication Introduction')).toBeInTheDocument();
+    expect(graphSpy).toHaveBeenCalledTimes(2);
+
+    // Selecting a node when detail query fails renders error state in the inspector (not null)
+    fireEvent.click(document.querySelector('[data-concept-id="c-shaky"]') as HTMLElement);
+    const inspector = await screen.findByRole('complementary', { name: 'Concept Inspector' });
+    const detailAlert = await within(inspector).findByRole('alert');
+    expect(detailAlert).toHaveTextContent(/Concept detail endpoint returned 500/i);
+
+    // Clicking Retry inside the inspector loads the hydrated detail
+    await user.click(within(detailAlert).getByRole('button', { name: /Retry/i }));
+    expect(await within(inspector).findByText(/Forgot to close nested assumption box/i)).toBeInTheDocument();
+    expect(detailSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('isolates Add Concept errors from inspector edge errors and clears stale errors cleanly', async () => {
+    const user = userEvent.setup();
+    const onCreateConcept = vi
+      .fn()
+      .mockRejectedValue(new Error('Slide end page must be >= start page'));
+    const onAddEdge = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Cycle rejected in inspector'))
+      .mockResolvedValue(undefined);
+
+    render(
+      <CourseSkillTree
+        courseId="course-1"
+        nodes={CONCEPTS}
+        edges={EDGES}
+        lectures={LECTURES}
+        assets={ASSETS}
+        conceptDetailsById={DETAILS_BY_ID}
+        nowIso={NOW_ISO}
+        onStudyConcept={vi.fn()}
+        onCreateConcept={onCreateConcept}
+        onAddEdge={onAddEdge}
+      />
+    );
+
+    // Open inspector for c-shaky
+    fireEvent.click(document.querySelector('[data-concept-id="c-shaky"]') as HTMLElement);
+    const inspector = screen.getByRole('complementary', { name: 'Concept Inspector' });
+
+    // Trigger Add Concept error while inspector is open
+    await user.click(screen.getByRole('button', { name: /Add Concept/i }));
+    await user.type(screen.getByLabelText(/Concept title/i), 'Broken Page Range Concept');
+    await user.click(screen.getByRole('button', { name: /Save Concept/i }));
+
+    // Error renders ONCE in the Add Concept form and NEVER leaks into ConceptInspectorDrawer
+    const addAlerts = await screen.findAllByRole('alert');
+    expect(addAlerts).toHaveLength(1);
+    expect(addAlerts[0]).toHaveTextContent(/Slide end page must be >= start page/i);
+    expect(within(inspector).queryByRole('alert')).not.toBeInTheDocument();
+
+    // Closing the Add Concept form clears the add-concept error
+    await user.click(screen.getByRole('button', { name: /Cancel/i }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Trigger inspector edge error -> renders ONCE inside inspector (not duplicated in top banner)
+    await user.selectOptions(within(inspector).getByLabelText(/Add prerequisite/i), 'c-untouched');
+    await user.click(within(inspector).getByRole('button', { name: /Add Prerequisite/i }));
+
+    const edgeAlerts = await screen.findAllByRole('alert');
+    expect(edgeAlerts).toHaveLength(1);
+    expect(within(inspector).getByRole('alert')).toHaveTextContent(/Cycle rejected in inspector/i);
+
+    // Switching nodes clears the inspector error
+    fireEvent.click(document.querySelector('[data-concept-id="c-solid"]') as HTMLElement);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
