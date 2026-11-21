@@ -72,13 +72,26 @@ export function mapErrorToHttp(err: unknown): {
       if (domainCode.endsWith('_NOT_FOUND')) {
         return { statusCode: 404, code: domainCode, message };
       }
-      if (domainCode === 'ERR_PROPOSAL_ALREADY_RESOLVED' || domainCode === 'ERR_CONCEPT_CYCLE') {
+      if (domainCode === 'ERR_CROSS_COURSE_DENIED') {
+        return { statusCode: 403, code: domainCode, message };
+      }
+      if (
+        domainCode === 'ERR_PROPOSAL_ALREADY_RESOLVED' ||
+        domainCode === 'ERR_CONCEPT_CYCLE' ||
+        domainCode === 'ERR_EXAM_NOT_SUBMITTED' ||
+        domainCode === 'ERR_ATTEMPT_ALREADY_SUBMITTED'
+      ) {
         return { statusCode: 409, code: domainCode, message };
       }
       if (
         domainCode === 'ERR_ATTEMPT_GATE_REQUIRED' ||
         domainCode === 'ERR_HINT_CEILING_EXCEEDED' ||
-        domainCode === 'ERR_HINT_TIER_JUMP'
+        domainCode === 'ERR_HINT_TIER_JUMP' ||
+        domainCode === 'ERR_INVALID_MAPPING' ||
+        domainCode === 'ERR_INVALID_SYNTHETIC_EXAM' ||
+        domainCode === 'ERR_MISSING_SOURCE_CITATIONS' ||
+        domainCode === 'ERR_INVALID_ATTEMPT' ||
+        domainCode === 'ERR_EXAM_SCOPE_MISMATCH'
       ) {
         return { statusCode: 400, code: domainCode, message };
       }

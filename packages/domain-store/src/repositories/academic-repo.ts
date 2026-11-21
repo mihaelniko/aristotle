@@ -653,6 +653,19 @@ const DEFAULT_EXAM_BLUEPRINT: ExamBlueprint = {
   notes: '',
 };
 
+export function defaultRampUpLeadDays(kind: ExamKind): number {
+  switch (kind) {
+    case 'Midterm':
+      return 7;
+    case 'Final':
+      return 14;
+    case 'Resit':
+      return 10;
+    case 'Quiz':
+      return 3;
+  }
+}
+
 function mapAcademicYear(row: AcademicYearRow): AcademicYear {
   return {
     id: row.id,
@@ -1484,7 +1497,7 @@ export function createAcademicRepo(db: AristotleDb): AcademicRepo {
         input.allowedAids ?? 'ClosedBook',
         JSON.stringify(input.formatTags ?? []),
         input.passThreshold ?? null,
-        input.rampUpLeadDays ?? 14,
+        input.rampUpLeadDays ?? defaultRampUpLeadDays(input.kind),
         input.formulaSheetAssetId ?? null,
         JSON.stringify(input.blueprint ?? DEFAULT_EXAM_BLUEPRINT),
         input.status ?? 'Upcoming',

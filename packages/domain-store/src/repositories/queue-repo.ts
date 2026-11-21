@@ -155,6 +155,13 @@ export interface TodayQueueDblMilestone {
   status: DblStatus;
 }
 
+export interface TodayQueueExamPriorityConcept {
+  conceptId: string;
+  title: string;
+  masteryState: MasteryState;
+  examYieldWeight: number;
+}
+
 export interface TodayQueueExamPrepBlock {
   examId: string;
   courseId: string;
@@ -165,6 +172,9 @@ export interface TodayQueueExamPrepBlock {
   allowedAids: AllowedAids;
   status: ExamStatus;
   daysRemaining: number;
+  rampUpLeadDays: number;
+  recommendedMode: 'ExamPrepCoached' | 'ExamPrepTimedSimulation';
+  priorityDrillConcepts: TodayQueueExamPriorityConcept[];
   readiness: ExamReadinessBreakdown;
 }
 
@@ -901,6 +911,12 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
        INNER JOIN exam_concepts ec ON ec.concept_id = cn.id
        WHERE ec.exam_id = ?`
     );
+    const examLectureConceptStmt = db.raw.prepare(
+      `SELECT cn.id, cn.title, cn.mastery_state, cn.exam_yield_weight, cn.next_review_at
+       FROM concept_nodes cn
+       INNER JOIN exam_lectures el ON el.lecture_id = cn.lecture_id
+       WHERE el.exam_id = ?`
+    );
     const courseConceptStmt = db.raw.prepare(
       `SELECT id, title, mastery_state, exam_yield_weight, next_review_at
        FROM concept_nodes
@@ -910,6 +926,19 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
       `SELECT score_obtained, score_max FROM exam_attempts
        WHERE exam_id = ? AND status = 'Graded' AND score_obtained IS NOT NULL AND score_max IS NOT NULL`
     );
+
+    const priorityTier = (state: MasteryState, nextReviewAt: string | null): number => {
+      if (state === 'Untouched' || state === 'Shaky') return 4;
+      if (state === 'Exposed') return 3;
+      if (state === 'Solid') {
+        if (nextReviewAt) {
+          const reviewMs = Date.parse(nextReviewAt);
+          if (!Number.isNaN(reviewMs) && reviewMs <= nowMs) return 2;
+        }
+        return 1;
+      }
+      return 0;
+    };
 
     const examPrepBlocks: TodayQueueExamPrepBlock[] = [];
     for (const exam of examRows) {
@@ -927,6 +956,15 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
         exam_yield_weight: number;
         next_review_at: string | null;
       }>;
+      if (conceptRows.length === 0) {
+        conceptRows = examLectureConceptStmt.all(exam.id) as unknown as Array<{
+          id: string;
+          title: string;
+          mastery_state: MasteryState;
+          exam_yield_weight: number;
+          next_review_at: string | null;
+        }>;
+      }
       if (conceptRows.length === 0) {
         conceptRows = courseConceptStmt.all(exam.course_id) as unknown as Array<{
           id: string;
@@ -959,6 +997,30 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
         nowIso: nowIsoStr,
       });
 
+      const priorityDrillConcepts: TodayQueueExamPriorityConcept[] = [...conceptRows]
+        .sort((a, b) => {
+          const tierDiff =
+            priorityTier(b.mastery_state, b.next_review_at) -
+            priorityTier(a.mastery_state, a.next_review_at);
+          if (tierDiff !== 0) return tierDiff;
+          if (b.exam_yield_weight !== a.exam_yield_weight) {
+            return b.exam_yield_weight - a.exam_yield_weight;
+          }
+          return a.title.localeCompare(b.title);
+        })
+        .slice(0, 3)
+        .map((c) => ({
+          conceptId: c.id,
+          title: c.title,
+          masteryState: c.mastery_state,
+          examYieldWeight: c.exam_yield_weight,
+        }));
+
+      const recommendedMode: 'ExamPrepCoached' | 'ExamPrepTimedSimulation' =
+        daysRemaining <= 3 || (readiness.overallReadinessPct >= 70 && readiness.weakConceptCount === 0)
+          ? 'ExamPrepTimedSimulation'
+          : 'ExamPrepCoached';
+
       examPrepBlocks.push({
         examId: exam.id,
         courseId: exam.course_id,
@@ -969,6 +1031,9 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
         allowedAids: exam.allowed_aids,
         status: exam.status,
         daysRemaining,
+        rampUpLeadDays: exam.ramp_up_lead_days,
+        recommendedMode,
+        priorityDrillConcepts,
         readiness,
       });
     }

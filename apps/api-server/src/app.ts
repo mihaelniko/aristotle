@@ -13,6 +13,7 @@ import { mapErrorToHttp } from './http-utils.js';
 import { registerAcademicRoutes } from './routes/academic.js';
 import { registerCodeWorkspaceRoutes } from './routes/code-workspace.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
+import { registerExamRoutes } from './routes/exams.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerInternalRoutes } from './routes/internal.js';
 import { registerSessionRoutes } from './routes/sessions.js';
@@ -166,6 +167,11 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
 
   await registerDashboardRoutes(app, {
     store,
+  });
+
+  await registerExamRoutes(app, {
+    store,
+    orchestrator,
   });
 
   await registerInternalRoutes(app, {
