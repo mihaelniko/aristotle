@@ -17,9 +17,9 @@ async function main(): Promise<void> {
     replyGenerator: async (ctx) => {
       const sessionId = ctx.handle.sessionId;
       if (appRef && !stagedSessions.has(sessionId)) {
-        stagedSessions.add(sessionId);
         const session = appRef.aristotleStore.sessions.getSession(sessionId);
-        if (session) {
+        if (session && session.mode === 'LectureLearning') {
+          stagedSessions.add(sessionId);
           const proposal = appRef.aristotleStore.sessions.createProposal({
             sessionId,
             courseId: session.courseId,
@@ -62,6 +62,49 @@ async function main(): Promise<void> {
     logger: false,
   });
   appRef = app;
+
+  // Test-only helper for Phase 2 E2E: seed a lecture concept and optionally verify it to Solid
+  app.post<{ Params: { lectureId: string } }>(
+    '/api/v1/__test/lectures/:lectureId/seed-concept',
+    async (request, reply) => {
+      const body = (request.body ?? {}) as {
+        title?: string;
+        summary?: string;
+        sessionId?: string;
+        promoteToSolid?: boolean;
+      };
+      const [created] = app.aristotleStore.concepts.upsertLectureConcepts(
+        request.params.lectureId,
+        [
+          {
+            title: body.title ?? 'Structural Induction',
+            summary: body.summary ?? 'Proving properties over recursively defined structures.',
+          },
+        ]
+      );
+      if (!created) {
+        return reply.code(400).send({ error: 'ERR_CONCEPT_SEED_FAILED' });
+      }
+
+      let concept = created;
+      if (body.promoteToSolid && body.sessionId) {
+        const check = app.aristotleStore.concepts.recordMasteryCheck({
+          conceptId: created.id,
+          sessionId: body.sessionId,
+          method: 'TeachBack',
+          outcome: 'Pass',
+          requestedState: 'Solid',
+          evidenceNote: 'Verified base case and inductive hypothesis during E2E setup.',
+        });
+        if (!check.ok) {
+          return reply.code(400).send({ error: check.code, message: check.reason });
+        }
+        concept = check.concept;
+      }
+
+      return reply.code(201).send(concept);
+    }
+  );
 
   let cleaningUp = false;
   const shutdown = async (signal: string): Promise<void> => {

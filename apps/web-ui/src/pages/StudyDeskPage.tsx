@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -19,11 +19,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   Code2,
   FileText,
   Image as ImageIcon,
+  Lock,
   PenTool,
   RefreshCw,
+  Save,
   Send,
   Sparkles,
   Square,
@@ -43,9 +46,15 @@ import type {
 import {
   SessionWsClient,
   apiClient,
+  type ExamAttemptDetailResponse,
   type MaterialAsset,
+  type RecordExamPostmortemResponse,
+  type SyntheticExamQuestion,
   type WsConnectionState,
 } from '../lib/api-client.js';
+import { PostMortemPanel } from '../components/exam/PostMortemPanel.js';
+import { ProvenanceBadge } from '../components/exam/ProvenanceBadge.js';
+import { TimedExamBanner } from '../components/exam/TimedExamBanner.js';
 import {
   AcademicProposalCard,
   type AcademicProposalResolutionBody,
@@ -74,7 +83,7 @@ const LazyCodeWorkspacePane = lazy(() =>
   }))
 );
 
-type LeftWorkspaceTab = 'slides' | 'whiteboard' | 'code';
+type LeftWorkspaceTab = 'slides' | 'exam_paper' | 'whiteboard' | 'code';
 
 interface StreamingToolCall {
   callId: string;
@@ -108,8 +117,15 @@ function createClientMessageId(): string {
 export function StudyDeskPage() {
   const { sessionId = '' } = useParams<{ sessionId: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const [session, setSession] = useState<HydratedSessionDto | null>(null);
+  const [attemptDetail, setAttemptDetail] = useState<ExamAttemptDetailResponse | null>(null);
+  const [examDraftAnswers, setExamDraftAnswers] = useState<Record<string, string>>({});
+  const [savingDraftAnswers, setSavingDraftAnswers] = useState(false);
+  const [draftSavedNotice, setDraftSavedNotice] = useState<string | null>(null);
+  const [submittingExam, setSubmittingExam] = useState(false);
+  const [postMortemOpen, setPostMortemOpen] = useState(false);
   const [turns, setTurns] = useState<SessionTurnDto[]>([]);
   const [proposals, setProposals] = useState<SessionProposalDto[]>([]);
   const [concepts, setConcepts] = useState<ConceptNodeDto[]>([]);
@@ -174,6 +190,43 @@ export function StudyDeskPage() {
     enabled: Boolean(courseId && session?.mode === 'AssignmentCoach'),
   });
 
+  const linkedAttemptId = session?.linkedAttemptId ?? sessionQuery.data?.linkedAttemptId ?? null;
+
+  const examAttemptQuery = useQuery({
+    queryKey: ['exam-attempt', linkedAttemptId],
+    queryFn: () => apiClient.getExamAttempt(linkedAttemptId!),
+    enabled: Boolean(linkedAttemptId),
+  });
+
+  useEffect(() => {
+    if (examAttemptQuery.data) {
+      setAttemptDetail(examAttemptQuery.data);
+      const rawAnswers = examAttemptQuery.data.attempt.answers ?? {};
+      const nextDrafts: Record<string, string> = {};
+      for (const [k, v] of Object.entries(rawAnswers)) {
+        if (typeof v === 'string') {
+          nextDrafts[k] = v;
+        }
+      }
+      setExamDraftAnswers(nextDrafts);
+      if (examAttemptQuery.data.attempt.status !== 'InProgress') {
+        setPostMortemOpen(true);
+      }
+    }
+  }, [examAttemptQuery.data]);
+
+  const effectiveSessionMode = session?.mode ?? sessionQuery.data?.mode ?? null;
+  const isTimedExamSession = effectiveSessionMode === 'ExamPrepTimedSimulation';
+  const linkedAttempt = attemptDetail?.attempt ?? null;
+  const linkedExam = attemptDetail?.exam ?? null;
+  // Fail-closed while attempt details are loading during TimedSimulation so slides can NEVER leak!
+  const isExamLocked = Boolean(
+    isTimedExamSession && (!linkedAttempt || linkedAttempt.status === 'InProgress')
+  );
+  const effectiveAllowedAids = linkedExam?.allowedAids ?? 'ClosedBook';
+  const isSlidesLocked = isExamLocked && effectiveAllowedAids === 'ClosedBook';
+  const isFormulaSheetOnly = isExamLocked && effectiveAllowedAids === 'FormulaSheet';
+
   const hydrateFromSession = useCallback((hydrated: HydratedSessionDto) => {
     setSession(hydrated);
     setTurns(hydrated.turns ?? []);
@@ -203,9 +256,30 @@ export function StudyDeskPage() {
     }
   }, [conceptsQuery.data]);
 
-  // Select first PDF asset automatically if none is currently selected for the active course
+  // Enforce ClosedBook slide lock immediately if activeAssetId was ever populated
   useEffect(() => {
-    if (!courseId || activeAssetId || !assetsQuery.data) return;
+    if (isSlidesLocked && activeAssetId !== null) {
+      setActiveAssetId(null);
+    } else if (
+      isFormulaSheetOnly &&
+      activeAssetId !== null &&
+      activeAssetId !== linkedExam?.formulaSheetAssetId
+    ) {
+      setActiveAssetId(linkedExam?.formulaSheetAssetId ?? null);
+    }
+  }, [isSlidesLocked, isFormulaSheetOnly, activeAssetId, linkedExam?.formulaSheetAssetId]);
+
+  // Select first PDF asset automatically if none is currently selected for the active course
+  // NEVER auto-select slides while ClosedBook exam proctor lock is active!
+  useEffect(() => {
+    if (!courseId || activeAssetId || !assetsQuery.data || isSlidesLocked) return;
+    if (isFormulaSheetOnly) {
+      const sheetId = linkedExam?.formulaSheetAssetId;
+      if (sheetId && assetsQuery.data.some((a) => a.id === sheetId)) {
+        setActiveAssetId(sheetId);
+      }
+      return;
+    }
     const firstPdf = assetsQuery.data.find(
       (a) =>
         a.mimeType === 'application/pdf' || a.originalFilename.toLowerCase().endsWith('.pdf')
@@ -213,7 +287,14 @@ export function StudyDeskPage() {
     if (firstPdf) {
       setActiveAssetId(firstPdf.id);
     }
-  }, [courseId, activeAssetId, assetsQuery.data]);
+  }, [
+    courseId,
+    activeAssetId,
+    assetsQuery.data,
+    isSlidesLocked,
+    isFormulaSheetOnly,
+    linkedExam?.formulaSheetAssetId,
+  ]);
 
   // Initialize hint tier from linked assignment if present
   useEffect(() => {
@@ -229,6 +310,10 @@ export function StudyDeskPage() {
   // WebSocket lifecycle (also resets all session/course UI state when switching sessions)
   useEffect(() => {
     setSession(null);
+    setAttemptDetail(null);
+    setExamDraftAnswers({});
+    setDraftSavedNotice(null);
+    setPostMortemOpen(false);
     setTurns([]);
     setProposals([]);
     setConcepts([]);
@@ -406,6 +491,13 @@ export function StudyDeskPage() {
           setSession((prev) => (prev ? { ...prev, status: frame.status } : prev));
           break;
         case 'exam.submitted':
+          if (frame.attemptId) {
+            void apiClient.getExamAttempt(frame.attemptId).then((fresh) => {
+              setAttemptDetail(fresh);
+              setPostMortemOpen(true);
+              void queryClient.invalidateQueries({ queryKey: ['exam-attempt', frame.attemptId] });
+            });
+          }
           break;
       }
     });
@@ -496,6 +588,8 @@ export function StudyDeskPage() {
 
   const handleSelectAsset = useCallback(
     (assetId: string) => {
+      if (isSlidesLocked) return;
+      if (isFormulaSheetOnly && assetId !== linkedExam?.formulaSheetAssetId) return;
       setActiveAssetId(assetId);
       setCurrentPage(1);
       if (syncWithAristotle) {
@@ -506,11 +600,19 @@ export function StudyDeskPage() {
         });
       }
     },
-    [syncWithAristotle]
+    [isSlidesLocked, isFormulaSheetOnly, linkedExam?.formulaSheetAssetId, syncWithAristotle]
   );
 
   const handleJumpToSlide = useCallback(
     (pageNumber: number, assetId?: string | null) => {
+      if (isSlidesLocked) return;
+      if (
+        isFormulaSheetOnly &&
+        assetId &&
+        assetId !== linkedExam?.formulaSheetAssetId
+      ) {
+        return;
+      }
       setActiveLeftTab('slides');
       if (assetId && assetId !== activeAssetId) {
         setActiveAssetId(assetId);
@@ -525,7 +627,13 @@ export function StudyDeskPage() {
         });
       }
     },
-    [activeAssetId, syncWithAristotle]
+    [
+      isSlidesLocked,
+      isFormulaSheetOnly,
+      linkedExam?.formulaSheetAssetId,
+      activeAssetId,
+      syncWithAristotle,
+    ]
   );
 
   const handleAttachImage = useCallback((attachment: TurnAttachmentInput) => {
@@ -735,6 +843,81 @@ export function StudyDeskPage() {
     }
   }, [sessionId, handingOff, navigate]);
 
+  const handleCheckpointAnswers = useCallback(async () => {
+    if (!linkedAttempt || linkedAttempt.status !== 'InProgress' || savingDraftAnswers) return;
+    setSavingDraftAnswers(true);
+    setDraftSavedNotice(null);
+    try {
+      const res = await apiClient.checkpointExamAttemptAnswers(linkedAttempt.id, {
+        answers: examDraftAnswers,
+        timeSpentSec: activeFocusSec,
+      });
+      setAttemptDetail((prev) => (prev ? { ...prev, attempt: res.attempt } : prev));
+      setDraftSavedNotice('Answers checkpointed.');
+      setTimeout(() => setDraftSavedNotice(null), 2500);
+    } catch (err) {
+      setRuntimeError({
+        code: 'INTERNAL',
+        message: err instanceof Error ? err.message : 'Unable to checkpoint exam answers.',
+        recoverable: true,
+      });
+    } finally {
+      setSavingDraftAnswers(false);
+    }
+  }, [linkedAttempt, savingDraftAnswers, examDraftAnswers, activeFocusSec]);
+
+  const handleSubmitExamAttempt = useCallback(
+    async (elapsedSec: number) => {
+      if (!linkedAttempt || submittingExam) return;
+      setSubmittingExam(true);
+      try {
+        const res = await apiClient.submitExamAttempt(linkedAttempt.id, {
+          answers: examDraftAnswers,
+          timeSpentSec: elapsedSec,
+        });
+        setAttemptDetail((prev) => (prev ? { ...prev, attempt: res.attempt } : prev));
+        setPostMortemOpen(true);
+        void queryClient.invalidateQueries({ queryKey: ['exam-attempt', linkedAttempt.id] });
+        if (linkedExam) {
+          void queryClient.invalidateQueries({ queryKey: ['exam-blueprint', linkedExam.id] });
+        }
+      } catch (err) {
+        setRuntimeError({
+          code: 'INTERNAL',
+          message: err instanceof Error ? err.message : 'Unable to submit exam attempt.',
+          recoverable: true,
+        });
+      } finally {
+        setSubmittingExam(false);
+      }
+    },
+    [linkedAttempt, submittingExam, examDraftAnswers, queryClient, linkedExam]
+  );
+
+  const handlePostMortemSaved = useCallback(
+    (result: RecordExamPostmortemResponse) => {
+      setAttemptDetail((prev) => (prev ? { ...prev, attempt: result.attempt } : prev));
+      if (result.downgradedConcepts.length > 0) {
+        setConcepts((prev) => {
+          const map = new Map(prev.map((c) => [c.id, c]));
+          for (const downgraded of result.downgradedConcepts) {
+            map.set(downgraded.id, downgraded);
+          }
+          return Array.from(map.values());
+        });
+      }
+      if (courseId) {
+        void queryClient.invalidateQueries({ queryKey: ['course-concepts', courseId] });
+      }
+      if (linkedExam) {
+        void queryClient.invalidateQueries({ queryKey: ['exam-blueprint', linkedExam.id] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['exams'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+    },
+    [courseId, linkedExam, queryClient]
+  );
+
   // Resizable split divider handlers (constrained to 35%..70%)
   const handleDividerPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     isDraggingDividerRef.current = true;
@@ -779,6 +962,21 @@ export function StudyDeskPage() {
   if (!session) return null;
 
   const assets: MaterialAsset[] = assetsQuery.data ?? [];
+  const visibleAssets: MaterialAsset[] = isSlidesLocked
+    ? []
+    : isFormulaSheetOnly
+      ? assets.filter((a) => a.id === linkedExam?.formulaSheetAssetId)
+      : assets;
+  const syntheticPaper = attemptDetail?.syntheticPaper ?? null;
+  const syntheticQuestions: SyntheticExamQuestion[] = Array.isArray(
+    syntheticPaper?.paper?.questions
+  )
+    ? syntheticPaper.paper.questions
+    : [];
+  const showTimedBanner = Boolean(isTimedExamSession && linkedAttempt && linkedExam);
+  const showPostMortemPanel = Boolean(
+    linkedAttempt && linkedAttempt.status !== 'InProgress' && postMortemOpen
+  );
   const isCompleted = session.status === 'Completed' || session.status === 'Abandoned';
   const showRecoveryBanner =
     Boolean(runtimeError) ||
@@ -804,6 +1002,33 @@ export function StudyDeskPage() {
         connectionState={connectionState}
         endingSession={endingSession}
       />
+
+      {/* Timed Exam Proctor Banner */}
+      {showTimedBanner && linkedAttempt && linkedExam && (
+        <TimedExamBanner
+          exam={linkedExam}
+          attempt={linkedAttempt}
+          sourceFilename={attemptDetail?.sourceAsset?.originalFilename}
+          sourceSummary={syntheticPaper?.title}
+          submitting={submittingExam}
+          onSubmitExam={(elapsedSec) => void handleSubmitExamAttempt(elapsedSec)}
+          onOpenPostMortem={() => setPostMortemOpen((prev) => !prev)}
+        />
+      )}
+
+      {/* Post-Submit Structured Error Post-Mortem Panel */}
+      {showPostMortemPanel && linkedAttempt && (
+        <PostMortemPanel
+          attempt={linkedAttempt}
+          examTitle={linkedExam?.title}
+          courseId={session.courseId}
+          concepts={concepts}
+          syntheticPaper={syntheticPaper}
+          sourceFilename={attemptDetail?.sourceAsset?.originalFilename}
+          sourceSummary={syntheticPaper?.title}
+          onSaved={handlePostMortemSaved}
+        />
+      )}
 
       {/* Resizable Split Desk */}
       <div
@@ -846,9 +1071,39 @@ export function StudyDeskPage() {
                     }
               }
             >
-              <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+              {isSlidesLocked ? (
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
               PDF Slides
             </button>
+
+            {syntheticPaper && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLeftTab === 'exam_paper'}
+                onClick={() => setActiveLeftTab('exam_paper')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg cursor-pointer transition-colors ${
+                  activeLeftTab === 'exam_paper' ? 'border-b-2' : 'hover:opacity-90'
+                }`}
+                style={
+                  activeLeftTab === 'exam_paper'
+                    ? {
+                        borderColor: 'var(--accent-indigo)',
+                        color: 'var(--accent-indigo)',
+                        backgroundColor: 'var(--bg-pane)',
+                      }
+                    : {
+                        color: 'var(--ink-muted)',
+                      }
+                }
+              >
+                <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
+                Exam Paper
+              </button>
+            )}
 
             <button
               type="button"
@@ -906,17 +1161,153 @@ export function StudyDeskPage() {
           </div>
 
           <div className={activeLeftTab === 'slides' ? 'flex-1 flex flex-col min-h-0' : 'hidden'}>
-            <PdfSlideViewer
-              assets={assets}
-              activeAssetId={activeAssetId}
-              pageNumber={currentPage}
-              onSelectAsset={handleSelectAsset}
-              onPageChange={handlePageChange}
-              onAttachImage={handleAttachImage}
-              syncWithAristotle={syncWithAristotle}
-              onToggleSync={setSyncWithAristotle}
-            />
+            {isSlidesLocked ? (
+              <div
+                data-testid="proctor-slides-locked"
+                className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3"
+              >
+                <div
+                  className="w-12 h-12 rounded-2xl flex items-center justify-center"
+                  style={{
+                    backgroundColor: 'var(--accent-amber-soft)',
+                    color: 'var(--accent-amber)',
+                  }}
+                >
+                  <Lock className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <div className="space-y-1 max-w-sm">
+                  <h2 className="text-sm font-semibold m-0">Slides Locked (Closed Book)</h2>
+                  <p className="text-xs m-0" style={{ color: 'var(--ink-muted)' }}>
+                    Submit your exam to unlock lecture slides and grading.
+                  </p>
+                </div>
+                {syntheticPaper && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveLeftTab('exam_paper')}
+                    className="desk-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
+                    Open Exam Paper
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                {isFormulaSheetOnly && (
+                  <div
+                    role="status"
+                    className="px-3 py-2 border-b flex items-center gap-2 text-xs"
+                    style={{
+                      backgroundColor: 'var(--accent-amber-soft)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--accent-amber)',
+                    }}
+                  >
+                    <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      Formula Sheet Only — Course slides are locked until submission. Only your
+                      designated Formula Sheet is accessible.
+                    </span>
+                  </div>
+                )}
+                <PdfSlideViewer
+                  assets={visibleAssets}
+                  activeAssetId={activeAssetId}
+                  pageNumber={currentPage}
+                  onSelectAsset={handleSelectAsset}
+                  onPageChange={handlePageChange}
+                  onAttachImage={handleAttachImage}
+                  syncWithAristotle={syncWithAristotle}
+                  onToggleSync={setSyncWithAristotle}
+                />
+              </>
+            )}
           </div>
+
+          {syntheticPaper && (
+            <div
+              className={
+                activeLeftTab === 'exam_paper'
+                  ? 'flex-1 flex flex-col min-h-0 overflow-hidden'
+                  : 'hidden'
+              }
+            >
+              <div
+                className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
+                style={{
+                  backgroundColor: 'var(--bg-pane-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <ProvenanceBadge
+                    provenance="Synthetic"
+                    sourceSummary={syntheticPaper.title}
+                  />
+                  <span className="text-xs font-semibold truncate">{syntheticPaper.title}</span>
+                </div>
+
+                {linkedAttempt?.status === 'InProgress' && (
+                  <div className="flex items-center gap-2">
+                    {draftSavedNotice && (
+                      <span className="text-[11px]" style={{ color: 'var(--accent-emerald)' }}>
+                        {draftSavedNotice}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingDraftAnswers}
+                      onClick={() => void handleCheckpointAnswers()}
+                      className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
+                    >
+                      <Save className="w-3 h-3" aria-hidden="true" />
+                      {savingDraftAnswers ? 'Saving…' : 'Save Draft'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                {syntheticQuestions.map((q) => (
+                  <div key={q.ref} className="desk-pane-subtle p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono-code font-semibold" style={{ color: 'var(--accent-indigo)' }}>
+                        {q.ref} · {q.format}
+                      </span>
+                      <span className="font-mono-code" style={{ color: 'var(--ink-muted)' }}>
+                        {q.points} pts
+                      </span>
+                    </div>
+
+                    <RichTutorMessage markdown={q.prompt_md} />
+
+                    {!isExamLocked && q.source_citations.length > 0 && (
+                      <p className="text-[11px] m-0" style={{ color: 'var(--ink-muted)' }}>
+                        Grounded sources: {q.source_citations.join(' · ')}
+                      </p>
+                    )}
+
+                    <label className="block space-y-1 text-xs">
+                      <span className="font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                        Your Answer ({q.ref})
+                      </span>
+                      <textarea
+                        rows={3}
+                        value={examDraftAnswers[q.ref] ?? ''}
+                        disabled={linkedAttempt?.status !== 'InProgress'}
+                        onChange={(e) =>
+                          setExamDraftAnswers((prev) => ({ ...prev, [q.ref]: e.target.value }))
+                        }
+                        placeholder="Draft your proof, derivation, or final answer here…"
+                        className="desk-input w-full resize-y text-xs"
+                      />
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {whiteboardMounted && (
             <div
@@ -961,6 +1352,7 @@ export function StudyDeskPage() {
                 <LazyCodeWorkspacePane
                   sessionId={session.id}
                   sessionMode={session.mode}
+                  examLocked={isExamLocked}
                   defaultLanguage={courseQuery.data?.defaultCodeLanguage ?? 'python'}
                   onAttachCode={handleAttachCode}
                   disabled={isCompleted}

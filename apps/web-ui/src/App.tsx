@@ -6,6 +6,8 @@ import { CatchUpPage } from './pages/CatchUpPage.js';
 import { CourseDetailPage } from './pages/CourseDetailPage.js';
 import { CoursesPage } from './pages/CoursesPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
+import { ExamDetailPage } from './pages/ExamDetailPage.js';
+import { ExamsPage } from './pages/ExamsPage.js';
 
 const StudyDeskPage = lazy(() =>
   import('./pages/StudyDeskPage.js').then((mod) => ({ default: mod.StudyDeskPage }))
@@ -29,6 +31,8 @@ export function App() {
             <Route path="/" element={<DashboardPage />} />
             <Route path="/courses" element={<CoursesPage />} />
             <Route path="/courses/:courseId" element={<CourseDetailPage />} />
+            <Route path="/exams" element={<ExamsPage />} />
+            <Route path="/exams/:examId" element={<ExamDetailPage />} />
             <Route path="/catchup" element={<CatchUpPage />} />
             <Route
               path="/sessions/:sessionId"

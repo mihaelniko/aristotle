@@ -862,7 +862,13 @@ export function CourseDetailPage() {
                         >
                           {exam.kind}
                         </span>
-                        <span className="text-sm font-semibold">{exam.title}</span>
+                        <Link
+                          to={`/exams/${exam.id}`}
+                          className="text-sm font-semibold no-underline hover:underline"
+                          style={{ color: 'var(--ink-primary)' }}
+                        >
+                          {exam.title}
+                        </Link>
                       </div>
                       <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
                         {new Date(exam.examAt).toLocaleDateString()} · {exam.durationMinutes} min · {exam.allowedAids}
@@ -871,20 +877,28 @@ export function CourseDetailPage() {
                       <ExamReadinessInline examId={exam.id} />
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        startSessionMutation.mutate({
-                          mode: 'ExamPrepCoached',
-                          examId: exam.id,
-                          activeAssetId: newestPdfAsset?.id ?? null,
-                        })
-                      }
-                      className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
-                    >
-                      <Play className="w-3 h-3" />
-                      Exam Prep
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        to={`/exams/${exam.id}`}
+                        className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs no-underline"
+                      >
+                        Open Exam Hub
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          startSessionMutation.mutate({
+                            mode: 'ExamPrepCoached',
+                            examId: exam.id,
+                            activeAssetId: newestPdfAsset?.id ?? null,
+                          })
+                        }
+                        className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
+                      >
+                        <Play className="w-3 h-3" />
+                        Exam Prep
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>

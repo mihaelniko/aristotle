@@ -7,6 +7,7 @@ import {
   Check,
   Compass,
   Copy,
+  GraduationCap,
   Layers,
   Moon,
   Sun,
@@ -78,6 +79,7 @@ function LiveAppShell({ children, health, activeQuartile }: AppShellProps) {
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: Compass, end: true },
   { to: '/courses', label: 'Courses', icon: BookOpen, end: false },
+  { to: '/exams', label: 'Exams', icon: GraduationCap, end: false },
   { to: '/catchup', label: 'Catch-Up', icon: Layers, end: false },
 ] as const;
 

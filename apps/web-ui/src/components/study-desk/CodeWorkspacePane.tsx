@@ -39,6 +39,7 @@ import { useThemeStore, type ThemeMode } from '../../lib/theme-store.js';
 export interface CodeWorkspacePaneProps {
   sessionId: string;
   sessionMode: SessionMode;
+  examLocked?: boolean;
   defaultLanguage?: CodeLanguage;
   onAttachCode: (attachment: TurnAttachmentInput, suggestedPrompt?: string) => void;
   disabled?: boolean;
@@ -228,6 +229,7 @@ function swapFilenameExtension(filename: string, nextLang: CodeLanguage): string
 export function CodeWorkspacePane({
   sessionId,
   sessionMode,
+  examLocked,
   defaultLanguage = 'python',
   onAttachCode,
   disabled = false,
@@ -648,7 +650,7 @@ export function CodeWorkspacePane({
   }, [toolchains, language]);
 
   const hasError = isRunError(lastRun);
-  const isTimedSim = sessionMode === 'ExamPrepTimedSimulation';
+  const isTimedSim = examLocked ?? sessionMode === 'ExamPrepTimedSimulation';
   const isAssignmentCoach = sessionMode === 'AssignmentCoach';
   const statusMeta = lastRun ? formatRunStatusLabel(lastRun) : null;
 

@@ -19,6 +19,8 @@
   --accent-emerald-soft: rgba(16, 185, 129, 0.14);
   --accent-sky: #38bdf8;
   --accent-sky-soft: rgba(56, 189, 248, 0.14);
+  --accent-violet: #a78bfa;
+  --accent-violet-soft: rgba(167, 139, 250, 0.16);
 
   /* Semantic Mastery Tokens (colorblind-safe paired with labels/icons) */
   --mastery-untouched: #64748b;
@@ -49,6 +51,8 @@
   --accent-emerald-soft: rgba(16, 185, 129, 0.12);
   --accent-sky: #0284c7;
   --accent-sky-soft: rgba(56, 189, 248, 0.12);
+  --accent-violet: #7c3aed;
+  --accent-violet-soft: rgba(124, 58, 237, 0.12);
 
   --mastery-untouched: #64748b;
   --mastery-exposed: #0284c7;

@@ -13,6 +13,11 @@ import {
   type CourseArchetype,
   type CreateSessionRequest,
   type DblStatus,
+  type EnergyLevel,
+  type ErrorRootCause,
+  type ExamAttemptMode,
+  type ExamAttemptProvenance,
+  type ExamAttemptStatus,
   type ExamFormatTag,
   type ExamKind,
   type ExamStatus,
@@ -24,6 +29,7 @@ import {
   type ProposalResolutionAction,
   type QuartileStatus,
   type SessionProposalDto,
+  type SyntheticExamDifficulty,
   type TextIndexStatus,
   type TriageTier,
   type WsClientFrame,
@@ -360,6 +366,255 @@ export interface ExamReadinessResponse extends ExamReadinessBreakdown {
   examId: string;
   daysRemaining: number;
   conceptCount: number;
+}
+
+export interface ExamCourseSummary {
+  id: string;
+  code: string;
+  name: string;
+  archetype: CourseArchetype;
+  targetGrade: number;
+}
+
+export interface ExamSummaryItem extends Exam {
+  courseCode: string;
+  courseName: string;
+  courseArchetype: CourseArchetype;
+  daysRemaining: number;
+  rampUpActive: boolean;
+  readiness: ExamReadinessBreakdown;
+  attemptCount: number;
+  syntheticPaperCount: number;
+  questionMappingCount: number;
+}
+
+export interface ExamQuestionMapping {
+  id: string;
+  examId: string;
+  sourceAssetId: string | null;
+  questionRef: string;
+  conceptId: string;
+  points: number;
+  questionFormat: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface EnrichedExamQuestionMapping extends ExamQuestionMapping {
+  conceptTitle: string;
+  masteryState: MasteryState;
+  sourceFilename: string | null;
+}
+
+export interface ExamTopicFrequencyItem {
+  conceptId: string;
+  conceptTitle: string;
+  masteryState: MasteryState;
+  questionCount: number;
+  totalPoints: number;
+  sharePct: number;
+  formats: string[];
+  examYieldWeight: number;
+}
+
+export interface PriorityDrillItem {
+  conceptId: string;
+  title: string;
+  masteryState: MasteryState;
+  examYieldWeight: number;
+  mappedPoints: number;
+  mappedQuestionCount: number;
+  priorityScore: number;
+  priorityReason: string;
+  recommendedAction: string;
+}
+
+export interface SyntheticLectureRef {
+  id: string;
+  weekNumber: number;
+  title: string;
+}
+
+export interface SyntheticExamQuestion {
+  ref: string;
+  prompt_md: string;
+  points: number;
+  format: string;
+  concept_ids: string[];
+  source_citations: string[];
+  rubric_md: string;
+}
+
+export interface SyntheticExamPaper {
+  id: string;
+  examId: string;
+  title: string;
+  provenance: 'Synthetic';
+  sourceLectureIds: string[];
+  difficulty: SyntheticExamDifficulty;
+  durationMinutes: number;
+  paper: {
+    provenance?: 'Synthetic';
+    scope?: SyntheticExamScope;
+    difficulty?: SyntheticExamDifficulty;
+    allowedAids?: AllowedAids;
+    generatedAt?: string;
+    questions?: SyntheticExamQuestion[];
+    [key: string]: unknown;
+  };
+  createdAt: string;
+}
+
+export interface EnrichedSyntheticExamPaper extends SyntheticExamPaper {
+  sourceLectures: SyntheticLectureRef[];
+  provenanceLabel: string;
+}
+
+export interface ExamAttemptErrorTag {
+  questionRef: string;
+  conceptId?: string;
+  rootCause: ErrorRootCause;
+  note: string;
+}
+
+export interface ExamAttemptGradedItem {
+  questionRef: string;
+  pointsAwarded: number;
+  pointsPossible: number;
+  feedbackMd: string;
+}
+
+export interface ExamAttempt {
+  id: string;
+  examId: string;
+  sessionId: string | null;
+  provenance: ExamAttemptProvenance;
+  sourceAssetId: string | null;
+  syntheticPaperId: string | null;
+  mode: ExamAttemptMode;
+  status: ExamAttemptStatus;
+  startedAt: string;
+  submittedAt: string | null;
+  durationLimitSec: number;
+  timeSpentSec: number;
+  answers: Record<string, unknown>;
+  scoreObtained: number | null;
+  scoreMax: number | null;
+  gradedItems: ExamAttemptGradedItem[];
+  errorTags: ExamAttemptErrorTag[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnrichedExamAttempt extends ExamAttempt {
+  sourceLabel: string;
+}
+
+export interface ExamBlueprintDetail {
+  exam: Exam;
+  course: ExamCourseSummary;
+  coveredLectures: Lecture[];
+  coveredConcepts: ConceptNodeDto[];
+  pastExamAssets: MaterialAsset[];
+  formulaSheetAsset: MaterialAsset | null;
+  questionMappings: EnrichedExamQuestionMapping[];
+  topicFrequency: ExamTopicFrequencyItem[];
+  priorityDrillQueue: PriorityDrillItem[];
+  syntheticPapers: EnrichedSyntheticExamPaper[];
+  attempts: EnrichedExamAttempt[];
+  daysRemaining: number;
+  readiness: ExamReadinessBreakdown;
+}
+
+export interface MapExamQuestionsRequest {
+  sourceAssetId?: string | null;
+  mappings: Array<{
+    id?: string;
+    sourceAssetId?: string | null;
+    questionRef: string;
+    conceptId: string;
+    points: number;
+    questionFormat?: string;
+    notes?: string;
+  }>;
+}
+
+export interface MapExamQuestionsResponse {
+  mappings: ExamQuestionMapping[];
+  updatedConcepts: ConceptNodeDto[];
+  topicFrequency: ExamTopicFrequencyItem[];
+  priorityDrillQueue: PriorityDrillItem[];
+}
+
+export type SyntheticExamScope = 'FullExam' | 'WeakSpotMiniMock';
+
+export interface GenerateSyntheticExamRequest {
+  title?: string;
+  scope?: SyntheticExamScope;
+  difficulty?: SyntheticExamDifficulty;
+  durationMinutes?: number;
+  questionCount?: number;
+  sourceLectureIds?: string[];
+  questions?: Array<{
+    ref: string;
+    prompt_md: string;
+    points: number;
+    format?: string;
+    concept_ids: string[];
+    source_citations: string[];
+    rubric_md: string;
+  }>;
+}
+
+export interface StartExamAttemptRequest {
+  provenance: ExamAttemptProvenance;
+  mode: ExamAttemptMode;
+  sourceAssetId?: string | null;
+  syntheticPaperId?: string | null;
+  durationLimitSec?: number;
+  launchSession?: boolean;
+  energyLevel?: EnergyLevel;
+}
+
+export interface StartExamAttemptResponse {
+  attempt: ExamAttempt;
+  session: HydratedSessionDto | null;
+}
+
+export interface ExamAttemptDetailResponse {
+  attempt: ExamAttempt;
+  exam: Exam | null;
+  syntheticPaper: SyntheticExamPaper | null;
+  sourceAsset: MaterialAsset | null;
+}
+
+export interface CheckpointExamAttemptAnswersRequest {
+  answers?: Record<string, unknown>;
+  timeSpentSec?: number;
+}
+
+export interface SubmitExamAttemptRequest {
+  answers?: Record<string, unknown>;
+  timeSpentSec?: number;
+}
+
+export interface SubmitExamAttemptResponse {
+  attempt: ExamAttempt;
+  unlockedGrading: boolean;
+  alreadySubmitted: boolean;
+}
+
+export interface RecordExamPostmortemRequest {
+  scoreObtained: number;
+  scoreMax: number;
+  gradedItems: ExamAttemptGradedItem[];
+  errorTags: ExamAttemptErrorTag[];
+}
+
+export interface RecordExamPostmortemResponse {
+  attempt: ExamAttempt;
+  downgradedConcepts: ConceptNodeDto[];
+  catchUpItems: CatchUpItem[];
 }
 
 export interface MaterialOutlineItem {
@@ -889,8 +1144,15 @@ export const apiClient = {
       method: 'DELETE',
     }),
 
-  // Exams
-  listExams: (courseId: string) =>
+  // Exams & Exam Prep Engine
+  listExams: (params?: string | { courseId?: string; nowIso?: string }) => {
+    const query =
+      typeof params === 'string'
+        ? buildQuery({ courseId: params })
+        : buildQuery({ courseId: params?.courseId, nowIso: params?.nowIso });
+    return requestJson<ExamSummaryItem[]>(`/api/v1/exams${query}`);
+  },
+  listCourseExams: (courseId: string) =>
     requestJson<Exam[]>(`/api/v1/courses/${encodeURIComponent(courseId)}/exams`),
   createExam: (courseId: string, input: CreateExamRequest) =>
     requestJson<Exam>(`/api/v1/courses/${encodeURIComponent(courseId)}/exams`, {
@@ -909,6 +1171,69 @@ export const apiClient = {
     }),
   getExamReadiness: (id: string) =>
     requestJson<ExamReadinessResponse>(`/api/v1/exams/${encodeURIComponent(id)}/readiness`),
+  getExamBlueprint: (id: string, nowIso?: string) =>
+    requestJson<ExamBlueprintDetail>(
+      `/api/v1/exams/${encodeURIComponent(id)}/blueprint${buildQuery({ nowIso })}`
+    ),
+  mapExamQuestions: (examId: string, input: MapExamQuestionsRequest) =>
+    requestJson<MapExamQuestionsResponse>(
+      `/api/v1/exams/${encodeURIComponent(examId)}/question-mappings`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    ),
+  generateSyntheticExam: (examId: string, input: GenerateSyntheticExamRequest = {}) =>
+    requestJson<EnrichedSyntheticExamPaper>(
+      `/api/v1/exams/${encodeURIComponent(examId)}/synthetic`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    ),
+  listExamAttempts: (examId: string) =>
+    requestJson<EnrichedExamAttempt[]>(
+      `/api/v1/exams/${encodeURIComponent(examId)}/attempts`
+    ),
+  startExamAttempt: (examId: string, input: StartExamAttemptRequest) =>
+    requestJson<StartExamAttemptResponse>(
+      `/api/v1/exams/${encodeURIComponent(examId)}/attempts`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    ),
+  getExamAttempt: (attemptId: string) =>
+    requestJson<ExamAttemptDetailResponse>(
+      `/api/v1/exam-attempts/${encodeURIComponent(attemptId)}`
+    ),
+  checkpointExamAttemptAnswers: (
+    attemptId: string,
+    input: CheckpointExamAttemptAnswersRequest
+  ) =>
+    requestJson<{ attempt: ExamAttempt }>(
+      `/api/v1/exam-attempts/${encodeURIComponent(attemptId)}/answers`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      }
+    ),
+  submitExamAttempt: (attemptId: string, input: SubmitExamAttemptRequest = {}) =>
+    requestJson<SubmitExamAttemptResponse>(
+      `/api/v1/exam-attempts/${encodeURIComponent(attemptId)}/submit`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    ),
+  recordExamPostmortem: (attemptId: string, input: RecordExamPostmortemRequest) =>
+    requestJson<RecordExamPostmortemResponse>(
+      `/api/v1/exam-attempts/${encodeURIComponent(attemptId)}/postmortem`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    ),
 
   // Assets
   listAssets: (

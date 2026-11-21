@@ -640,23 +640,56 @@ function DashboardView({
                             </span>
                           )}
                         </div>
-                        <p className="text-sm font-medium mt-0.5 truncate">{block.title}</p>
+                        {inRouter ? (
+                          <Link
+                            to={`/exams/${block.examId}`}
+                            className="text-sm font-medium mt-0.5 truncate block no-underline hover:underline"
+                            style={{ color: 'var(--ink-primary)' }}
+                          >
+                            {block.title}
+                          </Link>
+                        ) : (
+                          <a
+                            href={`/exams/${block.examId}`}
+                            className="text-sm font-medium mt-0.5 truncate block no-underline hover:underline"
+                            style={{ color: 'var(--ink-primary)' }}
+                          >
+                            {block.title}
+                          </a>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          launch({
-                            mode: 'ExamPrepCoached',
-                            courseId: block.courseId,
-                            courseCode: block.courseCode,
-                            examId: block.examId,
-                          })
-                        }
-                        className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs shrink-0 cursor-pointer"
-                      >
-                        <Play className="w-3 h-3" aria-hidden="true" />
-                        Exam Prep
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {inRouter ? (
+                          <Link
+                            to={`/exams/${block.examId}`}
+                            className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs no-underline"
+                          >
+                            Exam Hub
+                          </Link>
+                        ) : (
+                          <a
+                            href={`/exams/${block.examId}`}
+                            className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs no-underline"
+                          >
+                            Exam Hub
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            launch({
+                              mode: 'ExamPrepCoached',
+                              courseId: block.courseId,
+                              courseCode: block.courseCode,
+                              examId: block.examId,
+                            })
+                          }
+                          className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs shrink-0 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3" aria-hidden="true" />
+                          Exam Prep
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>
