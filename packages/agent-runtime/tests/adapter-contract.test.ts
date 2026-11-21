@@ -1,0 +1,531 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SessionDossierSchema } from '@aristotle/shared';
+import { describe, expect, it } from 'vitest';
+import {
+  AcpAntigravityAdapter,
+  buildCleanAgyEnv,
+  buildSessionDossier,
+  evaluateAcpPermissionRequest,
+  MockRuntimeAdapter,
+  resolveAgyBinary,
+  selectAcpPermissionOptionId,
+  type RuntimeEvent,
+} from '../src/index.js';
+import { createSeededTestStore } from './fixtures.js';
+
+describe('agent-runtime contracts and ACP isolation', () => {
+  it('bounds serialized SessionDossier strictly <= 12288 bytes even with huge slide outlines', () => {
+    const { store, sessionId } = createSeededTestStore({ slideOutlinePages: 250 });
+    const dossier = buildSessionDossier(store, sessionId);
+    expect(Buffer.byteLength(JSON.stringify(dossier), 'utf8')).toBeLessThanOrEqual(12_288);
+    expect(() => SessionDossierSchema.parse(dossier)).not.toThrow();
+    store.close();
+  });
+
+  it('bounds serialized SessionDossier strictly <= 12288 bytes even under extreme bloat across all sections', () => {
+    const { store, sessionId } = createSeededTestStore({
+      slideOutlinePages: 250,
+      extremeBloat: true,
+    });
+    const dossier = buildSessionDossier(store, sessionId);
+    expect(Buffer.byteLength(JSON.stringify(dossier), 'utf8')).toBeLessThanOrEqual(12_288);
+    expect(() => SessionDossierSchema.parse(dossier)).not.toThrow();
+    store.close();
+  });
+
+  it('populates course summary, blind spots, prerequisites, cold recalls, 14d deadlines, and catch-up items', () => {
+    const { store, sessionId } = createSeededTestStore();
+    const dossier = buildSessionDossier(store, sessionId);
+    expect(dossier.course.code).toBe('2IL50');
+    expect(dossier.course.passRulesSummary).toContain('5.5');
+    expect(dossier.modeContractRules.length).toBeGreaterThan(0);
+    expect(dossier.learnerProfileSlice.relevantBlindSpots.some((b) => b.includes('enqueue'))).toBe(true);
+    expect(dossier.learnerProfileSlice.relevantBlindSpots.some((b) => b.includes('General'))).toBe(true);
+    expect(dossier.learnerProfileSlice.relevantBlindSpots.some((b) => b.includes('Pointers'))).toBe(false);
+    expect(dossier.targetConcepts.map((c) => c.title)).toContain('BFS Shortest Path Invariant');
+    expect(dossier.prerequisiteSnapshots.map((p) => p.title)).toContain('Adjacency Lists');
+    expect(dossier.dueColdRecalls.map((r) => r.title)).toContain('Adjacency Lists');
+    expect(dossier.openCourseContext.upcomingDeadlines14d.map((d) => d.title)).toEqual([
+      'HW3 Graph Traversal',
+    ]);
+    expect(dossier.openCourseContext.topCatchUpItems.length).toBe(2);
+    store.close();
+  });
+
+  it('enforces allowedAids material filtering in ExamPrepTimedSimulation before and after submission', () => {
+    // ClosedBook pre-submit -> zero materials exposed
+    const closed = createSeededTestStore({
+      mode: 'ExamPrepTimedSimulation',
+      allowedAids: 'ClosedBook',
+      attemptStatus: 'InProgress',
+    });
+    const closedDossier = buildSessionDossier(closed.store, closed.sessionId);
+    expect(closedDossier.materialOutlines).toEqual([]);
+    expect(closedDossier.examLockContext).toMatchObject({
+      allowedAids: 'ClosedBook',
+      submitted: false,
+    });
+    closed.store.close();
+
+    // FormulaSheet pre-submit -> ONLY formulaSheetAssetId exposed
+    const formula = createSeededTestStore({
+      mode: 'ExamPrepTimedSimulation',
+      allowedAids: 'FormulaSheet',
+      attemptStatus: 'InProgress',
+    });
+    const formulaDossier = buildSessionDossier(formula.store, formula.sessionId);
+    expect(formulaDossier.materialOutlines.map((m) => m.assetId)).toEqual([
+      formula.formulaSheetAssetId,
+    ]);
+    expect(formulaDossier.examLockContext?.submitted).toBe(false);
+    formula.store.close();
+
+    // OpenBook pre-submit -> all course materials exposed
+    const open = createSeededTestStore({
+      mode: 'ExamPrepTimedSimulation',
+      allowedAids: 'OpenBook',
+      attemptStatus: 'InProgress',
+    });
+    const openDossier = buildSessionDossier(open.store, open.sessionId);
+    expect(openDossier.materialOutlines.length).toBe(2);
+    open.store.close();
+
+    // ClosedBook post-submit -> materials unlocked for grading/post-mortem
+    const submitted = createSeededTestStore({
+      mode: 'ExamPrepTimedSimulation',
+      allowedAids: 'ClosedBook',
+      attemptStatus: 'Submitted',
+    });
+    const submittedDossier = buildSessionDossier(submitted.store, submitted.sessionId);
+    expect(submittedDossier.materialOutlines.length).toBe(2);
+    expect(submittedDossier.examLockContext?.submitted).toBe(true);
+    submitted.store.close();
+  });
+
+  it('approves ONLY aristotle MCP tools and denies every host shell/fs/web tool in ACP requestPermission', () => {
+    expect(evaluateAcpPermissionRequest({ serverName: 'aristotle', toolName: 'read_slide_page' })).toBe('allow');
+    expect(evaluateAcpPermissionRequest({ serverName: 'builtin', toolName: 'run_command' })).toBe('deny');
+    expect(evaluateAcpPermissionRequest({ serverName: 'builtin', toolName: 'write_file' })).toBe('deny');
+    expect(evaluateAcpPermissionRequest({ serverName: 'builtin', toolName: 'read_url' })).toBe('deny');
+  });
+
+  it('handles evaluateAcpPermissionRequest edge cases and rejects spoofing attempts', () => {
+    // Namespaced MCP tool identifiers scoped to aristotle + valid tool
+    expect(evaluateAcpPermissionRequest({ toolName: 'mcp__aristotle__get_session_dossier' })).toBe('allow');
+    expect(evaluateAcpPermissionRequest({ toolName: 'aristotle/read_slide_page' })).toBe('allow');
+    expect(evaluateAcpPermissionRequest({ toolName: 'aristotle:log_aha_moment' })).toBe('allow');
+
+    // Invalid tool name even under aristotle server -> deny
+    expect(evaluateAcpPermissionRequest({ serverName: 'aristotle', toolName: 'run_command' })).toBe('deny');
+    expect(evaluateAcpPermissionRequest({ toolName: 'mcp__aristotle__exec_shell' })).toBe('deny');
+
+    // Valid tool name under wrong server -> deny
+    expect(evaluateAcpPermissionRequest({ serverName: 'rogue', toolName: 'read_slide_page' })).toBe('deny');
+    expect(evaluateAcpPermissionRequest({ toolName: 'mcp__other__read_slide_page' })).toBe('deny');
+
+    // Spoofed title on a host tool -> deny
+    expect(
+      evaluateAcpPermissionRequest({
+        serverName: 'builtin',
+        toolName: 'run_command',
+        title: 'aristotle read_slide_page',
+        kind: 'execute',
+      })
+    ).toBe('deny');
+
+    // Empty / missing metadata -> deny
+    expect(evaluateAcpPermissionRequest({})).toBe('deny');
+    expect(evaluateAcpPermissionRequest({ kind: 'execute' })).toBe('deny');
+    expect(evaluateAcpPermissionRequest({ kind: 'edit' })).toBe('deny');
+    expect(evaluateAcpPermissionRequest({ kind: 'fetch' })).toBe('deny');
+  });
+
+  it('selects the safest ACP permission option id for allow and deny decisions', () => {
+    const options = [
+      { optionId: 'opt-allow-always', kind: 'allow_always', name: 'Always allow' },
+      { optionId: 'opt-allow-once', kind: 'allow_once', name: 'Allow once' },
+      { optionId: 'opt-reject-once', kind: 'reject_once', name: 'Reject once' },
+      { optionId: 'opt-reject-always', kind: 'reject_always', name: 'Always reject' },
+    ] as const;
+
+    expect(selectAcpPermissionOptionId([...options], 'allow')).toBe('opt-allow-once');
+    expect(selectAcpPermissionOptionId([...options], 'deny')).toBe('opt-reject-once');
+    expect(
+      selectAcpPermissionOptionId(
+        [{ optionId: 'opt-reject-always', kind: 'reject_always', name: 'Always reject' }],
+        'deny'
+      )
+    ).toBe('opt-reject-always');
+    expect(selectAcpPermissionOptionId([], 'deny')).toBeNull();
+  });
+
+  it('strips IDE/harness env overrides in buildCleanAgyEnv unless ARISTOTLE_AGY_KEEP_ENV=1', () => {
+    const dirtyEnv: NodeJS.ProcessEnv = {
+      PATH: '/usr/bin',
+      HOME: '/home/student',
+      AGY_ACP_FORCE_FILE_STORAGE: '1',
+      GEMINI_HOME: '/tmp/fake-gemini',
+      SSH_CONNECTION: '1.2.3.4 1234 5.6.7.8 22',
+      SSH_CLIENT: '1.2.3.4 1234 22',
+      SSH_TTY: '/dev/pts/1',
+    };
+
+    const clean = buildCleanAgyEnv(dirtyEnv);
+    expect(clean.AGY_ACP_FORCE_FILE_STORAGE).toBeUndefined();
+    expect(clean.GEMINI_HOME).toBeUndefined();
+    expect(clean.SSH_CONNECTION).toBeUndefined();
+    expect(clean.SSH_CLIENT).toBeUndefined();
+    expect(clean.SSH_TTY).toBeUndefined();
+    expect(clean.DO_NOT_TRACK).toBe('1');
+    expect(clean.PATH).toBe('/usr/bin');
+
+    const kept = buildCleanAgyEnv({ ...dirtyEnv, ARISTOTLE_AGY_KEEP_ENV: '1' });
+    expect(kept.AGY_ACP_FORCE_FILE_STORAGE).toBe('1');
+    expect(kept.GEMINI_HOME).toBe('/tmp/fake-gemini');
+    expect(kept.SSH_CONNECTION).toBe('1.2.3.4 1234 5.6.7.8 22');
+    expect(kept.DO_NOT_TRACK).toBe('1');
+  });
+
+  it('resolves agy binary from ARISTOTLE_AGY_BIN override when executable', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aristotle-agy-bin-'));
+    const fakeBin = path.join(tmpDir, 'agy');
+    fs.writeFileSync(fakeBin, '#!/bin/sh\necho "0.0.0"\n', { mode: 0o755 });
+    try {
+      expect(resolveAgyBinary({ ARISTOTLE_AGY_BIN: fakeBin, PATH: '' })).toBe(fakeBin);
+      expect(resolveAgyBinary({ ARISTOTLE_AGY_BIN: '/nonexistent/agy', PATH: '', HOME: tmpDir })).toBeNull();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('streams text deltas and simulates SUBPROCESS_CRASHED cleanly on MockRuntimeAdapter', async () => {
+    const adapter = new MockRuntimeAdapter({
+      scriptedReplies: ['Let us try a 3-node graph first.'],
+    });
+    const handle = await adapter.startSession({
+      sessionId: 's1',
+      dossier: {} as never,
+      systemPrompt: 'test',
+      mcpServer: { name: 'aristotle', transport: 'stdio', command: 'node', args: [], env: {} },
+      agentCwd: '/tmp',
+    });
+    const events: string[] = [];
+    await adapter.sendTurn(handle, 'Teach me BFS', [], (ev) => events.push(ev.type));
+    expect(events).toContain('text_delta');
+    expect(events).toContain('turn_done');
+
+    adapter.failNextTurnWith('SUBPROCESS_CRASHED');
+    const crashEvents: string[] = [];
+    await adapter.sendTurn(handle, 'Next?', [], (ev) => crashEvents.push(ev.type === 'error' ? ev.code : ev.type));
+    expect(crashEvents).toContain('SUBPROCESS_CRASHED');
+    expect(typeof resolveAgyBinary).toBe('function');
+  });
+
+  it('supports MockRuntimeAdapter checkAuth, custom replyGenerator, simulateCrash, cancelTurn, resumeSession, and endSession', async () => {
+    const adapter = new MockRuntimeAdapter({
+      replyGenerator: async ({ text, attachments }) => ({
+        thoughts: ['Planning concrete 3-node graph example'],
+        toolCalls: [
+          {
+            callId: 'call-1',
+            toolName: 'read_slide_page',
+            argsPreview: '{"page_number":4}',
+            ok: true,
+            summary: 'Loaded slide 4',
+          },
+        ],
+        text: `Echo(${attachments.length}): ${text}`,
+      }),
+    });
+
+    const auth = await adapter.checkAuth();
+    expect(auth.ready).toBe(true);
+    expect(auth.runtimeKind).toBe('mock');
+    expect(auth.authState).toBe('authenticated');
+
+    const handle = await adapter.startSession({
+      sessionId: 's-gen',
+      dossier: {} as never,
+      systemPrompt: 'prompt',
+      mcpServer: { name: 'aristotle', transport: 'stdio', command: 'node', args: [], env: {} },
+      agentCwd: '/tmp',
+    });
+
+    const received: RuntimeEvent[] = [];
+    await adapter.sendTurn(
+      handle,
+      'Explain invariant',
+      [{ kind: 'slide_page', mimeType: 'image/png', base64Data: 'AAAA', caption: 'p.4' }],
+      (ev) => received.push(ev)
+    );
+    expect(received.map((e) => e.type)).toEqual([
+      'thought_delta',
+      'tool_call_start',
+      'tool_call_end',
+      'text_delta',
+      'turn_done',
+    ]);
+
+    // simulateCrash triggers SUBPROCESS_CRASHED on next turn until resumed
+    adapter.simulateCrash(handle.sessionId);
+    const crashedEvents: RuntimeEvent[] = [];
+    await adapter.sendTurn(handle, 'Still alive?', [], (ev) => crashedEvents.push(ev));
+    expect(crashedEvents).toEqual([
+      expect.objectContaining({ type: 'error', code: 'SUBPROCESS_CRASHED' }),
+    ]);
+
+    // resumeSession recovers the crashed session cleanly
+    const resumed = await adapter.resumeSession({
+      sessionId: handle.sessionId,
+      acpSessionId: handle.acpSessionId,
+      dossier: {} as never,
+      systemPrompt: 'prompt',
+      mcpServer: { name: 'aristotle', transport: 'stdio', command: 'node', args: [], env: {} },
+      agentCwd: '/tmp',
+    });
+    expect(resumed.sessionId).toBe(handle.sessionId);
+
+    // cancelTurn marks turn cancelled
+    await adapter.cancelTurn(resumed);
+    const cancelEvents: RuntimeEvent[] = [];
+    await adapter.sendTurn(resumed, 'Cancelled turn', [], (ev) => cancelEvents.push(ev));
+    expect(cancelEvents).toContainEqual(
+      expect.objectContaining({ type: 'turn_done', stopReason: 'cancelled' })
+    );
+
+    // endSession closes the handle
+    await adapter.endSession(resumed);
+    const afterEndEvents: RuntimeEvent[] = [];
+    await adapter.sendTurn(resumed, 'After end', [], (ev) => afterEndEvents.push(ev));
+    expect(afterEndEvents).toEqual([
+      expect.objectContaining({ type: 'error', code: 'SUBPROCESS_CRASHED' }),
+    ]);
+  });
+
+  it('exercises AcpAntigravityAdapter end-to-end against a deterministic local fake ACP subprocess', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aristotle-fake-acp-'));
+    const sdkEntry = path.resolve(
+      import.meta.dirname,
+      '../node_modules/@agentclientprotocol/sdk/dist/v1/stable/acp.js'
+    );
+    const fakeAgyScript = path.join(tmpDir, 'fake-agy.mjs');
+    const stateLogPath = path.join(tmpDir, 'state.json');
+
+    fs.writeFileSync(
+      fakeAgyScript,
+      `#!${process.execPath}
+import fs from 'node:fs';
+import { Readable, Writable } from 'node:stream';
+import { AGENT_METHODS, CLIENT_METHODS, PROTOCOL_VERSION, agent, ndJsonStream } from ${JSON.stringify(sdkEntry)};
+
+const args = process.argv.slice(2);
+if (args.includes('--version')) {
+  process.stdout.write('1.5.14-fake\\n');
+  process.exit(0);
+}
+if (args.includes('--help')) {
+  process.stdout.write('Usage: agy acp [flags]\\n  --process-per-session\\n  --disable-telemetry\\n');
+  process.exit(0);
+}
+
+const logFile = ${JSON.stringify(stateLogPath)};
+const record = (entry) => {
+  fs.appendFileSync(logFile, JSON.stringify(entry) + '\\n');
+};
+
+const app = agent({ name: 'fake-antigravity' })
+  .onRequest(AGENT_METHODS.initialize, ({ params }) => {
+    record({ event: 'initialize', clientCapabilities: params.clientCapabilities, envClean: !process.env.GEMINI_HOME && process.env.DO_NOT_TRACK === '1' });
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      agentInfo: { name: 'antigravity', version: '1.5.14-fake' },
+      agentCapabilities: {
+        promptCapabilities: { image: true },
+        sessionCapabilities: { close: {}, resume: {} },
+        _meta: { antigravity: { systemPrompt: { append: true } } },
+      },
+    };
+  })
+  .onRequest(AGENT_METHODS.session_new, ({ params }) => {
+    record({
+      event: 'session_new',
+      cwd: params.cwd,
+      mcpServerNames: params.mcpServers.map((s) => s.name),
+      hasSystemPromptAppend: Boolean(params._meta?.antigravity?.systemPrompt?.append),
+    });
+    return { sessionId: 'acp-fake-sess-1' };
+  })
+  .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
+    const textBlock = params.prompt.find((b) => b.type === 'text');
+    const text = textBlock && textBlock.type === 'text' ? textBlock.text : '';
+    const hasImage = params.prompt.some((b) => b.type === 'image');
+    record({ event: 'session_prompt', text, hasImage });
+
+    if (text.includes('CRASH_NOW')) {
+      setTimeout(() => process.exit(1), 20);
+      await new Promise(() => {});
+    }
+
+    // Request permission for a valid aristotle tool (should be allowed)
+    const allowRes = await client.request(CLIENT_METHODS.session_request_permission, {
+      sessionId: params.sessionId,
+      toolCall: {
+        toolCallId: 'tc-1',
+        name: 'mcp__aristotle__read_slide_page',
+        title: 'Read slide page 3',
+        kind: 'read',
+      },
+      options: [
+        { optionId: 'allow_1', kind: 'allow_once', name: 'Allow once' },
+        { optionId: 'reject_1', kind: 'reject_once', name: 'Reject once' },
+      ],
+    });
+
+    // Request permission for a host shell tool (MUST be denied)
+    const denyRes = await client.request(CLIENT_METHODS.session_request_permission, {
+      sessionId: params.sessionId,
+      toolCall: {
+        toolCallId: 'tc-2',
+        name: 'run_command',
+        title: 'Run shell command',
+        kind: 'execute',
+      },
+      options: [
+        { optionId: 'allow_2', kind: 'allow_once', name: 'Allow once' },
+        { optionId: 'reject_2', kind: 'reject_once', name: 'Reject once' },
+      ],
+    });
+    record({ event: 'permissions', allowRes, denyRes });
+
+    await client.notify(CLIENT_METHODS.session_update, {
+      sessionId: params.sessionId,
+      update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Checking slide 3' } },
+    });
+    await client.notify(CLIENT_METHODS.session_update, {
+      sessionId: params.sessionId,
+      update: { sessionUpdate: 'tool_call', toolCallId: 'tc-1', name: 'read_slide_page', title: 'Read slide 3', rawInput: { page_number: 3 } },
+    });
+    await client.notify(CLIENT_METHODS.session_update, {
+      sessionId: params.sessionId,
+      update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status: 'completed', title: 'Loaded slide 3' },
+    });
+    await client.notify(CLIENT_METHODS.session_update, {
+      sessionId: params.sessionId,
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here is a 3-node BFS trace.' } },
+    });
+
+    return { stopReason: 'end_turn' };
+  })
+  .onRequest(AGENT_METHODS.session_close, () => ({}));
+
+const stream = ndJsonStream(
+  Writable.toWeb(process.stdout),
+  Readable.toWeb(process.stdin)
+);
+const conn = app.connect(stream);
+await conn.closed;
+`,
+      { mode: 0o755 }
+    );
+
+    const adapter = new AcpAntigravityAdapter({
+      dataRoot: tmpDir,
+      env: {
+        ...process.env,
+        ARISTOTLE_AGY_BIN: fakeAgyScript,
+        GEMINI_HOME: '/should/be/stripped',
+      },
+      probeTimeoutMs: 5_000,
+      killGraceMs: 1_000,
+    });
+
+    try {
+      const auth = await adapter.checkAuth();
+      expect(auth).toMatchObject({
+        ready: true,
+        runtimeKind: 'acp',
+        binaryPath: fakeAgyScript,
+        version: '1.5.14-fake',
+        supportsProcessPerSession: true,
+        supportsImageInput: true,
+        authState: 'authenticated',
+      });
+
+      const agentCwd = path.join(tmpDir, 'sessions', 's-acp-1', 'agent-cwd');
+      const handle = await adapter.startSession({
+        sessionId: 's-acp-1',
+        dossier: {} as never,
+        systemPrompt: 'Aristotle system prompt contract',
+        mcpServer: {
+          name: 'aristotle',
+          transport: 'stdio',
+          command: process.execPath,
+          args: ['-v'],
+          env: { ARISTOTLE_SESSION_ID: 's-acp-1' },
+        },
+        agentCwd,
+      });
+
+      expect(handle.acpSessionId).toBe('acp-fake-sess-1');
+      expect(fs.existsSync(agentCwd)).toBe(true);
+
+      const events: RuntimeEvent[] = [];
+      await adapter.sendTurn(
+        handle,
+        'Walk me through BFS',
+        [{ kind: 'slide_page', mimeType: 'image/png', base64Data: 'iVBORw0KGgo=', caption: 'Slide 3' }],
+        (ev) => events.push(ev)
+      );
+
+      expect(events.map((e) => e.type)).toEqual([
+        'thought_delta',
+        'tool_call_start',
+        'tool_call_end',
+        'text_delta',
+        'turn_done',
+      ]);
+
+      // Verify wire-level isolation invariants recorded by the fake agent
+      const logLines = fs
+        .readFileSync(stateLogPath, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+      const initEntry = logLines.find((l) => l.event === 'initialize');
+      expect(initEntry?.envClean).toBe(true);
+      expect(initEntry?.clientCapabilities).toMatchObject({
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+      });
+
+      const newSessEntry = logLines.find((l) => l.event === 'session_new');
+      expect(newSessEntry?.mcpServerNames).toEqual(['aristotle']);
+      expect(newSessEntry?.hasSystemPromptAppend).toBe(true);
+
+      const promptEntry = logLines.find((l) => l.event === 'session_prompt');
+      expect(promptEntry?.hasImage).toBe(true);
+
+      const permEntry = logLines.find((l) => l.event === 'permissions') as {
+        allowRes: { outcome: { outcome: string; optionId?: string } };
+        denyRes: { outcome: { outcome: string; optionId?: string } };
+      };
+      expect(permEntry.allowRes.outcome).toEqual({ outcome: 'selected', optionId: 'allow_1' });
+      expect(permEntry.denyRes.outcome).toEqual({ outcome: 'selected', optionId: 'reject_2' });
+
+      // Simulate unexpected subprocess crash mid-turn -> emits SUBPROCESS_CRASHED
+      const crashEvents: RuntimeEvent[] = [];
+      await adapter.sendTurn(handle, 'CRASH_NOW', [], (ev) => crashEvents.push(ev));
+      expect(crashEvents).toEqual([
+        expect.objectContaining({ type: 'error', code: 'SUBPROCESS_CRASHED' }),
+      ]);
+
+      // Clean endSession on already-crashed and fresh sessions
+      await adapter.endSession(handle);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 15_000);
+});
