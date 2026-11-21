@@ -1,0 +1,26 @@
+{
+  "name": "@aristotle/api-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./services/pdf-service": {
+      "types": "./dist/services/pdf-service.d.ts",
+      "default": "./dist/services/pdf-service.js"
+    },
+    "./services/vault-service": {
+      "types": "./dist/services/vault-service.d.ts",
+      "default": "./dist/services/vault-service.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aristotle/domain-store": "workspace:*",
+    "@aristotle/shared": "workspace:*",
+    "fflate": "^0.8.2"
+  }
+}
