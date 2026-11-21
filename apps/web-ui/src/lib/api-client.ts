@@ -1,0 +1,1074 @@
+import {
+  WsServerFrameSchema,
+  type ActivityType,
+  type AllowedAids,
+  type AssetKind,
+  type AssignmentPlatform,
+  type AssignmentStatus,
+  type CatchUpKind,
+  type CatchUpStatus,
+  type CodeLanguage,
+  type ConceptEdgeDto,
+  type ConceptNodeDto,
+  type CourseArchetype,
+  type CreateSessionRequest,
+  type DblStatus,
+  type ExamFormatTag,
+  type ExamKind,
+  type ExamStatus,
+  type GradingRules,
+  type HintTier,
+  type HydratedSessionDto,
+  type LectureStatus,
+  type MasteryState,
+  type ProposalResolutionAction,
+  type QuartileStatus,
+  type SessionProposalDto,
+  type TextIndexStatus,
+  type TriageTier,
+  type WsClientFrame,
+  type WsServerFrame,
+} from '@aristotle/shared';
+
+// ── Health & Backups ──────────────────────────────────────────────────────────
+
+export interface RuntimeHealthStatus {
+  ready: boolean;
+  runtimeKind?: 'acp' | 'mock' | 'sdk';
+  binaryPath?: string | null;
+  version?: string | null;
+  supportsProcessPerSession?: boolean;
+  supportsImageInput?: boolean;
+  authState: 'authenticated' | 'auth_required' | 'binary_missing' | 'error' | string;
+  remediationHint?: string;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  db: {
+    journalMode: string;
+    walEnabled: boolean;
+  };
+  runtime: RuntimeHealthStatus;
+  tools: {
+    poppler: boolean;
+    bwrap: boolean;
+    javac: boolean;
+  };
+  cache: Record<string, unknown>;
+}
+
+export interface BackupRunResponse {
+  backupPath: string;
+  retainedCount: number;
+  prunedPaths: string[];
+  backups: Array<{
+    filename: string;
+    path: string;
+    byteSize: number;
+    createdAt: string;
+  }>;
+}
+
+// ── Academic Entities ─────────────────────────────────────────────────────────
+
+export interface Quartile {
+  id: string;
+  academicYearId: string;
+  number: number;
+  startDate: string;
+  endDate: string;
+  examStartDate: string;
+  examEndDate: string;
+  resitStartDate: string | null;
+  resitEndDate: string | null;
+  status: QuartileStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateQuartileRequest {
+  academicYearId?: string;
+  academicYearLabel?: string;
+  number: number;
+  startDate: string;
+  endDate: string;
+  examStartDate: string;
+  examEndDate: string;
+  resitStartDate?: string | null;
+  resitEndDate?: string | null;
+  status?: QuartileStatus;
+}
+
+export interface UpdateQuartileRequest {
+  number?: number;
+  startDate?: string;
+  endDate?: string;
+  examStartDate?: string;
+  examEndDate?: string;
+  resitStartDate?: string | null;
+  resitEndDate?: string | null;
+  status?: QuartileStatus;
+}
+
+export interface Course {
+  id: string;
+  quartileId: string;
+  code: string;
+  name: string;
+  ects: number;
+  archetype: CourseArchetype;
+  colorHex: string;
+  targetGrade: number;
+  gradingRules: GradingRules;
+  defaultCodeLanguage: CodeLanguage;
+  notificationsMuted: boolean;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateCourseRequest {
+  quartileId: string;
+  code: string;
+  name: string;
+  ects?: number;
+  archetype: CourseArchetype;
+  colorHex?: string;
+  targetGrade?: number;
+  gradingRules?: GradingRules;
+  defaultCodeLanguage?: CodeLanguage;
+  notificationsMuted?: boolean;
+  archived?: boolean;
+}
+
+export interface UpdateCourseRequest {
+  quartileId?: string;
+  code?: string;
+  name?: string;
+  ects?: number;
+  archetype?: CourseArchetype;
+  colorHex?: string;
+  targetGrade?: number;
+  gradingRules?: GradingRules;
+  defaultCodeLanguage?: CodeLanguage;
+  notificationsMuted?: boolean;
+  archived?: boolean;
+}
+
+export interface GradingEvaluation {
+  componentAverages: Record<string, number>;
+  overallWeightedGrade: number;
+  passed: boolean;
+  violatedFloors: string[];
+  passRiskWarning: string | null;
+}
+
+export interface CoursePassRiskResponse {
+  courseId: string;
+  gradingRules: GradingRules;
+  verifiedExamMasteryPct: number;
+  evaluation: GradingEvaluation;
+}
+
+export interface ConceptGraphResponse {
+  nodes: ConceptNodeDto[];
+  edges: ConceptEdgeDto[];
+}
+
+export interface Lecture {
+  id: string;
+  courseId: string;
+  weekNumber: number;
+  scheduledAt: string | null;
+  title: string;
+  status: LectureStatus;
+  slideStartPage: number | null;
+  slideEndPage: number | null;
+  notes: string;
+  externalUid: string | null;
+  manualOverride: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateLectureRequest {
+  weekNumber: number;
+  title: string;
+  scheduledAt?: string | null;
+  status?: LectureStatus;
+  slideStartPage?: number | null;
+  slideEndPage?: number | null;
+  notes?: string;
+}
+
+export interface UpdateLectureRequest {
+  weekNumber?: number;
+  title?: string;
+  scheduledAt?: string | null;
+  status?: LectureStatus;
+  slideStartPage?: number | null;
+  slideEndPage?: number | null;
+  notes?: string;
+}
+
+export interface Assignment {
+  id: string;
+  courseId: string;
+  title: string;
+  dueAt: string | null;
+  weightPct: number;
+  platform: AssignmentPlatform;
+  status: AssignmentStatus;
+  hintTiers: Record<string, HintTier>;
+  notes: string;
+  externalUid: string | null;
+  manualOverride: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateAssignmentRequest {
+  title: string;
+  dueAt?: string | null;
+  weightPct?: number;
+  platform?: AssignmentPlatform;
+  status?: AssignmentStatus;
+  notes?: string;
+  conceptIds?: string[];
+}
+
+export interface UpdateAssignmentRequest {
+  title?: string;
+  dueAt?: string | null;
+  weightPct?: number;
+  platform?: AssignmentPlatform;
+  status?: AssignmentStatus;
+  notes?: string;
+  conceptIds?: string[];
+}
+
+export interface DblMilestone {
+  id: string;
+  courseId: string;
+  title: string;
+  dueAt: string | null;
+  ownedDeliverables: string[];
+  teamBlockers: string[];
+  status: DblStatus;
+  meetingPrepNotes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateDblMilestoneRequest {
+  title: string;
+  dueAt?: string | null;
+  ownedDeliverables?: string[];
+  teamBlockers?: string[];
+  status?: DblStatus;
+  meetingPrepNotes?: string;
+}
+
+export interface UpdateDblMilestoneRequest {
+  title?: string;
+  dueAt?: string | null;
+  ownedDeliverables?: string[];
+  teamBlockers?: string[];
+  status?: DblStatus;
+  meetingPrepNotes?: string;
+}
+
+export interface ExamBlueprint {
+  sections: Array<Record<string, unknown>>;
+  pointTotal: number;
+  notes: string;
+}
+
+export interface Exam {
+  id: string;
+  courseId: string;
+  kind: ExamKind;
+  title: string;
+  examAt: string;
+  durationMinutes: number;
+  allowedAids: AllowedAids;
+  formatTags: ExamFormatTag[];
+  passThreshold: number | null;
+  rampUpLeadDays: number;
+  formulaSheetAssetId: string | null;
+  blueprint: ExamBlueprint;
+  status: ExamStatus;
+  recordedGrade: number | null;
+  externalUid: string | null;
+  manualOverride: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateExamRequest {
+  kind: ExamKind;
+  title: string;
+  examAt: string;
+  durationMinutes?: number;
+  allowedAids?: AllowedAids;
+  formatTags?: ExamFormatTag[];
+  passThreshold?: number | null;
+  rampUpLeadDays?: number;
+  formulaSheetAssetId?: string | null;
+  blueprint?: ExamBlueprint;
+  status?: ExamStatus;
+  recordedGrade?: number | null;
+  lectureIds?: string[];
+  conceptIds?: string[];
+}
+
+export interface UpdateExamRequest {
+  kind?: ExamKind;
+  title?: string;
+  examAt?: string;
+  durationMinutes?: number;
+  allowedAids?: AllowedAids;
+  formatTags?: ExamFormatTag[];
+  passThreshold?: number | null;
+  rampUpLeadDays?: number;
+  formulaSheetAssetId?: string | null;
+  blueprint?: ExamBlueprint;
+  status?: ExamStatus;
+  recordedGrade?: number | null;
+  lectureIds?: string[];
+  conceptIds?: string[];
+}
+
+export type PassRiskLevel = 'Low' | 'Medium' | 'High';
+
+export interface ExamReadinessBreakdown {
+  overallReadinessPct: number;
+  weightedMasteryPct: number;
+  practiceAccuracyPct: number | null;
+  passRiskLevel: PassRiskLevel;
+  passRiskReason: string;
+  weakConceptCount: number;
+  estimatedHoursTo85: number;
+  summaryText: string;
+}
+
+export interface ExamReadinessResponse extends ExamReadinessBreakdown {
+  examId: string;
+  daysRemaining: number;
+  conceptCount: number;
+}
+
+export interface MaterialOutlineItem {
+  pageNumber: number;
+  title: string;
+  excerpt?: string;
+}
+
+export interface MaterialAsset {
+  id: string;
+  courseId: string;
+  lectureId: string | null;
+  examId: string | null;
+  kind: AssetKind;
+  originalFilename: string;
+  vaultRelPath: string;
+  mimeType: string;
+  byteSize: number;
+  pageCount: number;
+  sha256: string;
+  outline: MaterialOutlineItem[];
+  textIndexStatus: TextIndexStatus;
+  createdAt: string;
+}
+
+export interface UploadAssetsResponse {
+  assets: MaterialAsset[];
+  id?: string;
+  originalFilename?: string;
+  pageCount?: number;
+}
+
+export interface AssetOutlineResponse {
+  assetId: string;
+  filename: string;
+  pageCount: number;
+  textIndexStatus: TextIndexStatus;
+  outline: MaterialOutlineItem[];
+}
+
+// ── Dashboard, Time Logs, Catch-Up ────────────────────────────────────────────
+
+export interface CatchUpItem {
+  id: string;
+  courseId: string;
+  kind: CatchUpKind;
+  refType: string | null;
+  refId: string | null;
+  description: string;
+  triageTier: TriageTier;
+  estMinutes: number;
+  status: CatchUpStatus;
+  scheduledFor: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RankedCatchUpItem extends CatchUpItem {
+  examLinked: boolean;
+  prerequisiteCount: number;
+  examYieldWeight: number;
+}
+
+export interface TodayQueueLecture {
+  id: string;
+  courseId: string;
+  courseCode: string;
+  courseName: string;
+  weekNumber: number;
+  title: string;
+  scheduledAt: string | null;
+  status: LectureStatus;
+}
+
+export interface TodayQueueAssignment {
+  id: string;
+  courseId: string;
+  courseCode: string;
+  title: string;
+  dueAt: string;
+  weightPct: number;
+  platform: AssignmentPlatform;
+  status: AssignmentStatus;
+}
+
+export interface TodayQueueDblMilestone {
+  id: string;
+  courseId: string;
+  courseCode: string;
+  title: string;
+  dueAt: string;
+  status: DblStatus;
+}
+
+export interface TodayQueueExamPrepBlock {
+  examId: string;
+  courseId: string;
+  courseCode: string;
+  title: string;
+  kind: ExamKind;
+  examAt: string;
+  allowedAids: AllowedAids;
+  status: ExamStatus;
+  daysRemaining: number;
+  readiness: ExamReadinessBreakdown;
+}
+
+export interface TodayQueueDueRecall {
+  conceptId: string;
+  courseId: string;
+  courseCode: string;
+  title: string;
+  masteryState: MasteryState;
+  nextReviewAt: string;
+  examYieldWeight: number;
+}
+
+export interface StreakSummary {
+  dayDate: string;
+  activeStudySec: number;
+  winSessionCompleted: boolean;
+  dailyGoalMet: boolean;
+  freezeTokenUsed: boolean;
+  freezeTokensBalance: number;
+  streakCount: number;
+  xpEarned: number;
+  dailyGoalMin: number;
+  totalXp: number;
+}
+
+export interface TodayStudyQueue {
+  generatedAt: string;
+  dayDate: string;
+  todaysLectures: TodayQueueLecture[];
+  urgentAssignments: TodayQueueAssignment[];
+  urgentDblMilestones: TodayQueueDblMilestone[];
+  examPrepBlocks: TodayQueueExamPrepBlock[];
+  dueRecalls: TodayQueueDueRecall[];
+  topCatchUpItem: RankedCatchUpItem | null;
+  weeklyActiveMinutes: number;
+  quartileActiveMinutes: number;
+  streak: StreakSummary;
+}
+
+export interface TimeLogSlice {
+  id: string;
+  sessionId: string | null;
+  courseId: string;
+  activityType: ActivityType;
+  startedAt: string;
+  endedAt: string;
+  activeSec: number;
+  isManual: boolean;
+  note: string;
+  createdAt: string;
+}
+
+export interface TimeLogsResponse {
+  logs: TimeLogSlice[];
+  totalActiveSec: number;
+  trackedActiveSec: number;
+  manualActiveSec: number;
+}
+
+export interface ManualTimeLogRequest {
+  courseId: string;
+  sessionId?: string | null;
+  activityType: ActivityType;
+  startedAt: string;
+  endedAt: string;
+  activeSec: number;
+  note?: string;
+}
+
+export interface CreateCatchUpRequest {
+  courseId: string;
+  kind: CatchUpKind;
+  refType?: string | null;
+  refId?: string | null;
+  description: string;
+  triageTier?: TriageTier;
+  estMinutes?: number;
+  status?: CatchUpStatus;
+  scheduledFor?: string | null;
+}
+
+export interface UpdateCatchUpRequest {
+  description?: string;
+  triageTier?: TriageTier;
+  estMinutes?: number;
+  status?: CatchUpStatus;
+  scheduledFor?: string | null;
+  resolvedAt?: string | null;
+}
+
+export interface CatchUpTriageResponse {
+  items: RankedCatchUpItem[];
+  totalEstMinutes: number;
+  byTier: {
+    Critical: RankedCatchUpItem[];
+    Important: RankedCatchUpItem[];
+    Skippable: RankedCatchUpItem[];
+  };
+}
+
+// ── Sessions ──────────────────────────────────────────────────────────────────
+
+export interface EndSessionRequest {
+  summaryMd?: string;
+  completedConceptIds?: string[];
+  unfinishedItems?: Array<{
+    kind: CatchUpKind;
+    refType?: string | null;
+    refId?: string | null;
+    description: string;
+    triageTier?: TriageTier;
+    estMinutes?: number;
+  }>;
+  nextRecommendedSession?: Record<string, unknown> | null;
+}
+
+export interface ResolveProposalRequest {
+  action: ProposalResolutionAction;
+  editedPayload?: Record<string, unknown>;
+}
+
+export interface ResolveProposalResponse {
+  proposal: SessionProposalDto;
+  committedEntityId: string | null;
+}
+
+// ── HTTP Client Helpers ───────────────────────────────────────────────────────
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: unknown;
+
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+function buildQuery(params: Record<string, string | number | boolean | undefined>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') {
+      sp.set(k, String(v));
+    }
+  }
+  const qs = sp.toString();
+  return qs ? `?${qs}` : '';
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
+  if (!isFormData && init?.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(url, {
+    ...init,
+    headers,
+  });
+
+  if (!response.ok) {
+    let code = `HTTP_${response.status}`;
+    let message = response.statusText || 'Request failed';
+    let details: unknown;
+    try {
+      const payload = (await response.json()) as {
+        error?: string;
+        message?: string;
+        details?: unknown;
+      };
+      if (payload.error) code = payload.error;
+      if (payload.message) message = payload.message;
+      details = payload.details;
+    } catch {
+      // Non-JSON error body
+    }
+    throw new ApiError(response.status, code, message, details);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+export const apiClient = {
+  // Health & Backups
+  getHealth: () => requestJson<HealthResponse>('/api/v1/health'),
+  runBackup: () => requestJson<BackupRunResponse>('/api/v1/backups/run', { method: 'POST' }),
+
+  // Quartiles
+  listQuartiles: (academicYearId?: string) =>
+    requestJson<Quartile[]>(`/api/v1/quartiles${buildQuery({ academicYearId })}`),
+  createQuartile: (input: CreateQuartileRequest) =>
+    requestJson<Quartile>('/api/v1/quartiles', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateQuartile: (id: string, patch: UpdateQuartileRequest) =>
+    requestJson<Quartile>(`/api/v1/quartiles/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  archiveQuartile: (id: string) =>
+    requestJson<Quartile>(`/api/v1/quartiles/${encodeURIComponent(id)}/archive`, {
+      method: 'POST',
+    }),
+
+  // Courses
+  listCourses: (params?: { quartileId?: string; includeArchived?: boolean }) =>
+    requestJson<Course[]>(
+      `/api/v1/courses${buildQuery({
+        quartileId: params?.quartileId,
+        includeArchived: params?.includeArchived,
+      })}`
+    ),
+  createCourse: (input: CreateCourseRequest) =>
+    requestJson<Course>('/api/v1/courses', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  getCourse: (id: string) => requestJson<Course>(`/api/v1/courses/${encodeURIComponent(id)}`),
+  updateCourse: (id: string, patch: UpdateCourseRequest) =>
+    requestJson<Course>(`/api/v1/courses/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteCourse: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/api/v1/courses/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getCoursePassRisk: (id: string) =>
+    requestJson<CoursePassRiskResponse>(`/api/v1/courses/${encodeURIComponent(id)}/pass-risk`),
+  getCourseConcepts: (courseId: string) =>
+    requestJson<ConceptGraphResponse>(`/api/v1/courses/${encodeURIComponent(courseId)}/concepts`),
+
+  // Lectures
+  listLectures: (courseId: string) =>
+    requestJson<Lecture[]>(`/api/v1/courses/${encodeURIComponent(courseId)}/lectures`),
+  createLecture: (courseId: string, input: CreateLectureRequest) =>
+    requestJson<Lecture>(`/api/v1/courses/${encodeURIComponent(courseId)}/lectures`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateLecture: (id: string, patch: UpdateLectureRequest) =>
+    requestJson<Lecture>(`/api/v1/lectures/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteLecture: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/api/v1/lectures/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // Assignments
+  listAssignments: (courseId: string) =>
+    requestJson<Assignment[]>(`/api/v1/courses/${encodeURIComponent(courseId)}/assignments`),
+  createAssignment: (courseId: string, input: CreateAssignmentRequest) =>
+    requestJson<Assignment>(`/api/v1/courses/${encodeURIComponent(courseId)}/assignments`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateAssignment: (id: string, patch: UpdateAssignmentRequest) =>
+    requestJson<Assignment>(`/api/v1/assignments/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteAssignment: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/api/v1/assignments/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // DBL Milestones
+  listDblMilestones: (courseId: string) =>
+    requestJson<DblMilestone[]>(`/api/v1/courses/${encodeURIComponent(courseId)}/dbl-milestones`),
+  createDblMilestone: (courseId: string, input: CreateDblMilestoneRequest) =>
+    requestJson<DblMilestone>(`/api/v1/courses/${encodeURIComponent(courseId)}/dbl-milestones`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateDblMilestone: (id: string, patch: UpdateDblMilestoneRequest) =>
+    requestJson<DblMilestone>(`/api/v1/dbl-milestones/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteDblMilestone: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/api/v1/dbl-milestones/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // Exams
+  listExams: (courseId: string) =>
+    requestJson<Exam[]>(`/api/v1/courses/${encodeURIComponent(courseId)}/exams`),
+  createExam: (courseId: string, input: CreateExamRequest) =>
+    requestJson<Exam>(`/api/v1/courses/${encodeURIComponent(courseId)}/exams`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  getExam: (id: string) => requestJson<Exam>(`/api/v1/exams/${encodeURIComponent(id)}`),
+  updateExam: (id: string, patch: UpdateExamRequest) =>
+    requestJson<Exam>(`/api/v1/exams/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteExam: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/api/v1/exams/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getExamReadiness: (id: string) =>
+    requestJson<ExamReadinessResponse>(`/api/v1/exams/${encodeURIComponent(id)}/readiness`),
+
+  // Assets
+  listAssets: (
+    courseId: string,
+    filters?: { lectureId?: string; examId?: string; kind?: AssetKind }
+  ) =>
+    requestJson<MaterialAsset[]>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/assets${buildQuery({
+        lectureId: filters?.lectureId,
+        examId: filters?.examId,
+        kind: filters?.kind,
+      })}`
+    ),
+  uploadAssets: (
+    courseId: string,
+    files: File[],
+    opts?: { kind?: AssetKind; lectureId?: string; examId?: string }
+  ) => {
+    const form = new FormData();
+    if (opts?.kind) form.append('kind', opts.kind);
+    if (opts?.lectureId) form.append('lectureId', opts.lectureId);
+    if (opts?.examId) form.append('examId', opts.examId);
+    for (const file of files) {
+      form.append('file', file, file.name);
+    }
+    return requestJson<UploadAssetsResponse>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/assets`,
+      {
+        method: 'POST',
+        body: form,
+      }
+    );
+  },
+  getAssetOutline: (id: string) =>
+    requestJson<AssetOutlineResponse>(`/api/v1/assets/${encodeURIComponent(id)}/outline`),
+  getAssetFileUrl: (id: string) => `/api/v1/assets/${encodeURIComponent(id)}/file`,
+  getAssetPageUrl: (
+    id: string,
+    page: number,
+    opts?: { dpi?: number; x?: number; y?: number; w?: number; h?: number }
+  ) =>
+    `/api/v1/assets/${encodeURIComponent(id)}/pages/${page}${buildQuery({
+      dpi: opts?.dpi,
+      x: opts?.x,
+      y: opts?.y,
+      w: opts?.w,
+      h: opts?.h,
+    })}`,
+
+  // Sessions
+  createSession: (input: CreateSessionRequest) =>
+    requestJson<HydratedSessionDto>('/api/v1/sessions', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  listSessions: (courseId?: string) =>
+    requestJson<HydratedSessionDto[]>(`/api/v1/sessions${buildQuery({ courseId })}`),
+  getSession: (id: string) =>
+    requestJson<HydratedSessionDto>(`/api/v1/sessions/${encodeURIComponent(id)}`),
+  pauseSession: (id: string) =>
+    requestJson<HydratedSessionDto>(`/api/v1/sessions/${encodeURIComponent(id)}/pause`, {
+      method: 'POST',
+    }),
+  resumeSession: (id: string) =>
+    requestJson<HydratedSessionDto>(`/api/v1/sessions/${encodeURIComponent(id)}/resume`, {
+      method: 'POST',
+    }),
+  endSession: (id: string, input: EndSessionRequest = {}) =>
+    requestJson<HydratedSessionDto>(`/api/v1/sessions/${encodeURIComponent(id)}/end`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  handoffSessionPart2: (id: string) =>
+    requestJson<HydratedSessionDto>(`/api/v1/sessions/${encodeURIComponent(id)}/handoff-part2`, {
+      method: 'POST',
+    }),
+  resolveProposal: (sessionId: string, proposalId: string, input: ResolveProposalRequest) =>
+    requestJson<ResolveProposalResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/proposals/${encodeURIComponent(proposalId)}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    ),
+
+  // Dashboard, Time Logs, Catch-Up
+  getTodayQueue: (nowIso?: string) =>
+    requestJson<TodayStudyQueue>(`/api/v1/dashboard/today${buildQuery({ nowIso })}`),
+  listTimeLogs: (filters?: {
+    courseId?: string;
+    sessionId?: string;
+    fromIso?: string;
+    toIso?: string;
+  }) =>
+    requestJson<TimeLogsResponse>(
+      `/api/v1/time-logs${buildQuery({
+        courseId: filters?.courseId,
+        sessionId: filters?.sessionId,
+        fromIso: filters?.fromIso,
+        toIso: filters?.toIso,
+      })}`
+    ),
+  addManualTimeLog: (input: ManualTimeLogRequest) =>
+    requestJson<TimeLogSlice>('/api/v1/time-logs/manual', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  listCatchUp: (filters?: {
+    courseId?: string;
+    status?: CatchUpStatus;
+    triageTier?: TriageTier;
+  }) =>
+    requestJson<CatchUpItem[]>(
+      `/api/v1/catchup${buildQuery({
+        courseId: filters?.courseId,
+        status: filters?.status,
+        triageTier: filters?.triageTier,
+      })}`
+    ),
+  createCatchUp: (input: CreateCatchUpRequest) =>
+    requestJson<CatchUpItem>('/api/v1/catchup', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateCatchUp: (id: string, patch: UpdateCatchUpRequest) =>
+    requestJson<CatchUpItem>(`/api/v1/catchup/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  triageCatchUp: (courseId?: string) =>
+    requestJson<CatchUpTriageResponse>('/api/v1/catchup/triage', {
+      method: 'POST',
+      body: JSON.stringify(courseId ? { courseId } : {}),
+    }),
+};
+
+// ── Reusable Typed Session WebSocket Client (auto-reconnect with backoff) ────
+
+export type WsConnectionState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';
+
+export interface SessionWsClientOptions {
+  baseWsUrl?: string;
+  initialBackoffMs?: number;
+  maxBackoffMs?: number;
+}
+
+export class SessionWsClient {
+  private readonly sessionId: string;
+  private readonly baseWsUrl?: string;
+  private readonly initialBackoffMs: number;
+  private readonly maxBackoffMs: number;
+
+  private ws: WebSocket | null = null;
+  private state: WsConnectionState = 'idle';
+  private closedManually = false;
+  private reconnectAttempt = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private outboundQueue: WsClientFrame[] = [];
+
+  private readonly frameListeners = new Set<(frame: WsServerFrame) => void>();
+  private readonly stateListeners = new Set<(state: WsConnectionState) => void>();
+
+  constructor(sessionId: string, options: SessionWsClientOptions = {}) {
+    this.sessionId = sessionId;
+    this.baseWsUrl = options.baseWsUrl;
+    this.initialBackoffMs = options.initialBackoffMs ?? 500;
+    this.maxBackoffMs = options.maxBackoffMs ?? 15_000;
+  }
+
+  getConnectionState(): WsConnectionState {
+    return this.state;
+  }
+
+  connect(): void {
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    this.closedManually = false;
+    this.openSocket();
+  }
+
+  close(): void {
+    this.closedManually = true;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      this.ws.close(1000, 'Client closed');
+      this.ws = null;
+    }
+    this.setState('closed');
+  }
+
+  send(frame: WsClientFrame): boolean {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(frame));
+      return true;
+    }
+    this.outboundQueue.push(frame);
+    return false;
+  }
+
+  subscribe(listener: (frame: WsServerFrame) => void): () => void {
+    this.frameListeners.add(listener);
+    return () => {
+      this.frameListeners.delete(listener);
+    };
+  }
+
+  subscribeState(listener: (state: WsConnectionState) => void): () => void {
+    this.stateListeners.add(listener);
+    listener(this.state);
+    return () => {
+      this.stateListeners.delete(listener);
+    };
+  }
+
+  private buildUrl(): string {
+    const path = `/ws/sessions/${encodeURIComponent(this.sessionId)}`;
+    if (this.baseWsUrl) {
+      return `${this.baseWsUrl.replace(/\/$/, '')}${path}`;
+    }
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${protocol}//${window.location.host}${path}`;
+  }
+
+  private setState(next: WsConnectionState): void {
+    if (this.state === next) return;
+    this.state = next;
+    for (const listener of this.stateListeners) {
+      listener(next);
+    }
+  }
+
+  private openSocket(): void {
+    this.setState(this.reconnectAttempt > 0 ? 'reconnecting' : 'connecting');
+    const ws = new WebSocket(this.buildUrl());
+    this.ws = ws;
+
+    ws.addEventListener('open', () => {
+      this.reconnectAttempt = 0;
+      this.setState('open');
+      while (this.outboundQueue.length > 0 && ws.readyState === WebSocket.OPEN) {
+        const queued = this.outboundQueue.shift();
+        if (queued) {
+          ws.send(JSON.stringify(queued));
+        }
+      }
+    });
+
+    ws.addEventListener('message', (event) => {
+      if (typeof event.data !== 'string') return;
+      let json: unknown;
+      try {
+        json = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      const parsed = WsServerFrameSchema.safeParse(json);
+      if (!parsed.success) return;
+      for (const listener of this.frameListeners) {
+        listener(parsed.data);
+      }
+    });
+
+    ws.addEventListener('close', (event) => {
+      this.ws = null;
+      if (this.closedManually || event.code === 4404) {
+        this.setState('closed');
+        return;
+      }
+      this.scheduleReconnect();
+    });
+
+    ws.addEventListener('error', () => {
+      // Browser fires close right after error; close handler schedules reconnect.
+    });
+  }
+
+  private scheduleReconnect(): void {
+    this.setState('reconnecting');
+    const exponential = this.initialBackoffMs * Math.pow(2, this.reconnectAttempt);
+    const delay = Math.min(this.maxBackoffMs, exponential);
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.closedManually) {
+        this.openSocket();
+      }
+    }, delay);
+  }
+}
