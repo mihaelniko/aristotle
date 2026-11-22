@@ -166,6 +166,153 @@ describe('HTTPS & SSRF URL Validation (Task 4.1)', () => {
     expect(resolvedAddr).toBe('131.155.2.7');
     expect(resolvedFam).toBe(4);
     expect(dnsLookup).toHaveBeenCalledTimes(1);
+    expect(capturedOptions!.agent).toBe(false);
+  });
+
+  it('enforces DNS timeout, destroys redirect/error streams, enforces body size cap, and handles premature close and stalled body timeout on the production node:https path', async () => {
+    // 1. Stalled DNS lookup respects overall timeoutMs
+    await expect(
+      fetchIcsFeed(
+        { url: 'https://slow-dns.tue.nl/feed.ics', timeoutMs: 40 },
+        {
+          dnsLookup: () => new Promise(() => {}),
+          httpsRequestImpl: vi.fn() as unknown as typeof https.request,
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ERR_ICS_TIMEOUT' });
+
+    const makeMockHttps = (
+      handler: (
+        res: EventEmitter & {
+          statusCode: number;
+          headers: Record<string, string>;
+          complete: boolean;
+          destroy: ReturnType<typeof vi.fn>;
+        },
+        req: EventEmitter & { end: () => void; destroy: ReturnType<typeof vi.fn> }
+      ) => void
+    ) =>
+      ((_opts: Record<string, unknown>, onResponse: (res: unknown) => void) => {
+        const req = new EventEmitter() as EventEmitter & {
+          end: () => void;
+          destroy: ReturnType<typeof vi.fn>;
+        };
+        req.destroy = vi.fn();
+        req.end = () => {
+          const res = new EventEmitter() as EventEmitter & {
+            statusCode: number;
+            headers: Record<string, string>;
+            complete: boolean;
+            destroy: ReturnType<typeof vi.fn>;
+          };
+          res.statusCode = 200;
+          res.headers = {};
+          res.complete = false;
+          res.destroy = vi.fn();
+          handler(res, req);
+          onResponse(res);
+        };
+        return req;
+      }) as unknown as typeof https.request;
+
+    const publicDns = async () => [{ address: '131.155.2.7', family: 4 }];
+
+    // 2. Non-2xx response destroys both res and req instead of draining body
+    let errorResDestroy: ReturnType<typeof vi.fn> | null = null;
+    let errorReqDestroy: ReturnType<typeof vi.fn> | null = null;
+    await expect(
+      fetchIcsFeed(
+        { url: 'https://canvas.tue.nl/feeds/err.ics' },
+        {
+          dnsLookup: publicDns,
+          httpsRequestImpl: makeMockHttps((res, req) => {
+            res.statusCode = 500;
+            errorResDestroy = res.destroy;
+            errorReqDestroy = req.destroy;
+          }),
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ERR_ICS_FETCH_FAILED' });
+    expect(errorResDestroy).toHaveBeenCalled();
+    expect(errorReqDestroy).toHaveBeenCalled();
+
+    // 3. Redirect destroys hop stream and rejects unsafe redirect target
+    let redirectResDestroy: ReturnType<typeof vi.fn> | null = null;
+    await expect(
+      fetchIcsFeed(
+        { url: 'https://canvas.tue.nl/feeds/redir.ics' },
+        {
+          dnsLookup: publicDns,
+          httpsRequestImpl: makeMockHttps((res) => {
+            res.statusCode = 302;
+            res.headers = { location: 'https://127.0.0.1/internal.ics' };
+            redirectResDestroy = res.destroy;
+          }),
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ERR_ICS_SSRF_BLOCKED' });
+    expect(redirectResDestroy).toHaveBeenCalled();
+
+    // 4. Oversized streaming body on node:https destroys stream and throws ERR_ICS_TOO_LARGE
+    await expect(
+      fetchIcsFeed(
+        { url: 'https://canvas.tue.nl/feeds/huge.ics', maxBytes: 128 },
+        {
+          dnsLookup: publicDns,
+          httpsRequestImpl: makeMockHttps((res) => {
+            queueMicrotask(() => {
+              res.emit('data', Buffer.alloc(256, 0x41));
+            });
+          }),
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ERR_ICS_TOO_LARGE' });
+
+    // 5. Premature close before end rejects immediately with ERR_ICS_FETCH_FAILED
+    await expect(
+      fetchIcsFeed(
+        { url: 'https://canvas.tue.nl/feeds/truncated.ics', timeoutMs: 2000 },
+        {
+          dnsLookup: publicDns,
+          httpsRequestImpl: makeMockHttps((res) => {
+            queueMicrotask(() => {
+              res.emit('data', Buffer.from('BEGIN:VCALENDAR\r\n'));
+              res.complete = false;
+              res.emit('close');
+            });
+          }),
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ERR_ICS_FETCH_FAILED' });
+
+    // 6. Stalled body on node:https destroys activeRes & req on timeoutMs
+    let stalledResDestroy: ReturnType<typeof vi.fn> | null = null;
+    await expect(
+      fetchIcsFeed(
+        { url: 'https://canvas.tue.nl/feeds/stalled.ics', timeoutMs: 40 },
+        {
+          dnsLookup: publicDns,
+          httpsRequestImpl: makeMockHttps((res) => {
+            stalledResDestroy = res.destroy;
+            queueMicrotask(() => {
+              res.emit('data', Buffer.from('BEGIN:VCALENDAR\r\n'));
+            });
+          }),
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ERR_ICS_TIMEOUT' });
+    expect(stalledResDestroy).toHaveBeenCalled();
+
+    // 7. UTF-8 BOM-prefixed .ics feeds parse cleanly
+    const bomIcs = `\uFEFFBEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:bom-1\r\nDTSTART:20261116T225900Z\r\nDTEND:20261116T225900Z\r\nSUMMARY:BOM HW [2IT60]\r\nEND:VEVENT\r\nEND:VCALENDAR`;
+    const parsedBom = parseIcsFeed(bomIcs, {
+      kind: 'CanvasCalendar',
+      windowStart: WINDOW_START,
+      windowEnd: WINDOW_END,
+      courses: COURSES,
+    });
+    expect(parsedBom.events).toHaveLength(1);
+    expect(parsedBom.events[0]?.externalUid).toBe('bom-1');
   });
 
   it('blocks DNS private resolution, unsafe/downgraded redirects, redirect loops, oversized responses, and header/body timeouts while supporting 304 ETag', async () => {

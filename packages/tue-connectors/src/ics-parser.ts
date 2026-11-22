@@ -459,6 +459,8 @@ async function readResponseTextWithCapAndDeadline(
       onAbortRef = handler;
       signal.addEventListener('abort', handler, { once: true });
     });
+    // Prevent unhandled rejection if timer fires during an awaited reader.cancel()
+    void abortPromise.catch(() => {});
 
     try {
       while (true) {
@@ -570,6 +572,7 @@ function executePinnedHttpsGet(params: {
     }
 
     let settled = false;
+    let activeRes: { destroy: () => void } | null = null;
     const finishError = (err: IcsConnectorError): void => {
       if (settled) return;
       settled = true;
@@ -590,6 +593,7 @@ function executePinnedHttpsGet(params: {
         port: 443,
         path: `${validated.url.pathname}${validated.url.search}`,
         method: 'GET',
+        agent: false,
         headers: {
           ...headers,
           Host: validated.url.host,
@@ -618,6 +622,7 @@ function executePinnedHttpsGet(params: {
         },
       },
       (res) => {
+        activeRes = res;
         const status = res.statusCode ?? 0;
         const rawLocation = res.headers.location;
         const location = Array.isArray(rawLocation) ? (rawLocation[0] ?? null) : (rawLocation ?? null);
@@ -625,13 +630,15 @@ function executePinnedHttpsGet(params: {
         const etag = Array.isArray(rawEtag) ? (rawEtag[0] ?? null) : (rawEtag ?? null);
 
         if (REDIRECT_STATUS_CODES.has(status) || status === 304) {
-          res.resume();
+          res.destroy();
+          req.destroy();
           finishOk({ status, location, etag, text: '', byteLength: 0 });
           return;
         }
 
         if (status < 200 || status >= 300) {
-          res.resume();
+          res.destroy();
+          req.destroy();
           finishError(
             new IcsConnectorError('ERR_ICS_FETCH_FAILED', `ICS feed responded with HTTP ${status}.`)
           );
@@ -659,6 +666,7 @@ function executePinnedHttpsGet(params: {
         let totalBytes = 0;
 
         res.on('data', (chunk: Buffer | string) => {
+          if (settled) return;
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           totalBytes += buf.byteLength;
           if (totalBytes > maxBytes) {
@@ -691,9 +699,30 @@ function executePinnedHttpsGet(params: {
             status,
             location,
             etag,
-            text: merged.toString('utf8'),
+            text: new TextDecoder('utf-8').decode(merged),
             byteLength: totalBytes,
           });
+        });
+
+        res.on('close', () => {
+          if (settled) return;
+          if (signal.aborted) {
+            finishError(
+              new IcsConnectorError(
+                'ERR_ICS_TIMEOUT',
+                `Fetching ICS feed timed out after ${timeoutMs}ms.`
+              )
+            );
+            return;
+          }
+          if (!res.complete) {
+            finishError(
+              new IcsConnectorError(
+                'ERR_ICS_FETCH_FAILED',
+                'ICS response stream closed prematurely before completion.'
+              )
+            );
+          }
         });
 
         res.on('error', (err) => {
@@ -717,6 +746,7 @@ function executePinnedHttpsGet(params: {
     );
 
     const onAbort = (): void => {
+      activeRes?.destroy();
       req.destroy();
       finishError(
         new IcsConnectorError(
@@ -780,15 +810,50 @@ export async function fetchIcsFeed(
       const literalIpVersion = net.isIP(currentValidated.hostname);
       if (literalIpVersion === 0) {
         let resolved: Array<{ address: string; family: number }>;
+        let onDnsAbort: (() => void) | null = null;
         try {
-          resolved = await dnsLookup(currentValidated.hostname);
+          const dnsPromise = dnsLookup(currentValidated.hostname);
+          void dnsPromise.catch(() => {});
+          const dnsAbortPromise = new Promise<never>((_, reject) => {
+            if (controller.signal.aborted) {
+              reject(
+                new IcsConnectorError(
+                  'ERR_ICS_TIMEOUT',
+                  `Fetching ICS feed timed out after ${timeoutMs}ms.`
+                )
+              );
+              return;
+            }
+            onDnsAbort = () => {
+              reject(
+                new IcsConnectorError(
+                  'ERR_ICS_TIMEOUT',
+                  `Fetching ICS feed timed out after ${timeoutMs}ms.`
+                )
+              );
+            };
+            controller.signal.addEventListener('abort', onDnsAbort, { once: true });
+          });
+          void dnsAbortPromise.catch(() => {});
+          resolved = await Promise.race([dnsPromise, dnsAbortPromise]);
         } catch (err) {
+          if (err instanceof IcsConnectorError) throw err;
+          if (controller.signal.aborted) {
+            throw new IcsConnectorError(
+              'ERR_ICS_TIMEOUT',
+              `Fetching ICS feed timed out after ${timeoutMs}ms.`
+            );
+          }
           throw new IcsConnectorError(
             'ERR_ICS_FETCH_FAILED',
             `DNS lookup failed for '${currentValidated.hostname}': ${
               err instanceof Error ? err.message : String(err)
             }`
           );
+        } finally {
+          if (onDnsAbort) {
+            controller.signal.removeEventListener('abort', onDnsAbort);
+          }
         }
 
         if (!resolved || resolved.length === 0) {
@@ -1194,9 +1259,14 @@ function computeEventContentHash(payload: Record<string, unknown>): string {
   return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
+function stripUtf8Bom(raw: string): string {
+  return raw.startsWith('\uFEFF') ? raw.slice(1) : raw;
+}
+
 function assertValidIcsContainer(icsText: string): void {
-  const hasBegin = /(?:^|\r?\n)BEGIN:VCALENDAR(?:\r?\n|$)/i.test(icsText);
-  const hasEnd = /(?:^|\r?\n)END:VCALENDAR(?:\r?\n|$)/i.test(icsText);
+  const cleaned = stripUtf8Bom(icsText);
+  const hasBegin = /(?:^|\r?\n)BEGIN:VCALENDAR(?:\r?\n|$)/i.test(cleaned);
+  const hasEnd = /(?:^|\r?\n)END:VCALENDAR(?:\r?\n|$)/i.test(cleaned);
   if (!hasBegin || !hasEnd) {
     throw new IcsConnectorError(
       'ERR_ICS_PARSE_FAILED',
@@ -1206,7 +1276,8 @@ function assertValidIcsContainer(icsText: string): void {
 }
 
 export function parseIcsFeed(icsText: string, options: ParseIcsFeedOptions): ParseIcsFeedResult {
-  assertValidIcsContainer(icsText);
+  const normalizedIcsText = stripUtf8Bom(icsText);
+  assertValidIcsContainer(normalizedIcsText);
 
   const from = new Date(options.windowStart);
   const regularTo = new Date(options.windowEnd);
@@ -1233,7 +1304,7 @@ export function parseIcsFeed(icsText: string, options: ParseIcsFeedOptions): Par
 
   let parsedCalendar: ReturnType<typeof icalSync.parseICS>;
   try {
-    parsedCalendar = icalSync.parseICS(icsText);
+    parsedCalendar = icalSync.parseICS(normalizedIcsText);
   } catch (err) {
     throw new IcsConnectorError(
       'ERR_ICS_PARSE_FAILED',
