@@ -2,6 +2,7 @@ import path from 'node:path';
 import { buildApiServer } from './app.js';
 
 const DAILY_BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const NOTIFIER_INTERVAL_MS = 15 * 60 * 1000;
 
 async function main(): Promise<void> {
   const dataRoot = path.resolve(process.env.ARISTOTLE_DATA_ROOT ?? path.join(process.cwd(), 'data'));
@@ -15,6 +16,10 @@ async function main(): Promise<void> {
     port: Number.isFinite(port) ? port : 4317,
     enableTestHooks,
     logger: true,
+    notifier: {
+      enabled: true,
+      intervalMs: NOTIFIER_INTERVAL_MS,
+    },
   });
 
   const address = await app.listen({

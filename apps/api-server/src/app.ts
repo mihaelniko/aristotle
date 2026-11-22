@@ -20,6 +20,10 @@ import { registerInternalRoutes } from './routes/internal.js';
 import { registerLearnerAndAhaRoutes } from './routes/learner-and-aha.js';
 import { registerSessionRoutes } from './routes/sessions.js';
 import { registerWhiteboardRoutes } from './routes/whiteboard.js';
+import {
+  NotifierService,
+  type NotificationRunner,
+} from './services/notifier-service.js';
 import { PdfService } from './services/pdf-service.js';
 import { MAX_VAULT_FILE_BYTES, VaultService } from './services/vault-service.js';
 import { SessionOrchestrator } from './session-orchestrator.js';
@@ -28,6 +32,7 @@ declare module 'fastify' {
   interface FastifyInstance {
     aristotleStore: DomainStore;
     aristotleOrchestrator: SessionOrchestrator;
+    aristotleNotifier: NotifierService;
   }
 }
 
@@ -39,6 +44,11 @@ export interface ApiServerConfig {
   port?: number;
   enableTestHooks?: boolean;
   logger?: boolean;
+  notifier?: {
+    enabled?: boolean;
+    intervalMs?: number;
+    runner?: NotificationRunner;
+  };
 }
 
 function isLoopbackOrigin(origin: string | undefined): boolean {
@@ -107,8 +117,19 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
     getApiBaseUrl,
   });
 
+  const notifier = new NotifierService({
+    store,
+    enabled: config.notifier?.enabled ?? false,
+    intervalMs: config.notifier?.intervalMs,
+    runner: config.notifier?.runner,
+  });
+  if (config.notifier?.enabled) {
+    notifier.start();
+  }
+
   app.decorate('aristotleStore', store);
   app.decorate('aristotleOrchestrator', orchestrator);
+  app.decorate('aristotleNotifier', notifier);
 
   app.setErrorHandler((err, _request, reply) => {
     const mapped = mapErrorToHttp(err);
@@ -173,6 +194,7 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
 
   await registerAnalyticsRoutes(app, {
     store,
+    notifier,
     enableTestHooks,
   });
 
@@ -193,6 +215,7 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
   });
 
   app.addHook('onClose', async () => {
+    notifier.stop();
     await orchestrator.closeAll();
     store.close();
   });

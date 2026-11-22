@@ -15,13 +15,24 @@ import {
 } from '@aristotle/domain-store';
 import type { AllowedAids, ExamKind, MasteryState } from '@aristotle/shared';
 import { parseBody, parseQuery } from '../http-utils.js';
+import { NotifierService } from '../services/notifier-service.js';
 
 export interface AnalyticsRouteDeps {
   store: DomainStore;
+  notifier?: NotifierService;
   enableTestHooks?: boolean;
 }
 
 const OverviewQuerySchema = z.object({
+  nowIso: z.string().min(10).optional(),
+});
+
+const SnoozeBodySchema = z.object({
+  minutes: z.number().int().min(5).max(1440),
+  nowIso: z.string().min(10).optional(),
+});
+
+const RunCheckBodySchema = z.object({
   nowIso: z.string().min(10).optional(),
 });
 
@@ -584,4 +595,42 @@ export async function registerAnalyticsRoutes(
       return { ok: true, seededRow };
     });
   }
+
+  // ── Anti-Grind Gamification & Weekly Quests ───────────────────────────────
+  app.get('/api/v1/gamification', async (request) => {
+    const query = parseQuery(OverviewQuerySchema, request.query);
+    return deps.store.gamification.getGamificationSummary(query.nowIso);
+  });
+
+  // ── Proactive Fedora Desktop Notifications ────────────────────────────────
+  const activeNotifier =
+    deps.notifier ??
+    new NotifierService({
+      store: deps.store,
+      enabled: false,
+    });
+
+  const parseOptionalDate = (iso?: string): Date => {
+    if (!iso) return new Date();
+    const ms = Date.parse(iso);
+    return Number.isNaN(ms) ? new Date() : new Date(ms);
+  };
+
+  app.get('/api/v1/notifications/status', async (request) => {
+    const query = parseQuery(OverviewQuerySchema, request.query);
+    return activeNotifier.getStatus(parseOptionalDate(query.nowIso));
+  });
+
+  app.post('/api/v1/notifications/snooze', async (request) => {
+    const body = parseBody(SnoozeBodySchema, request.body ?? {});
+    const nowDate = parseOptionalDate(body.nowIso);
+    activeNotifier.snooze(body.minutes, nowDate);
+    return activeNotifier.getStatus(nowDate);
+  });
+
+  app.post('/api/v1/notifications/run-check', async (request) => {
+    const body = parseBody(RunCheckBodySchema, request.body ?? {});
+    const nowDate = parseOptionalDate(body.nowIso);
+    return activeNotifier.runCheck(nowDate);
+  });
 }

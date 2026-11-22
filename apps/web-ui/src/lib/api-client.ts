@@ -22,6 +22,7 @@ import {
   type ExamFormatTag,
   type ExamKind,
   type ExamStatus,
+  type GamificationEventKind,
   type GradingRules,
   type HintTier,
   type HydratedSessionDto,
@@ -34,6 +35,7 @@ import {
   type SyntheticExamDifficulty,
   type TextIndexStatus,
   type TriageTier,
+  type WeeklyQuestMetricKind,
   type WsClientFrame,
   type WsServerFrame,
 } from '@aristotle/shared';
@@ -865,6 +867,86 @@ export interface AnalyticsOverviewResponse {
   recommendedWinTarget: RecommendedWinTarget | null;
 }
 
+export interface GamificationEventDto {
+  id: string;
+  kind: GamificationEventKind;
+  refId: string;
+  xpDelta: number;
+  createdAt: string;
+}
+
+export interface WeeklyQuestDto {
+  id: string;
+  isoWeek: string;
+  title: string;
+  metricKind: WeeklyQuestMetricKind;
+  targetCount: number;
+  currentCount: number;
+  rewardXp: number;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+export type CourseMilestoneTier = 'Started' | 'Quarter' | 'Halfway' | 'ExamReady';
+
+export interface CourseMilestoneProgressDto {
+  courseId: string;
+  courseCode: string;
+  courseName: string;
+  totalConcepts: number;
+  solidConcepts: number;
+  examReadyConcepts: number;
+  masteryPct: number;
+  milestoneReached: CourseMilestoneTier;
+}
+
+export interface GamificationSummaryResponse {
+  totalXp: number;
+  level: number;
+  currentLevelXp: number;
+  nextLevelXp: number;
+  levelProgressPct: number;
+  rankTitle: string;
+  isoWeek: string;
+  weeklyQuests: WeeklyQuestDto[];
+  courseMilestones: CourseMilestoneProgressDto[];
+  recentEvents: GamificationEventDto[];
+  antiGrindNote: string;
+}
+
+export interface NotificationLogEntryDto {
+  id: string;
+  dedupeKey: string;
+  title: string;
+  body: string;
+  sentAt: string;
+}
+
+export interface NotificationStatusResponse {
+  enabled: boolean;
+  running: boolean;
+  inQuietHours: boolean;
+  snoozedUntil: string | null;
+  recentNotifications: NotificationLogEntryDto[];
+}
+
+export interface NotifierCheckResultResponse {
+  checkedAt: string;
+  skippedReason: 'disabled' | 'snoozed' | 'quiet_hours' | null;
+  sent: Array<{
+    dedupeKey: string;
+    kind: string;
+    title: string;
+    body: string;
+  }>;
+  suppressed: Array<{
+    dedupeKey: string;
+    kind: string;
+    reason: 'deduped' | 'delivery_failed';
+    error?: string;
+  }>;
+}
+
 export interface TodayStudyQueue {
   generatedAt: string;
   dayDate: string;
@@ -1671,6 +1753,24 @@ export const apiClient = {
     requestJson<AnalyticsOverviewResponse>(
       `/api/v1/analytics/overview${buildQuery({ nowIso })}`
     ),
+  getGamification: (nowIso?: string) =>
+    requestJson<GamificationSummaryResponse>(
+      `/api/v1/gamification${buildQuery({ nowIso })}`
+    ),
+  getNotificationStatus: (nowIso?: string) =>
+    requestJson<NotificationStatusResponse>(
+      `/api/v1/notifications/status${buildQuery({ nowIso })}`
+    ),
+  snoozeNotifications: (minutes: number) =>
+    requestJson<NotificationStatusResponse>('/api/v1/notifications/snooze', {
+      method: 'POST',
+      body: JSON.stringify({ minutes }),
+    }),
+  runNotificationCheck: (nowIso?: string) =>
+    requestJson<NotifierCheckResultResponse>('/api/v1/notifications/run-check', {
+      method: 'POST',
+      body: JSON.stringify(nowIso ? { nowIso } : {}),
+    }),
 
   // Personal Learner Model & Aha! Journal
   getLearnerProfile: () => requestJson<LearnerProfile>('/api/v1/learner-profile'),

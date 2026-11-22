@@ -18,7 +18,7 @@ test('Phase 1 end-to-end 6-stage flow, reload hydration, ACP crash recovery, and
   await page.getByLabel(/Course Name/i).fill('Logic & Set Theory');
   await page.getByRole('button', { name: /Create Course/i }).click();
 
-  await page.getByText('2IT60').click();
+  await page.getByRole('link', { name: /2IT60/i }).click();
   await page.setInputFiles('input[type="file"]', 'tests/e2e/fixtures/sample-lecture.pdf');
   await expect(page.getByText('sample-lecture.pdf')).toBeVisible();
 

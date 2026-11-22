@@ -63,15 +63,20 @@ async function main(): Promise<void> {
   });
   appRef = app;
 
-  // Test-only helper for Phase 2 E2E: seed a lecture concept and optionally verify it to Solid
+  // Test-only helper for Phase 2 & 3 E2E: seed a lecture concept and optionally verify it to Solid
   app.post<{ Params: { lectureId: string } }>(
     '/api/v1/__test/lectures/:lectureId/seed-concept',
     async (request, reply) => {
       const body = (request.body ?? {}) as {
         title?: string;
         summary?: string;
+        sourceAssetId?: string | null;
+        sourcePageStart?: number | null;
+        sourcePageEnd?: number | null;
+        examYieldWeight?: number;
         sessionId?: string;
         promoteToSolid?: boolean;
+        nextReviewAt?: string | null;
       };
       const [created] = app.aristotleStore.concepts.upsertLectureConcepts(
         request.params.lectureId,
@@ -79,6 +84,10 @@ async function main(): Promise<void> {
           {
             title: body.title ?? 'Structural Induction',
             summary: body.summary ?? 'Proving properties over recursively defined structures.',
+            sourceAssetId: body.sourceAssetId ?? null,
+            sourcePageStart: body.sourcePageStart ?? null,
+            sourcePageEnd: body.sourcePageEnd ?? null,
+            examYieldWeight: body.examYieldWeight,
           },
         ]
       );
@@ -100,6 +109,16 @@ async function main(): Promise<void> {
           return reply.code(400).send({ error: check.code, message: check.reason });
         }
         concept = check.concept;
+      }
+
+      if (body.nextReviewAt !== undefined) {
+        app.aristotleStore.db.raw
+          .prepare('UPDATE concept_nodes SET next_review_at = ? WHERE id = ?')
+          .run(body.nextReviewAt, concept.id);
+        const refreshed = app.aristotleStore.concepts.getConcept(concept.id);
+        if (refreshed) {
+          concept = refreshed;
+        }
       }
 
       return reply.code(201).send(concept);

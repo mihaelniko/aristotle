@@ -24,12 +24,14 @@ import {
 import { CatchUpTriageModal } from '../components/dashboard/CatchUpTriageModal.js';
 import { ExamReadinessCard } from '../components/dashboard/ExamReadinessCard.js';
 import { StreakFreezeWidget } from '../components/dashboard/StreakFreezeWidget.js';
+import { WeeklyQuestsCard } from '../components/dashboard/WeeklyQuestsCard.js';
 import {
   apiClient,
   type AnalyticsOverviewResponse,
   type Course,
   type CreateCourseRequest,
   type CreateQuartileRequest,
+  type GamificationSummaryResponse,
   type Quartile,
   type RecommendedWinTarget,
   type StreakSummary,
@@ -117,6 +119,10 @@ export interface DashboardQueueInput {
 export interface DashboardPageProps {
   queue?: DashboardQueueInput;
   analytics?: AnalyticsOverviewResponse;
+  gamification?: GamificationSummaryResponse;
+  gamificationLoading?: boolean;
+  gamificationError?: string | null;
+  onRetryGamification?: () => void;
   onLaunchSession?: (intent: DashboardLaunchIntent) => void;
   onUpdateCatchUpItem?: (id: string, patch: UpdateCatchUpRequest) => Promise<void>;
   quartiles?: Quartile[];
@@ -154,6 +160,10 @@ const MASTERY_COLOR: Record<MasteryState, string> = {
 function DashboardView({
   queue,
   analytics,
+  gamification,
+  gamificationLoading = false,
+  gamificationError = null,
+  onRetryGamification,
   onLaunchSession,
   onUpdateCatchUpItem,
   quartiles = [],
@@ -467,6 +477,16 @@ function DashboardView({
             />
           </div>
         </section>
+      )}
+
+      {/* Anti-Grind Weekly Quests & Mastery XP Card */}
+      {(gamification || gamificationLoading || gamificationError) && (
+        <WeeklyQuestsCard
+          gamification={gamification}
+          isLoading={gamificationLoading}
+          errorMessage={gamificationError}
+          onRetry={onRetryGamification}
+        />
       )}
 
       {/* Single Top Catch-Up Item Card (Zero-Guilt Cap: strictly 1 item shown on Dashboard) */}
@@ -919,6 +939,12 @@ function LiveDashboardPage(props: DashboardPageProps) {
     enabled: props.analytics === undefined,
   });
 
+  const gamificationQuery = useQuery({
+    queryKey: ['gamification'],
+    queryFn: () => apiClient.getGamification(),
+    enabled: props.gamification === undefined,
+  });
+
   const quartilesQuery = useQuery({
     queryKey: ['quartiles'],
     queryFn: () => apiClient.listQuartiles(),
@@ -937,6 +963,7 @@ function LiveDashboardPage(props: DashboardPageProps) {
       void queryClient.invalidateQueries({ queryKey: ['quartiles'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
       void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
     },
   });
 
@@ -946,6 +973,7 @@ function LiveDashboardPage(props: DashboardPageProps) {
       void queryClient.invalidateQueries({ queryKey: ['courses'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
       void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
     },
   });
 
@@ -956,6 +984,7 @@ function LiveDashboardPage(props: DashboardPageProps) {
       void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
       void queryClient.invalidateQueries({ queryKey: ['catchup'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
     },
   });
 
@@ -1010,6 +1039,23 @@ function LiveDashboardPage(props: DashboardPageProps) {
     <DashboardView
       queue={props.queue ?? todayQuery.data}
       analytics={props.analytics ?? analyticsQuery.data}
+      gamification={props.gamification ?? gamificationQuery.data}
+      gamificationLoading={
+        props.gamificationLoading ??
+        (props.gamification === undefined && gamificationQuery.isLoading)
+      }
+      gamificationError={
+        props.gamificationError ??
+        (gamificationQuery.isError
+          ? 'Could not load Weekly Quests & Mastery XP from the API server.'
+          : null)
+      }
+      onRetryGamification={
+        props.onRetryGamification ??
+        (() => {
+          void gamificationQuery.refetch();
+        })
+      }
       quartiles={props.quartiles ?? quartilesQuery.data ?? []}
       courses={props.courses ?? coursesQuery.data ?? []}
       onLaunchSession={(intent) => void handleLiveLaunch(intent)}

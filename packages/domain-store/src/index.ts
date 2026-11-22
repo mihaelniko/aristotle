@@ -5,6 +5,10 @@ import { createMarkdownExporter, type MarkdownExporter } from './markdown-export
 import { createAcademicRepo, type AcademicRepo } from './repositories/academic-repo.js';
 import { createConceptRepo, type ConceptRepo } from './repositories/concept-repo.js';
 import { createExamRepo, type ExamRepo } from './repositories/exam-repo.js';
+import {
+  createGamificationRepo,
+  type GamificationRepo,
+} from './repositories/gamification-repo.js';
 import { createQueueRepo, type QueueRepo } from './repositories/queue-repo.js';
 import { createSessionRepo, type SessionRepo } from './repositories/session-repo.js';
 
@@ -15,6 +19,7 @@ export * from './calculators/index.js';
 export * from './repositories/academic-repo.js';
 export * from './repositories/concept-repo.js';
 export * from './repositories/exam-repo.js';
+export * from './repositories/gamification-repo.js';
 export * from './repositories/session-repo.js';
 export * from './repositories/queue-repo.js';
 export * from './markdown-exporter.js';
@@ -24,6 +29,7 @@ export interface DomainStore {
   readonly academic: AcademicRepo;
   readonly concepts: ConceptRepo;
   readonly exams: ExamRepo;
+  readonly gamification: GamificationRepo;
   readonly sessions: SessionRepo;
   readonly queue: QueueRepo;
   readonly exporter: MarkdownExporter;
@@ -37,6 +43,7 @@ export function createDomainStore(dbPath: string, dataRoot: string): DomainStore
   const academic = createAcademicRepo(db);
   const concepts = createConceptRepo(db);
   const queue = createQueueRepo(db);
+  const gamification = createGamificationRepo(db);
   const exams = createExamRepo(db, { academic, concepts, queue });
   const sessions = createSessionRepo(db, { academic, queue });
   const exporter = createMarkdownExporter(db, resolvedDataRoot);
@@ -46,6 +53,7 @@ export function createDomainStore(dbPath: string, dataRoot: string): DomainStore
     academic,
     concepts,
     exams,
+    gamification,
     sessions,
     queue,
     exporter,
