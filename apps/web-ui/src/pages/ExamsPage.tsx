@@ -139,6 +139,7 @@ export function ExamsPage() {
       setLeadDaysTouched(false);
       void queryClient.invalidateQueries({ queryKey: ['exams'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
     onError: (err) => {
       setFormError(err instanceof Error ? err.message : 'Unable to create exam.');

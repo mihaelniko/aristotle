@@ -107,6 +107,12 @@ export function ExamDetailPage() {
       await queryClient.invalidateQueries({ queryKey: ['course-concepts', courseId] });
     }
     await queryClient.invalidateQueries({ queryKey: ['exams'] });
+    await queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+    await queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+    await queryClient.invalidateQueries({ queryKey: ['gamification'] });
+    await queryClient.invalidateQueries({ queryKey: ['catchup'] });
+    await queryClient.invalidateQueries({ queryKey: ['concept-detail'] });
+    await queryClient.invalidateQueries({ queryKey: ['learner-profile'] });
   };
 
   const uploadMutation = useMutation({

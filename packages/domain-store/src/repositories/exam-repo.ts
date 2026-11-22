@@ -5,12 +5,13 @@ import type {
   MasteryState,
   SyntheticExamDifficulty,
 } from '@aristotle/shared';
-import {
-  computeExamReadiness,
-  type ExamReadinessBreakdown,
-} from '../calculators/readiness.js';
+import type { ExamReadinessBreakdown } from '../calculators/readiness.js';
 import type { AristotleDb } from '../db.js';
 import { newId, nowIso } from '../ids.js';
+import {
+  computeExamReadinessForExam,
+  resolveExamCoveredConcepts,
+} from './exam-readiness-helper.js';
 import type {
   AcademicRepo,
   Exam,
@@ -323,24 +324,7 @@ export function createExamRepo(db: AristotleDb, deps: ExamRepoDeps): ExamRepo {
   const { academic, concepts, queue } = deps;
 
   function resolveCoveredConcepts(examId: string, courseId: string): ConceptNode[] {
-    const linked = academic.listExamConcepts(examId);
-    if (linked.length > 0) {
-      return linked;
-    }
-
-    const coveredLectures = academic.listExamLectures(examId);
-    const graph = concepts.getConceptGraph(courseId);
-    if (coveredLectures.length > 0) {
-      const lectureIdSet = new Set(coveredLectures.map((l) => l.id));
-      const fromLectures = graph.nodes.filter(
-        (n) => n.lectureId !== null && lectureIdSet.has(n.lectureId)
-      );
-      if (fromLectures.length > 0) {
-        return fromLectures;
-      }
-    }
-
-    return graph.nodes;
+    return resolveExamCoveredConcepts(db, examId, courseId);
   }
 
   function computeTopicFrequency(
@@ -622,25 +606,7 @@ export function createExamRepo(db: AristotleDb, deps: ExamRepoDeps): ExamRepo {
 
     const attempts = listEnrichedAttempts(examId);
 
-    const nowMs = Date.parse(nowIsoStr);
-    const daysRemaining = Math.max(0, computeDaysRemaining(exam.examAt, Number.isNaN(nowMs) ? Date.now() : nowMs));
-    const gradedAttempts = attempts
-      .filter((a) => a.status === 'Graded' && a.scoreObtained !== null && a.scoreMax !== null && a.scoreMax > 0)
-      .map((a) => ({ scoreObtained: a.scoreObtained!, scoreMax: a.scoreMax! }));
-
-    const readiness = computeExamReadiness({
-      concepts: coveredConcepts.map((c) => ({
-        id: c.id,
-        title: c.title,
-        masteryState: c.masteryState,
-        examYieldWeight: c.examYieldWeight,
-        nextReviewAt: c.nextReviewAt,
-      })),
-      practiceAttempts: gradedAttempts,
-      daysRemaining,
-      passThreshold: exam.passThreshold,
-      nowIso: nowIsoStr,
-    });
+    const { daysRemaining, readiness } = computeExamReadinessForExam(db, exam, nowIsoStr);
 
     return {
       exam,
@@ -1397,34 +1363,8 @@ export function createExamRepo(db: AristotleDb, deps: ExamRepoDeps): ExamRepo {
           rawDaysRemaining >= 0 &&
           rawDaysRemaining <= exam.rampUpLeadDays;
 
-        const coveredConcepts = resolveCoveredConcepts(exam.id, exam.courseId);
         const attempts = academic.listExamAttempts(exam.id);
-        const gradedAttempts = attempts
-          .filter(
-            (a) =>
-              a.status === 'Graded' &&
-              a.scoreObtained !== null &&
-              a.scoreMax !== null &&
-              a.scoreMax > 0
-          )
-          .map((a) => ({
-            scoreObtained: a.scoreObtained!,
-            scoreMax: a.scoreMax!,
-          }));
-
-        const readiness = computeExamReadiness({
-          concepts: coveredConcepts.map((c) => ({
-            id: c.id,
-            title: c.title,
-            masteryState: c.masteryState,
-            examYieldWeight: c.examYieldWeight,
-            nextReviewAt: c.nextReviewAt,
-          })),
-          practiceAttempts: gradedAttempts,
-          daysRemaining: Math.max(0, rawDaysRemaining),
-          passThreshold: exam.passThreshold,
-          nowIso: nowIsoStr,
-        });
+        const { readiness } = computeExamReadinessForExam(db, exam, nowIsoStr);
 
         const syntheticPaperCount = academic.listSyntheticExamPapers(exam.id).length;
         const questionMappingCount = academic.listExamQuestionMappings(exam.id).length;

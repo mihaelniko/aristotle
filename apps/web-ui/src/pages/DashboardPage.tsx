@@ -129,6 +129,7 @@ export interface DashboardPageProps {
   courses?: Course[];
   onCreateQuartile?: (payload: CreateQuartileRequest) => Promise<void>;
   onCreateCourse?: (payload: CreateCourseRequest) => Promise<void>;
+  launchingWin?: boolean;
   isLoading?: boolean;
   errorMessage?: string | null;
 }
@@ -170,6 +171,7 @@ function DashboardView({
   courses = [],
   onCreateQuartile,
   onCreateCourse,
+  launchingWin = false,
   isLoading = false,
   errorMessage = null,
 }: DashboardPageProps) {
@@ -459,6 +461,7 @@ function DashboardView({
               streak={analytics.streak}
               recommendedWinTarget={analytics.recommendedWinTarget}
               onLaunchMinWin={launchMinWin}
+              launchingWin={launchingWin}
             />
           </div>
           <div className="xl:col-span-2">
@@ -926,6 +929,7 @@ function LiveDashboardPage(props: DashboardPageProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const [launchingWin, setLaunchingWin] = useState(false);
 
   const todayQuery = useQuery({
     queryKey: ['dashboard-today'],
@@ -993,6 +997,10 @@ function LiveDashboardPage(props: DashboardPageProps) {
       props.onLaunchSession(intent);
       return;
     }
+    const isWinLaunch = intent.mode === 'LowEnergyWin';
+    if (isWinLaunch && launchingWin) {
+      return;
+    }
     const courses = props.courses ?? coursesQuery.data ?? [];
     const courseId =
       intent.courseId ??
@@ -1002,6 +1010,9 @@ function LiveDashboardPage(props: DashboardPageProps) {
       return;
     }
     setLaunchError(null);
+    if (isWinLaunch) {
+      setLaunchingWin(true);
+    }
     try {
       const assets = await apiClient.listAssets(courseId);
       const newestPdf = [...assets]
@@ -1024,6 +1035,10 @@ function LiveDashboardPage(props: DashboardPageProps) {
       navigate(`/sessions/${session.id}`);
     } catch (err) {
       setLaunchError(err instanceof Error ? err.message : 'Unable to launch study session.');
+    } finally {
+      if (isWinLaunch) {
+        setLaunchingWin(false);
+      }
     }
   };
 
@@ -1080,6 +1095,7 @@ function LiveDashboardPage(props: DashboardPageProps) {
           await createCourseMutation.mutateAsync(payload);
         }
       }}
+      launchingWin={props.launchingWin ?? launchingWin}
       isLoading={
         todayQuery.isLoading ||
         analyticsQuery.isLoading ||

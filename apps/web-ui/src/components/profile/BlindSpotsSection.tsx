@@ -153,6 +153,9 @@ export function BlindSpotsSection({
                     className="desk-input sm:col-span-2 text-xs"
                   >
                     <option value="">General</option>
+                    {editingSpotCourse && !courses.some((c) => c.code === editingSpotCourse) && (
+                      <option value={editingSpotCourse}>{editingSpotCourse} (Archived)</option>
+                    )}
                     {courses.map((c) => (
                       <option key={c.id} value={c.code}>
                         {c.code}

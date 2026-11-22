@@ -473,5 +473,43 @@ describe('Motivation Widgets: ExamReadinessCard, StreakFreezeWidget, CatchUpTria
     // Can still reopen anytime via the banner button
     await user.click(screen.getByRole('button', { name: /Open Calm Triage Wizard/i }));
     expect(screen.getByRole('dialog', { name: /Catch-Up Triage/i })).toBeInTheDocument();
+
+    // Escape key closes the modal cleanly
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: /Catch-Up Triage/i })).not.toBeInTheDocument();
+  });
+
+  it('shows calm loading state in CatchUpTriageModal while loading and disables 15-Min Win while launchingWin is true', () => {
+    const overview = syncedOverview();
+    render(
+      <>
+        <CatchUpTriageModal
+          open
+          loading
+          triage={{
+            openCount: 0,
+            inactiveDays: 0,
+            shouldOfferTriage: false,
+            reason: null,
+            totalEstMinutes: 0,
+            items: [],
+            byTier: { Critical: [], Important: [], Skippable: [] },
+          }}
+          onUpdateItem={vi.fn()}
+          onLaunchMinWin={vi.fn()}
+          onLaunchTriageSession={vi.fn()}
+          onClose={vi.fn()}
+        />
+        <StreakFreezeWidget
+          streak={overview.streak}
+          recommendedWinTarget={overview.recommendedWinTarget}
+          launchingWin
+        />
+      </>
+    );
+
+    expect(screen.getByText(/Loading ranked triage items/i)).toBeInTheDocument();
+    expect(screen.queryByText(/No open backlog items right now/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('min-viable-win-btn')).toBeDisabled();
   });
 });

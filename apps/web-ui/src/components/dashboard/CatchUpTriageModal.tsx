@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TRIAGE_TIERS, type TriageTier } from '@aristotle/shared';
 import { Check, Layers, Play, Sparkles, X, Zap } from 'lucide-react';
 import type {
@@ -10,6 +10,7 @@ import type {
 
 export interface CatchUpTriageModalProps {
   open: boolean;
+  loading?: boolean;
   triage: AnalyticsTriageSummary;
   recommendedWinTarget?: RecommendedWinTarget | null;
   onUpdateItem: (id: string, patch: UpdateCatchUpRequest) => Promise<void>;
@@ -44,6 +45,7 @@ const TIER_META: Record<
 
 export function CatchUpTriageModal({
   open,
+  loading = false,
   triage,
   recommendedWinTarget,
   onUpdateItem,
@@ -53,6 +55,19 @@ export function CatchUpTriageModal({
 }: CatchUpTriageModalProps) {
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open, onClose]);
 
   if (!open) {
     return null;
@@ -264,7 +279,11 @@ export function CatchUpTriageModal({
             </div>
           )}
 
-          {triage.items.length === 0 ? (
+          {loading ? (
+            <div className="desk-pane-subtle p-6 text-center text-xs" style={{ color: 'var(--ink-muted)' }}>
+              Loading ranked triage items…
+            </div>
+          ) : triage.items.length === 0 ? (
             <div className="desk-pane-subtle p-6 text-center space-y-2">
               <Sparkles className="w-6 h-6 mx-auto" style={{ color: 'var(--accent-emerald)' }} />
               <p className="text-sm font-medium">No open backlog items right now</p>

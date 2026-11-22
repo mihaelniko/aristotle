@@ -68,6 +68,12 @@ export function CatchUpPage() {
     queryFn: () => apiClient.getAnalyticsOverview(),
   });
 
+  const unfilteredCatchUpQuery = useQuery({
+    queryKey: ['catchup', 'All'],
+    queryFn: () => apiClient.listCatchUp({}),
+    enabled: triageModalOpen && !analyticsQuery.data && !analyticsQuery.isLoading,
+  });
+
   const createMutation = useMutation({
     mutationFn: () =>
       apiClient.createCatchUp({
@@ -83,6 +89,7 @@ export function CatchUpPage() {
       void queryClient.invalidateQueries({ queryKey: ['catchup'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
       void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to add catch-up item.');
@@ -96,6 +103,7 @@ export function CatchUpPage() {
       void queryClient.invalidateQueries({ queryKey: ['catchup'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
       void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to update catch-up item.');
@@ -413,11 +421,25 @@ export function CatchUpPage() {
 
       <CatchUpTriageModal
         open={triageModalOpen}
+        loading={!analyticsQuery.data && (analyticsQuery.isLoading || unfilteredCatchUpQuery.isLoading)}
         triage={
           analyticsQuery.data?.triage ??
           (() => {
-            const openItems = allItems
-              .filter((i) => i.status === 'Open')
+            if (analyticsQuery.isLoading || unfilteredCatchUpQuery.isLoading) {
+              const empty: AnalyticsTriageSummary = {
+                openCount: 0,
+                inactiveDays: 0,
+                shouldOfferTriage: false,
+                reason: null,
+                totalEstMinutes: 0,
+                items: [],
+                byTier: { Critical: [], Important: [], Skippable: [] },
+              };
+              return empty;
+            }
+            const sourceItems = unfilteredCatchUpQuery.data ?? [];
+            const openItems = sourceItems
+              .filter((i) => i.status === 'Open' && courseMap.has(i.courseId))
               .map((i) => ({
                 ...i,
                 examLinked: false,

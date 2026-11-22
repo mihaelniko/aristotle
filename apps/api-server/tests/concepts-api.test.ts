@@ -229,6 +229,15 @@ describe('Concepts & Concept Edges API (Task 3.1)', () => {
     expect(cycleRes.statusCode).toBe(409);
     expect(cycleRes.json().error).toBe('ERR_CONCEPT_CYCLE');
 
+    // Attempting self-loop A -> A must also fail with 409 ERR_CONCEPT_CYCLE
+    const selfLoopRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concept-edges`,
+      payload: { prerequisiteId: conceptA.id, dependentId: conceptA.id },
+    });
+    expect(selfLoopRes.statusCode).toBe(409);
+    expect(selfLoopRes.json().error).toBe('ERR_CONCEPT_CYCLE');
+
     // GET graph returns all 3 nodes and 2 edges
     const graphRes = await app.inject({
       method: 'GET',
@@ -339,8 +348,25 @@ describe('Concepts & Concept Edges API (Task 3.1)', () => {
     expect(missingC.statusCode).toBe(404);
   });
 
-  it('enforces Hard Invariant #3 by rejecting manual masteryState mutation on PATCH endpoints', async () => {
+  it('enforces Hard Invariant #3 by rejecting manual masteryState mutation on POST and PATCH endpoints', async () => {
     const { app, course, lecture1, otherLecture } = await createConceptFixture();
+
+    // Attempt POST /api/v1/courses/:courseId/concepts with masteryState / mastery_state
+    const badCreate1 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: { lectureId: lecture1.id, title: 'Forged Mastery', masteryState: 'Solid' },
+    });
+    expect(badCreate1.statusCode).toBe(400);
+    expect(badCreate1.json().error).toBe('ERR_MASTERY_REQUIRES_CHECK');
+
+    const badCreate2 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course.id}/concepts`,
+      payload: { lectureId: lecture1.id, title: 'Forged Mastery 2', mastery_state: 'ExamReady' },
+    });
+    expect(badCreate2.statusCode).toBe(400);
+    expect(badCreate2.json().error).toBe('ERR_MASTERY_REQUIRES_CHECK');
 
     const createRes = await app.inject({
       method: 'POST',
@@ -537,5 +563,20 @@ describe('Concepts & Concept Edges API (Task 3.1)', () => {
     expect(lastStart).toBeDefined();
     expect(lastStart.dossier.targetConcepts[0]?.id).toBe(cTarget.id);
     expect(lastStart.dossier.prerequisiteSnapshots.map((p) => p.id)).toContain(cPrereq.id);
+
+    // Handoff Part 2 preserves targetConceptIds agenda order and activePageNumber
+    const handoffRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/sessions/${session.id}/handoff-part2`,
+    });
+    expect(handoffRes.statusCode).toBe(201);
+    const part2 = handoffRes.json();
+    expect(part2.parentSessionId).toBe(session.id);
+    expect(part2.activeAssetId).toBe(uploadedAsset.id);
+    expect(part2.activePageNumber).toBe(2);
+    expect(part2.agenda.map((a: { conceptId: string }) => a.conceptId)).toEqual([
+      cTarget.id,
+      cSibling.id,
+    ]);
   });
 });

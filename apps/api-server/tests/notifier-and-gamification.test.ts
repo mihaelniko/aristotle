@@ -375,9 +375,21 @@ describe('Fedora Desktop Notification Scheduler & Service (Task 3.4)', () => {
     expect(execSpy).toHaveBeenCalledTimes(1);
     const [calledBin, calledArgs, calledOpts] = execSpy.mock.calls[0]!;
     expect(calledBin).toBe('/usr/bin/notify-send');
-    expect(calledArgs).toEqual(['--app-name=Aristotle', '2IL50 Reminder', 'Quick 15-min Win?']);
+    expect(calledArgs).toEqual(['--app-name=Aristotle', '--', '2IL50 Reminder', 'Quick 15-min Win?']);
     expect((calledOpts.env as Record<string, string | undefined>).LD_LIBRARY_PATH).toBeUndefined();
     expect((calledOpts.env as Record<string, string | undefined>).DO_NOT_TRACK).toBe('1');
+
+    // Verify '--' option terminator protects dash-prefixed titles/bodies from GLib option parsing
+    const dashRes = await sendFedoraDesktopNotification('-u critical', '--icon=malicious', {
+      execFileFn: execSpy as unknown as typeof execFile,
+    });
+    expect(dashRes).toEqual({ delivered: true });
+    expect(execSpy.mock.calls[1]![1]).toEqual([
+      '--app-name=Aristotle',
+      '--',
+      '-u critical',
+      '--icon=malicious',
+    ]);
 
     // Graceful failure when D-Bus / notify-send is unavailable (never throws)
     const failExec = vi.fn(
@@ -551,5 +563,62 @@ describe('Fedora Desktop Notification Scheduler & Service (Task 3.4)', () => {
     ).json();
     expect(okRun.sent).toHaveLength(1);
     expect(app.aristotleStore.gamification.listRecentNotifications(10)).toHaveLength(1);
+  });
+
+  it('coalesces simultaneous NotifierService.runCheck() calls via single-flight guard without duplicate popups', async () => {
+    let runnerInvocations = 0;
+    let releaseRunner!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseRunner = resolve;
+    });
+
+    const { app, course1 } = await createFixture({
+      runner: async () => {
+        runnerInvocations += 1;
+        await gate;
+        return { delivered: true };
+      },
+    });
+
+    const daytimeDate = new Date(2026, 10, 21, 14, 0, 0);
+    const dueIn4h = new Date(daytimeDate.getTime() + 4 * 60 * 60 * 1000).toISOString();
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course1.id}/assignments`,
+      payload: { title: 'Concurrent Check Assignment', dueAt: dueIn4h, status: 'NotStarted' },
+    });
+
+    const p1 = app.aristotleNotifier.runCheck(daytimeDate);
+    const p2 = app.aristotleNotifier.runCheck(daytimeDate);
+
+    // Yield microtasks so the in-flight runner is awaiting the gate
+    await Promise.resolve();
+    releaseRunner();
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(runnerInvocations).toBe(1);
+    expect(r1).toEqual(r2);
+    expect(r1.sent).toHaveLength(1);
+  });
+
+  it('normalizes offset ISO timestamps to canonical UTC before persisting weekly_quests and gamification_events', async () => {
+    const { app } = await createFixture();
+    const offsetIso = '2026-11-21T12:00:00+02:00';
+    const expectedUtc = '2026-11-21T10:00:00.000Z';
+
+    const summary = app.aristotleStore.gamification.getGamificationSummary(offsetIso);
+    expect(summary.weeklyQuests.length).toBeGreaterThan(0);
+    for (const quest of summary.weeklyQuests) {
+      expect(quest.createdAt).toBe(expectedUtc);
+    }
+
+    const awarded = app.aristotleStore.gamification.awardXpEvent({
+      kind: 'AhaEntry',
+      refId: 'utc-norm-test-ref',
+      xpDelta: 15,
+      createdAt: offsetIso,
+    });
+    expect(awarded.awarded).toBe(true);
+    expect(awarded.event?.createdAt).toBe(expectedUtc);
   });
 });

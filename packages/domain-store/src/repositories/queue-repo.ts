@@ -13,13 +13,11 @@ import type {
   TriageTier,
 } from '@aristotle/shared';
 import { rankCatchUpItems } from '../calculators/catchup.js';
-import {
-  computeExamReadiness,
-  type ExamReadinessBreakdown,
-} from '../calculators/readiness.js';
+import type { ExamReadinessBreakdown } from '../calculators/readiness.js';
 import { advanceStreakLedger, type StreakRow } from '../calculators/streaks.js';
 import type { AristotleDb } from '../db.js';
 import { newId, nowIso } from '../ids.js';
+import { computeExamReadinessForExam } from './exam-readiness-helper.js';
 
 export interface CatchUpItem {
   id: string;
@@ -468,7 +466,18 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
   }
 
   function getRankedCatchUpItems(courseId?: string): RankedCatchUpItem[] {
-    const items = listCatchUpItems({ courseId, status: 'Open' });
+    const items = courseId
+      ? listCatchUpItems({ courseId, status: 'Open' })
+      : (
+          db.raw
+            .prepare(
+              `SELECT ci.* FROM catchup_items ci
+               INNER JOIN courses c ON c.id = ci.course_id
+               WHERE c.archived = 0 AND ci.status = 'Open'
+               ORDER BY ci.created_at ASC, ci.id ASC`
+            )
+            .all() as unknown as CatchUpRow[]
+        ).map(mapCatchUpRow);
     if (items.length === 0) {
       return [];
     }
@@ -791,7 +800,12 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
     }
 
     const openCatchUpRow = db.raw
-      .prepare("SELECT COUNT(*) AS cnt FROM catchup_items WHERE status = 'Open'")
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM catchup_items ci
+         INNER JOIN courses c ON c.id = ci.course_id
+         WHERE c.archived = 0 AND ci.status = 'Open'`
+      )
       .get() as unknown as { cnt: number };
     const openCatchUpCount = Number(openCatchUpRow?.cnt ?? 0);
 
@@ -1039,28 +1053,6 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
       status: ExamStatus;
     }>;
 
-    const examConceptStmt = db.raw.prepare(
-      `SELECT cn.id, cn.title, cn.mastery_state, cn.exam_yield_weight, cn.next_review_at
-       FROM concept_nodes cn
-       INNER JOIN exam_concepts ec ON ec.concept_id = cn.id
-       WHERE ec.exam_id = ?`
-    );
-    const examLectureConceptStmt = db.raw.prepare(
-      `SELECT cn.id, cn.title, cn.mastery_state, cn.exam_yield_weight, cn.next_review_at
-       FROM concept_nodes cn
-       INNER JOIN exam_lectures el ON el.lecture_id = cn.lecture_id
-       WHERE el.exam_id = ?`
-    );
-    const courseConceptStmt = db.raw.prepare(
-      `SELECT id, title, mastery_state, exam_yield_weight, next_review_at
-       FROM concept_nodes
-       WHERE course_id = ?`
-    );
-    const attemptStmt = db.raw.prepare(
-      `SELECT score_obtained, score_max FROM exam_attempts
-       WHERE exam_id = ? AND status = 'Graded' AND score_obtained IS NOT NULL AND score_max IS NOT NULL`
-    );
-
     const priorityTier = (state: MasteryState, nextReviewAt: string | null): number => {
       if (state === 'Untouched' || state === 'Shaky') return 4;
       if (state === 'Exposed') return 3;
@@ -1083,62 +1075,25 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
         continue;
       }
 
-      let conceptRows = examConceptStmt.all(exam.id) as unknown as Array<{
-        id: string;
-        title: string;
-        mastery_state: MasteryState;
-        exam_yield_weight: number;
-        next_review_at: string | null;
-      }>;
-      if (conceptRows.length === 0) {
-        conceptRows = examLectureConceptStmt.all(exam.id) as unknown as Array<{
-          id: string;
-          title: string;
-          mastery_state: MasteryState;
-          exam_yield_weight: number;
-          next_review_at: string | null;
-        }>;
-      }
-      if (conceptRows.length === 0) {
-        conceptRows = courseConceptStmt.all(exam.course_id) as unknown as Array<{
-          id: string;
-          title: string;
-          mastery_state: MasteryState;
-          exam_yield_weight: number;
-          next_review_at: string | null;
-        }>;
-      }
+      const { coveredConcepts, readiness } = computeExamReadinessForExam(
+        db,
+        {
+          id: exam.id,
+          courseId: exam.course_id,
+          examAt: exam.exam_at,
+          passThreshold: exam.pass_threshold,
+        },
+        nowIsoStr
+      );
 
-      const attemptRows = attemptStmt.all(exam.id) as unknown as Array<{
-        score_obtained: number;
-        score_max: number;
-      }>;
-
-      const readiness = computeExamReadiness({
-        concepts: conceptRows.map((c) => ({
-          id: c.id,
-          title: c.title,
-          masteryState: c.mastery_state,
-          examYieldWeight: c.exam_yield_weight,
-          nextReviewAt: c.next_review_at,
-        })),
-        practiceAttempts: attemptRows.map((a) => ({
-          scoreObtained: a.score_obtained,
-          scoreMax: a.score_max,
-        })),
-        daysRemaining,
-        passThreshold: exam.pass_threshold,
-        nowIso: nowIsoStr,
-      });
-
-      const priorityDrillConcepts: TodayQueueExamPriorityConcept[] = [...conceptRows]
+      const priorityDrillConcepts: TodayQueueExamPriorityConcept[] = [...coveredConcepts]
         .sort((a, b) => {
           const tierDiff =
-            priorityTier(b.mastery_state, b.next_review_at) -
-            priorityTier(a.mastery_state, a.next_review_at);
+            priorityTier(b.masteryState, b.nextReviewAt) -
+            priorityTier(a.masteryState, a.nextReviewAt);
           if (tierDiff !== 0) return tierDiff;
-          if (b.exam_yield_weight !== a.exam_yield_weight) {
-            return b.exam_yield_weight - a.exam_yield_weight;
+          if (b.examYieldWeight !== a.examYieldWeight) {
+            return b.examYieldWeight - a.examYieldWeight;
           }
           return a.title.localeCompare(b.title);
         })
@@ -1146,8 +1101,8 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
         .map((c) => ({
           conceptId: c.id,
           title: c.title,
-          masteryState: c.mastery_state,
-          examYieldWeight: c.exam_yield_weight,
+          masteryState: c.masteryState,
+          examYieldWeight: c.examYieldWeight,
         }));
 
       const recommendedMode: 'ExamPrepCoached' | 'ExamPrepTimedSimulation' =

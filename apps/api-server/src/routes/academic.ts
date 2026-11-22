@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  computeExamReadiness,
+  computeExamReadinessForExam,
   evaluateTueGrading,
   nowIso,
   type DomainStore,
@@ -36,7 +36,13 @@ export interface AcademicRouteDeps {
   vaultService: VaultService;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const ExamReadinessQuerySchema = z.object({
+  nowIso: z
+    .string()
+    .min(10)
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid ISO timestamp')
+    .optional(),
+});
 
 const CreateQuartileBodySchema = z
   .object({
@@ -903,61 +909,24 @@ export async function registerAcademicRoutes(
   });
 
   app.get<{ Params: { id: string } }>('/api/v1/exams/:id/readiness', async (request) => {
+    const query = parseQuery(ExamReadinessQuerySchema, request.query);
     const exam = deps.store.academic.getExam(request.params.id);
     if (!exam) {
       throw new HttpError(404, 'ERR_EXAM_NOT_FOUND', `Exam '${request.params.id}' not found.`);
     }
 
-    const now = nowIso();
-    const nowMs = Date.parse(now);
-    const examMs = Date.parse(exam.examAt);
-    const daysRemaining = Number.isNaN(examMs)
-      ? 0
-      : Math.max(0, Math.ceil((examMs - nowMs) / DAY_MS));
-
-    const linkedConcepts = deps.store.academic.listExamConcepts(exam.id);
-    let concepts = linkedConcepts;
-    if (concepts.length === 0) {
-      const coveredLectures = deps.store.academic.listExamLectures(exam.id);
-      const graphNodes = deps.store.concepts.getConceptGraph(exam.courseId).nodes;
-      if (coveredLectures.length > 0) {
-        const lectureIdSet = new Set(coveredLectures.map((l) => l.id));
-        const fromLectures = graphNodes.filter(
-          (n) => n.lectureId !== null && lectureIdSet.has(n.lectureId)
-        );
-        concepts = fromLectures.length > 0 ? fromLectures : graphNodes;
-      } else {
-        concepts = graphNodes;
-      }
-    }
-
-    const attempts = deps.store.academic
-      .listExamAttempts(exam.id)
-      .filter((a) => a.scoreObtained !== null && a.scoreMax !== null && a.scoreMax > 0)
-      .map((a) => ({
-        scoreObtained: a.scoreObtained!,
-        scoreMax: a.scoreMax!,
-      }));
-
-    const breakdown = computeExamReadiness({
-      concepts: concepts.map((c) => ({
-        id: c.id,
-        title: c.title,
-        masteryState: c.masteryState,
-        examYieldWeight: c.examYieldWeight,
-        nextReviewAt: c.nextReviewAt,
-      })),
-      practiceAttempts: attempts,
-      daysRemaining,
-      passThreshold: exam.passThreshold,
-      nowIso: now,
-    });
+    const effectiveNow = query.nowIso ? new Date(Date.parse(query.nowIso)).toISOString() : nowIso();
+    const { coveredConcepts, daysRemaining, readiness } = computeExamReadinessForExam(
+      deps.store.db,
+      exam,
+      effectiveNow
+    );
 
     return {
       examId: exam.id,
       daysRemaining,
-      conceptCount: concepts.length,
-      ...breakdown,
+      conceptCount: coveredConcepts.length,
+      ...readiness,
     };
   });
 

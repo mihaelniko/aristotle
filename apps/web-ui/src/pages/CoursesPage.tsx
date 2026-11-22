@@ -96,6 +96,8 @@ export function CoursesPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['quartiles'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
       setQuartileModalOpen(false);
     },
   });
@@ -104,6 +106,10 @@ export function CoursesPage() {
     mutationFn: (id: string) => apiClient.archiveQuartile(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['quartiles'] });
+      void queryClient.invalidateQueries({ queryKey: ['courses'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
     },
   });
 
@@ -111,6 +117,8 @@ export function CoursesPage() {
     mutationFn: (id: string) => apiClient.updateQuartile(id, { status: 'Active' }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['quartiles'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
   });
 
@@ -119,6 +127,8 @@ export function CoursesPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['courses'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
       setCourseModalOpen(false);
     },
   });
@@ -129,6 +139,9 @@ export function CoursesPage() {
     onSuccess: (_data, vars) => {
       void queryClient.invalidateQueries({ queryKey: ['courses'] });
       void queryClient.invalidateQueries({ queryKey: ['course-pass-risk', vars.id] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
       setEditingCourse(null);
       setCourseModalOpen(false);
     },
@@ -139,6 +152,8 @@ export function CoursesPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['courses'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
     },
   });
 

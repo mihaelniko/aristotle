@@ -177,6 +177,12 @@ interface CourseMilestoneRow {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+function normalizeIsoUtc(raw?: string): string {
+  if (!raw) return nowIso();
+  const parsedMs = Date.parse(raw);
+  return Number.isNaN(parsedMs) ? nowIso() : new Date(parsedMs).toISOString();
+}
+
 export function getIsoWeekKey(isoStr: string): string {
   const parsedMs = Date.parse(isoStr);
   const dt = Number.isNaN(parsedMs) ? new Date() : new Date(parsedMs);
@@ -276,7 +282,7 @@ export function createGamificationRepo(db: AristotleDb): GamificationRepo {
     }
 
     const id = newId();
-    const createdAt = input.createdAt ?? nowIso();
+    const createdAt = normalizeIsoUtc(input.createdAt);
     const res = db.raw
       .prepare(
         `INSERT OR IGNORE INTO gamification_events (id, kind, ref_id, xp_delta, created_at)
@@ -306,8 +312,9 @@ export function createGamificationRepo(db: AristotleDb): GamificationRepo {
     return rows.map(mapQuestRow);
   }
 
-  function ensureWeeklyQuests(nowIsoStr = nowIso()): WeeklyQuest[] {
-    const isoWeek = getIsoWeekKey(nowIsoStr);
+  function ensureWeeklyQuests(nowIsoStr?: string): WeeklyQuest[] {
+    const normalizedNow = normalizeIsoUtc(nowIsoStr);
+    const isoWeek = getIsoWeekKey(normalizedNow);
     return db.withTransaction(() => {
       const existing = listQuestsForWeek(isoWeek);
       if (existing.length > 0) {
@@ -328,7 +335,7 @@ export function createGamificationRepo(db: AristotleDb): GamificationRepo {
           spec.metricKind,
           spec.targetCount,
           spec.rewardXp,
-          nowIsoStr
+          normalizedNow
         );
       }
 
@@ -336,12 +343,13 @@ export function createGamificationRepo(db: AristotleDb): GamificationRepo {
     });
   }
 
-  function syncWeeklyQuestsProgress(nowIsoStr = nowIso()): WeeklyQuest[] {
-    const isoWeek = getIsoWeekKey(nowIsoStr);
+  function syncWeeklyQuestsProgress(nowIsoStr?: string): WeeklyQuest[] {
+    const normalizedNow = normalizeIsoUtc(nowIsoStr);
+    const isoWeek = getIsoWeekKey(normalizedNow);
     const { startIso, endIso } = getIsoWeekBounds(isoWeek);
 
     return db.withTransaction(() => {
-      const quests = ensureWeeklyQuests(nowIsoStr);
+      const quests = ensureWeeklyQuests(normalizedNow);
 
       const conceptsSolidified = Number(
         (
@@ -417,12 +425,12 @@ export function createGamificationRepo(db: AristotleDb): GamificationRepo {
       for (const quest of quests) {
         const count = metricCounts[quest.metricKind] ?? 0;
         if (count >= quest.targetCount && quest.completedAt === null) {
-          completeQuestStmt.run(count, nowIsoStr, quest.id);
+          completeQuestStmt.run(count, normalizedNow, quest.id);
           awardXpEvent({
             kind: 'QuestCompleted',
             refId: quest.id,
             xpDelta: quest.rewardXp,
-            createdAt: nowIsoStr,
+            createdAt: normalizedNow,
           });
         } else if (count !== quest.currentCount) {
           updateCountStmt.run(count, quest.id);
@@ -433,9 +441,10 @@ export function createGamificationRepo(db: AristotleDb): GamificationRepo {
     });
   }
 
-  function getGamificationSummary(nowIsoStr = nowIso()): GamificationSummary {
-    const isoWeek = getIsoWeekKey(nowIsoStr);
-    const weeklyQuests = syncWeeklyQuestsProgress(nowIsoStr);
+  function getGamificationSummary(nowIsoStr?: string): GamificationSummary {
+    const normalizedNow = normalizeIsoUtc(nowIsoStr);
+    const isoWeek = getIsoWeekKey(normalizedNow);
+    const weeklyQuests = syncWeeklyQuestsProgress(normalizedNow);
 
     const totalXpRow = db.raw
       .prepare('SELECT COALESCE(SUM(xp_delta), 0) AS total FROM gamification_events')

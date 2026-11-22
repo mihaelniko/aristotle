@@ -185,6 +185,7 @@ export function CourseDetailPage() {
       setLectureTitle('');
       void queryClient.invalidateQueries({ queryKey: ['course-lectures', courseId] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
   });
 
@@ -194,6 +195,7 @@ export function CourseDetailPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['course-lectures', courseId] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
   });
 
@@ -210,6 +212,7 @@ export function CourseDetailPage() {
       setAssignmentDueAt('');
       void queryClient.invalidateQueries({ queryKey: ['course-assignments', courseId] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
   });
 
@@ -219,6 +222,7 @@ export function CourseDetailPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['course-assignments', courseId] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
   });
 
@@ -236,7 +240,9 @@ export function CourseDetailPage() {
       setExamTitle('');
       setExamAt('');
       void queryClient.invalidateQueries({ queryKey: ['course-exams', courseId] });
+      void queryClient.invalidateQueries({ queryKey: ['exams'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
   });
 
@@ -255,6 +261,8 @@ export function CourseDetailPage() {
       setDblDueAt('');
       setDblDeliverables('');
       void queryClient.invalidateQueries({ queryKey: ['course-dbl', courseId] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
   });
 
@@ -263,6 +271,8 @@ export function CourseDetailPage() {
       apiClient.updateDblMilestone(id, { status }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['course-dbl', courseId] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
   });
 

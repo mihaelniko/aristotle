@@ -516,7 +516,11 @@ export class SessionOrchestrator {
     const linkedLectureIds = req.linkedLectureIds ?? [];
     const targetConceptIds = req.targetConceptIds ?? [];
     const agenda = this.buildInitialAgenda(req.courseId, linkedLectureIds, targetConceptIds);
-    const defaultDuration = req.mode === 'LowEnergyWin' ? 15 : 45;
+    const learnerProfile = this.store.queue.getLearnerProfile();
+    const comfortableMin = Number.isFinite(learnerProfile.pacingProfile.comfortableSessionMinutes)
+      ? Math.max(5, Math.min(240, Math.floor(learnerProfile.pacingProfile.comfortableSessionMinutes)))
+      : 45;
+    const defaultDuration = req.mode === 'LowEnergyWin' ? 15 : comfortableMin;
 
     let sanitizedActiveAssetId: string | null = req.activeAssetId ?? null;
     if (sanitizedActiveAssetId) {
@@ -544,7 +548,6 @@ export class SessionOrchestrator {
       }
     }
 
-    const learnerProfile = this.store.queue.getLearnerProfile();
     const initialStage: SessionStage = req.mode === 'LowEnergyWin' ? 'CoreWork' : 'Setup';
 
     const created = this.store.sessions.createSession({
@@ -1361,6 +1364,9 @@ export class SessionOrchestrator {
       throw new HttpError(404, 'ERR_SESSION_NOT_FOUND', `Session '${sessionId}' not found.`);
     }
 
+    const targetConceptIds =
+      parent.agenda.length > 0 ? parent.agenda.map((item) => item.conceptId) : undefined;
+
     return this.startSession(
       {
         courseId: parent.courseId,
@@ -1368,10 +1374,12 @@ export class SessionOrchestrator {
         energyLevel: parent.energyLevel,
         targetDurationMin: parent.targetDurationMin,
         linkedLectureIds: parent.linkedLectureIds,
+        ...(targetConceptIds ? { targetConceptIds } : {}),
         linkedAssignmentId: parent.linkedAssignmentId,
         linkedExamId: parent.linkedExamId,
         linkedAttemptId: parent.linkedAttemptId,
         activeAssetId: parent.activeAssetId,
+        activePageNumber: parent.activePageNumber,
       },
       { parentSessionId: parent.id }
     );

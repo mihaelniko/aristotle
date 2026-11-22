@@ -1,5 +1,11 @@
 import { useContext, useMemo, useState, type FormEvent } from 'react';
-import { QueryClientContext, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  QueryClientContext,
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type { ConceptNodeDto } from '@aristotle/shared';
 import {
   BookOpen,
@@ -114,6 +120,7 @@ function AhaJournalView({
   const [submitting, setSubmitting] = useState(false);
   const [syncingExport, setSyncingExport] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [dismissedPropError, setDismissedPropError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const visibleEntries = useMemo(() => {
@@ -274,11 +281,22 @@ function AhaJournalView({
     }
   };
 
-  const activeError = localError ?? errorMessage;
+  const visiblePropError =
+    errorMessage && errorMessage !== dismissedPropError ? errorMessage : null;
+  const activeError = localError ?? visiblePropError;
   const activeCourseForMirror = courses.find((c) => c.id === courseFilter);
   const mirrorPatternLabel = activeCourseForMirror
     ? `data/exports/aha/${activeCourseForMirror.code}-aha-journal.md`
     : 'data/exports/aha/<courseCode>-aha-journal.md';
+  const editingCourseMissing = Boolean(
+    editingEntry && !courses.some((c) => c.id === editingEntry.courseId)
+  );
+  const filterCourseMissing = Boolean(
+    courseFilter && !courses.some((c) => c.id === courseFilter)
+  );
+  const filterMissingEntry = filterCourseMissing
+    ? entries.find((entry) => entry.courseId === courseFilter)
+    : undefined;
 
   return (
     <div className="space-y-6">
@@ -363,7 +381,13 @@ function AhaJournalView({
           <span>{activeError}</span>
           <button
             type="button"
-            onClick={() => setLocalError(null)}
+            onClick={() => {
+              if (localError) {
+                setLocalError(null);
+              } else if (errorMessage) {
+                setDismissedPropError(errorMessage);
+              }
+            }}
             className="desk-btn-secondary px-2 py-1 text-xs cursor-pointer"
           >
             Dismiss
@@ -416,14 +440,21 @@ function AhaJournalView({
                   onChange={(e) => handleCourseFieldChange(e.target.value)}
                   className="desk-input w-full"
                 >
-                  {courses.length === 0 ? (
+                  {courses.length === 0 && !editingCourseMissing ? (
                     <option value="">No courses available</option>
                   ) : (
-                    courses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code} — {c.name}
-                      </option>
-                    ))
+                    <>
+                      {editingCourseMissing && editingEntry && (
+                        <option value={editingEntry.courseId}>
+                          {editingEntry.courseCode} — {editingEntry.courseName} (Archived)
+                        </option>
+                      )}
+                      {courses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.code} — {c.name}
+                        </option>
+                      ))}
+                    </>
                   )}
                 </select>
               </label>
@@ -520,6 +551,13 @@ function AhaJournalView({
               className="desk-input w-full"
             >
               <option value="">All Courses</option>
+              {filterCourseMissing && (
+                <option value={courseFilter}>
+                  {filterMissingEntry
+                    ? `${filterMissingEntry.courseCode} — ${filterMissingEntry.courseName} (Archived)`
+                    : `${courseFilter} (Archived)`}
+                </option>
+              )}
               {courses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.code} — {c.name}
@@ -685,6 +723,7 @@ function LiveAhaJournalPage(props: AhaJournalPageProps) {
         courseId: courseFilter || undefined,
         q: searchQuery.trim() || undefined,
       }),
+    placeholderData: keepPreviousData,
     enabled: props.entries === undefined,
   });
 
@@ -700,26 +739,28 @@ function LiveAhaJournalPage(props: AhaJournalPageProps) {
     return { [activeConceptCourseId]: conceptGraphQuery.data.nodes };
   }, [props.conceptsByCourse, activeConceptCourseId, conceptGraphQuery.data]);
 
+  const invalidateAhaDependents = () => {
+    void queryClient.invalidateQueries({ queryKey: ['aha'] });
+    void queryClient.invalidateQueries({ queryKey: ['gamification'] });
+    void queryClient.invalidateQueries({ queryKey: ['concept-detail'] });
+    void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+    void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+  };
+
   const createMutation = useMutation({
     mutationFn: (input: CreateAhaEntryRequest) => apiClient.createAhaEntry(input),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['aha'] });
-    },
+    onSuccess: invalidateAhaDependents,
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: UpdateAhaEntryRequest }) =>
       apiClient.updateAhaEntry(id, patch),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['aha'] });
-    },
+    onSuccess: invalidateAhaDependents,
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => apiClient.deleteAhaEntry(id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['aha'] });
-    },
+    onSuccess: invalidateAhaDependents,
   });
 
   const exportMutation = useMutation({

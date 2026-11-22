@@ -100,10 +100,14 @@ describe('Analytics Overview, Streaks with Grace/Freeze, Calm Triage & 15-Min Wi
     const patchProfile = await app.inject({
       method: 'PATCH',
       url: '/api/v1/learner-profile',
-      payload: { idleTimeoutSec: 420 },
+      payload: {
+        idleTimeoutSec: 420,
+        pacingProfile: { comfortableSessionMinutes: 60 },
+      },
     });
     expect(patchProfile.statusCode).toBe(200);
     expect(patchProfile.json().idleTimeoutSec).toBe(420);
+    expect(patchProfile.json().pacingProfile.comfortableSessionMinutes).toBe(60);
 
     const lowWinRes = await app.inject({
       method: 'POST',
@@ -133,6 +137,7 @@ describe('Analytics Overview, Streaks with Grace/Freeze, Calm Triage & 15-Min Wi
     expect(normalRes.statusCode).toBe(201);
     const normal = normalRes.json();
     expect(normal.stage).toBe('Setup');
+    expect(normal.targetDurationMin).toBe(60);
     expect(normal.idleTimeoutSec).toBe(420);
   });
 
@@ -502,5 +507,218 @@ describe('Analytics Overview, Streaks with Grace/Freeze, Calm Triage & 15-Min Wi
     expect(weakMasteryCard.passFloorAlert.warning).not.toContain('0.00');
     expect(weakMasteryCard.passFloorAlert.warning).not.toContain('Overall Grade');
     expect(weakMasteryOverview.quartileForecast.highRiskExamCount).toBe(1);
+  });
+
+  it('unions exam_concepts and exam_lectures coverage and returns identical overallReadinessPct across all 4 endpoints when ColdRecall checks exist', async () => {
+    const { app, course1 } = await createAnalyticsFixture();
+    const now = '2026-11-21T10:00:00.000Z';
+
+    const lec1 = app.aristotleStore.academic.createLecture({
+      courseId: course1.id,
+      weekNumber: 1,
+      title: 'Lecture 1: Propositional Logic',
+    });
+    const lec2 = app.aristotleStore.academic.createLecture({
+      courseId: course1.id,
+      weekNumber: 2,
+      title: 'Lecture 2: Natural Deduction',
+    });
+
+    const [lec1ConceptA, lec1ConceptB] = app.aristotleStore.concepts.upsertLectureConcepts(
+      lec1.id,
+      [
+        { title: 'Truth Valuations', summary: 'Boolean tables', examYieldWeight: 1.5 },
+        { title: 'Conjunctive Normal Form', summary: 'CNF transformation', examYieldWeight: 1.0 },
+      ]
+    );
+    const [lec2MappedConcept] = app.aristotleStore.concepts.upsertLectureConcepts(lec2.id, [
+      { title: 'Implication Discharge', summary: 'Natural deduction ->I', examYieldWeight: 2.0 },
+    ]);
+
+    // Exam linked to BOTH lec1 (2 concepts) AND 1 explicitly mapped concept from lec2 -> union of 3 concepts
+    const examRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${course1.id}/exams`,
+      payload: {
+        kind: 'Midterm',
+        title: 'Union Scope Midterm',
+        examAt: '2026-11-26T09:00:00.000Z',
+        durationMinutes: 90,
+        allowedAids: 'ClosedBook',
+        passThreshold: 5.5,
+        rampUpLeadDays: 14,
+        lectureIds: [lec1.id],
+        conceptIds: [lec2MappedConcept.id],
+      },
+    });
+    expect(examRes.statusCode).toBe(201);
+    const exam = examRes.json();
+
+    const session = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/sessions',
+        payload: { courseId: course1.id, mode: 'ExamPrepCoached', linkedExamId: exam.id },
+      })
+    ).json();
+
+    // Record ColdRecall checks on lecture-derived and directly-mapped concepts
+    app.aristotleStore.concepts.recordMasteryCheck({
+      conceptId: lec1ConceptA.id,
+      sessionId: session.id,
+      method: 'ColdRecall',
+      outcome: 'Pass',
+      requestedState: 'Solid',
+      evidenceNote: 'Derived full truth table equivalences from memory cleanly.',
+      nowIso: now,
+    });
+    app.aristotleStore.concepts.recordMasteryCheck({
+      conceptId: lec2MappedConcept.id,
+      sessionId: session.id,
+      method: 'ColdRecall',
+      outcome: 'Fail',
+      requestedState: 'Shaky',
+      evidenceNote: 'Forgot to close nested assumption box during cold recall.',
+      nowIso: now,
+    });
+    expect(lec1ConceptB.id).toBeTruthy();
+
+    // Record a graded exam attempt so both attempt average and ColdRecall pass rate blend
+    const attempt = app.aristotleStore.exams.startExamAttempt(exam.id, {
+      provenance: 'PastExam',
+      mode: 'TimedSimulation',
+    });
+    app.aristotleStore.exams.submitExamAttempt(attempt.id, { timeSpentSec: 900 });
+    app.aristotleStore.exams.recordExamPostmortem(attempt.id, {
+      scoreObtained: 7,
+      scoreMax: 10,
+      gradedItems: [{ questionRef: 'Q1', pointsAwarded: 7, pointsPossible: 10, feedbackMd: 'Good' }],
+      errorTags: [],
+    });
+
+    const [todayRes, overviewRes, readinessRes, examsRes, blueprintRes] = await Promise.all([
+      app.inject({ method: 'GET', url: `/api/v1/dashboard/today?nowIso=${encodeURIComponent(now)}` }),
+      app.inject({ method: 'GET', url: `/api/v1/analytics/overview?nowIso=${encodeURIComponent(now)}` }),
+      app.inject({ method: 'GET', url: `/api/v1/exams/${exam.id}/readiness?nowIso=${encodeURIComponent(now)}` }),
+      app.inject({ method: 'GET', url: `/api/v1/exams?nowIso=${encodeURIComponent(now)}` }),
+      app.inject({ method: 'GET', url: `/api/v1/exams/${exam.id}/blueprint?nowIso=${encodeURIComponent(now)}` }),
+    ]);
+
+    expect(todayRes.statusCode).toBe(200);
+    expect(overviewRes.statusCode).toBe(200);
+    expect(readinessRes.statusCode).toBe(200);
+    expect(examsRes.statusCode).toBe(200);
+    expect(blueprintRes.statusCode).toBe(200);
+
+    const todayBlock = todayRes.json().examPrepBlocks.find((b: { examId: string }) => b.examId === exam.id);
+    const overviewCard = overviewRes.json().examReadiness.find((b: { examId: string }) => b.examId === exam.id);
+    const readinessBody = readinessRes.json();
+    const examSummary = examsRes.json().find((e: { id: string }) => e.id === exam.id);
+    const blueprint = blueprintRes.json();
+
+    // Union scope: 2 concepts from lec1 + 1 concept from exam_concepts = 3 concepts
+    expect(overviewCard.conceptCount).toBe(3);
+    expect(readinessBody.conceptCount).toBe(3);
+    expect(blueprint.coveredConcepts).toHaveLength(3);
+
+    // Exact same readiness % and practiceAccuracyPct (incorporating ColdRecall!) across ALL endpoints
+    const expectedOverall = overviewCard.readiness.overallReadinessPct;
+    const expectedPractice = overviewCard.readiness.practiceAccuracyPct;
+    expect(expectedPractice).toBeCloseTo(64, 1); // 70% * 0.7 + 50% * 0.3 = 64%
+    expect(todayBlock.readiness.overallReadinessPct).toBe(expectedOverall);
+    expect(todayBlock.readiness.practiceAccuracyPct).toBe(expectedPractice);
+    expect(readinessBody.overallReadinessPct).toBe(expectedOverall);
+    expect(readinessBody.practiceAccuracyPct).toBe(expectedPractice);
+    expect(examSummary.readiness.overallReadinessPct).toBe(expectedOverall);
+    expect(examSummary.readiness.practiceAccuracyPct).toBe(expectedPractice);
+    expect(blueprint.readiness.overallReadinessPct).toBe(expectedOverall);
+    expect(blueprint.readiness.practiceAccuracyPct).toBe(expectedPractice);
+  });
+
+  it('excludes archived course catch-up items from ranked triage and never nulls out recommendedWinTarget', async () => {
+    const { app, quartile, course1 } = await createAnalyticsFixture();
+    const now = '2026-11-21T10:00:00.000Z';
+
+    const archivedCourse = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/courses',
+        payload: {
+          quartileId: quartile.id,
+          code: '2OLD0',
+          name: 'Archived Legacy Course',
+          ects: 5,
+          archetype: 'Hybrid',
+          archived: true,
+        },
+      })
+    ).json();
+
+    // Add a Critical catch-up item on the archived course
+    const cuRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/catchup',
+      payload: {
+        courseId: archivedCourse.id,
+        kind: 'MissedLecture',
+        triageTier: 'Critical',
+        estMinutes: 30,
+        description: 'Old archived course critical item',
+      },
+    });
+    expect(cuRes.statusCode).toBe(201);
+
+    const overview = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/analytics/overview?nowIso=${encodeURIComponent(now)}`,
+      })
+    ).json();
+
+    expect(overview.triage.openCount).toBe(0);
+    expect(overview.triage.items).toHaveLength(0);
+    expect(overview.triage.byTier.Critical).toHaveLength(0);
+    expect(overview.recommendedWinTarget).toMatchObject({
+      courseId: course1.id,
+      courseCode: '2IT60',
+    });
+
+    const today = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/dashboard/today?nowIso=${encodeURIComponent(now)}`,
+      })
+    ).json();
+    expect(today.topCatchUpItem).toBeNull();
+  });
+
+  it('rejects invalid nowIso timestamps with 400 across analytics, gamification, and notifications routes', async () => {
+    const { app } = await createAnalyticsFixture();
+
+    const badOverview = await app.inject({
+      method: 'GET',
+      url: '/api/v1/analytics/overview?nowIso=not-a-valid-date',
+    });
+    expect(badOverview.statusCode).toBe(400);
+
+    const badGamif = await app.inject({
+      method: 'GET',
+      url: '/api/v1/gamification?nowIso=2026-99-99T99:99:99Z',
+    });
+    expect(badGamif.statusCode).toBe(400);
+
+    const badSnooze = await app.inject({
+      method: 'POST',
+      url: '/api/v1/notifications/snooze',
+      payload: { minutes: 60, nowIso: 'invalid-timestamp-value' },
+    });
+    expect(badSnooze.statusCode).toBe(400);
+
+    const badRunCheck = await app.inject({
+      method: 'POST',
+      url: '/api/v1/notifications/run-check',
+      payload: { nowIso: 'invalid-timestamp-value' },
+    });
+    expect(badRunCheck.statusCode).toBe(400);
   });
 });

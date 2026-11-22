@@ -122,6 +122,9 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
     enabled: config.notifier?.enabled ?? false,
     intervalMs: config.notifier?.intervalMs,
     runner: config.notifier?.runner,
+    onError: (err) => {
+      app.log.warn({ err }, 'Notifier background check failed');
+    },
   });
   if (config.notifier?.enabled) {
     notifier.start();

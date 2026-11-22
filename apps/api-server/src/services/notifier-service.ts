@@ -78,6 +78,7 @@ export interface NotifierServiceOptions {
   intervalMs?: number;
   runner?: NotificationRunner;
   enabled?: boolean;
+  onError?: (err: unknown) => void;
 }
 
 /**
@@ -121,7 +122,7 @@ export function sendFedoraDesktopNotification(
     try {
       execFn(
         binaryPath,
-        ['--app-name=Aristotle', title, body],
+        ['--app-name=Aristotle', '--', title, body],
         { env: cleanEnv, timeout },
         (err) => {
           if (err) {
@@ -181,8 +182,10 @@ export class NotifierService {
   private readonly intervalMs: number;
   private readonly runner: NotificationRunner;
   private readonly schedulerEnabled: boolean;
+  private readonly onError?: (err: unknown) => void;
   private timer: ReturnType<typeof setInterval> | null = null;
   private snoozedUntilMs: number | null = null;
+  private inFlightCheck: Promise<NotifierCheckResult> | null = null;
 
   constructor(options: NotifierServiceOptions) {
     this.store = options.store;
@@ -193,6 +196,7 @@ export class NotifierService {
     this.runner =
       options.runner ?? ((title, body) => sendFedoraDesktopNotification(title, body));
     this.schedulerEnabled = options.enabled ?? false;
+    this.onError = options.onError;
   }
 
   start(): void {
@@ -200,8 +204,8 @@ export class NotifierService {
       return;
     }
     this.timer = setInterval(() => {
-      void this.runCheck().catch(() => {
-        // Guard against unhandled interval rejections
+      void this.runCheck().catch((err) => {
+        this.onError?.(err);
       });
     }, this.intervalMs);
     this.timer.unref();
@@ -242,7 +246,20 @@ export class NotifierService {
     };
   }
 
-  async runCheck(nowDate: Date = new Date()): Promise<NotifierCheckResult> {
+  runCheck(nowDate: Date = new Date()): Promise<NotifierCheckResult> {
+    if (this.inFlightCheck) {
+      return this.inFlightCheck;
+    }
+    const checkPromise = this.executeRunCheck(nowDate).finally(() => {
+      if (this.inFlightCheck === checkPromise) {
+        this.inFlightCheck = null;
+      }
+    });
+    this.inFlightCheck = checkPromise;
+    return checkPromise;
+  }
+
+  private async executeRunCheck(nowDate: Date): Promise<NotifierCheckResult> {
     const nowIsoStr = nowDate.toISOString();
     const nowMs = nowDate.getTime();
     const dayDate = nowIsoStr.slice(0, 10);
@@ -357,8 +374,12 @@ export class NotifierService {
 
     // 4. Gentle, guilt-free inactivity re-entry nudge
     const inactivity = this.store.queue.getInactivitySummary(nowIsoStr);
+    const inactivityDaysThreshold = Math.max(
+      1,
+      Math.floor(profile.notificationPrefs.inactivityDays || 1)
+    );
     if (
-      inactivity.inactiveDays >= profile.notificationPrefs.inactivityDays &&
+      inactivity.inactiveDays >= inactivityDaysThreshold &&
       activeCourses.length > 0
     ) {
       const gentleCourse = activeCourses[0]!;

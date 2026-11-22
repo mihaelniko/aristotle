@@ -500,6 +500,15 @@ export function StudyDeskPage() {
                 ];
             return { ...prev, agenda };
           });
+          void queryClient.invalidateQueries({
+            queryKey: ['course-concepts', frame.concept.courseId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ['concept-detail', frame.concept.id],
+          });
+          void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+          void queryClient.invalidateQueries({ queryKey: ['gamification'] });
+          void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
           break;
         case 'hint_tier.updated':
           setHintTier(frame.tier);
@@ -507,6 +516,11 @@ export function StudyDeskPage() {
         case 'aha.logged':
           setAhaNotice(`Aha! logged: ${frame.entry.studentInsight}`);
           setTimeout(() => setAhaNotice(null), 5000);
+          void queryClient.invalidateQueries({ queryKey: ['aha'] });
+          void queryClient.invalidateQueries({ queryKey: ['gamification'] });
+          void queryClient.invalidateQueries({ queryKey: ['concept-detail'] });
+          void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+          void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
           break;
         case 'stage.changed':
           setSession((prev) => (prev ? { ...prev, stage: frame.stage } : prev));
@@ -836,6 +850,16 @@ export function StudyDeskPage() {
       });
       hydrateFromSession(ended);
       setStreaming(null);
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
+      if (ended.courseId) {
+        void queryClient.invalidateQueries({ queryKey: ['course-concepts', ended.courseId] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['concept-detail'] });
+      void queryClient.invalidateQueries({ queryKey: ['aha'] });
+      void queryClient.invalidateQueries({ queryKey: ['catchup'] });
+      void queryClient.invalidateQueries({ queryKey: ['learner-profile'] });
     } catch (err) {
       setRuntimeError({
         code: 'INTERNAL',
@@ -854,6 +878,7 @@ export function StudyDeskPage() {
     turns.length,
     session?.summaryMd,
     hydrateFromSession,
+    queryClient,
   ]);
 
   const handleHandoffPart2 = useCallback(async () => {
@@ -954,6 +979,12 @@ export function StudyDeskPage() {
       }
       void queryClient.invalidateQueries({ queryKey: ['exams'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
+      void queryClient.invalidateQueries({ queryKey: ['concept-detail'] });
+      void queryClient.invalidateQueries({ queryKey: ['aha'] });
+      void queryClient.invalidateQueries({ queryKey: ['catchup'] });
+      void queryClient.invalidateQueries({ queryKey: ['learner-profile'] });
     },
     [courseId, linkedExam, queryClient]
   );

@@ -194,11 +194,32 @@ function buildLiveDossier(ctx: HandlerContext): SessionDossier {
   }));
 
   const graph = store.concepts.getConceptGraph(session.courseId);
+  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
   const linkedLectureSet = new Set(session.linkedLectureIds);
-  const targetNodes =
+
+  const agendaNodes: typeof graph.nodes = [];
+  if (session.agenda.length > 0) {
+    const seenAgendaIds = new Set<string>();
+    for (const item of session.agenda) {
+      if (seenAgendaIds.has(item.conceptId)) continue;
+      const node = nodeById.get(item.conceptId);
+      if (node) {
+        seenAgendaIds.add(node.id);
+        agendaNodes.push(node);
+      }
+    }
+  }
+
+  const lectureFiltered =
     linkedLectureSet.size > 0
       ? graph.nodes.filter((n) => n.lectureId !== null && linkedLectureSet.has(n.lectureId))
-      : graph.nodes.slice(0, 20);
+      : [];
+  const targetNodes =
+    agendaNodes.length > 0
+      ? agendaNodes
+      : lectureFiltered.length > 0
+        ? lectureFiltered
+        : graph.nodes.slice(0, 20);
 
   const targetIdSet = new Set(targetNodes.map((n) => n.id));
   const prereqIds = new Set<string>();
@@ -207,7 +228,6 @@ function buildLiveDossier(ctx: HandlerContext): SessionDossier {
       prereqIds.add(edge.prerequisiteId);
     }
   }
-  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
   const prerequisiteSnapshots = Array.from(prereqIds)
     .map((id) => nodeById.get(id))
     .filter((n): n is NonNullable<typeof n> => Boolean(n))
@@ -217,20 +237,29 @@ function buildLiveDossier(ctx: HandlerContext): SessionDossier {
       masteryState: n.masteryState,
     }));
 
+  const warmupLimit = Number.isFinite(profile.pacingProfile.warmupConcepts)
+    ? Math.max(0, Math.floor(profile.pacingProfile.warmupConcepts))
+    : 2;
   const nowStr = nowIso();
   const nowMs = Date.parse(nowStr);
-  const dueColdRecalls = store.concepts.listDueColdRecalls(session.courseId, nowStr).map((n) => {
-    const refTime = n.lastVerifiedAt ?? n.updatedAt;
-    const refMs = Date.parse(refTime);
-    const daysSinceVerified = Number.isNaN(refMs)
-      ? 0
-      : Math.max(0, Number(((nowMs - refMs) / DAY_MS).toFixed(1)));
-    return {
-      id: n.id,
-      title: n.title,
-      daysSinceVerified,
-    };
-  });
+  const dueColdRecalls =
+    warmupLimit === 0
+      ? []
+      : store.concepts
+          .listDueColdRecalls(session.courseId, nowStr)
+          .slice(0, warmupLimit)
+          .map((n) => {
+            const refTime = n.lastVerifiedAt ?? n.updatedAt;
+            const refMs = Date.parse(refTime);
+            const daysSinceVerified = Number.isNaN(refMs)
+              ? 0
+              : Math.max(0, Number(((nowMs - refMs) / DAY_MS).toFixed(1)));
+            return {
+              id: n.id,
+              title: n.title,
+              daysSinceVerified,
+            };
+          });
 
   const cutoffMs = nowMs + 14 * DAY_MS;
   const upcomingDeadlines14d: SessionDossier['openCourseContext']['upcomingDeadlines14d'] = [];

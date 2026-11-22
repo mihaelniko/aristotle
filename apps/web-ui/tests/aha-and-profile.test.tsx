@@ -487,6 +487,66 @@ describe('LearnerProfilePage (Task 3.2)', () => {
     expect(stepInput).toHaveValue(12);
     expect(quietCheckbox).not.toBeChecked();
   });
+
+  it('supports Notification Snooze buttons, duplicate pattern short-circuit, dismissible prop error, and archived course blind spot fallback', async () => {
+    const user = userEvent.setup();
+    const onUpdateProfile = vi.fn().mockResolvedValue(undefined);
+    const onSnoozeNotifications = vi.fn().mockResolvedValue(undefined);
+    const archivedBlindSpotProfile: LearnerProfile = {
+      ...SAMPLE_PROFILE,
+      blindSpots: [
+        ...SAMPLE_PROFILE.blindSpots,
+        {
+          courseCode: '2OLD0',
+          domain: 'Automata',
+          description: 'Forgets epsilon transitions',
+          observedAt: '2026-11-18T10:00:00.000Z',
+        },
+      ],
+    };
+
+    render(
+      <LearnerProfilePage
+        profile={archivedBlindSpotProfile}
+        courses={COURSES}
+        notificationStatus={{
+          enabled: true,
+          running: true,
+          inQuietHours: false,
+          snoozedUntil: '2026-11-22T15:30:00.000Z',
+          recentNotifications: [],
+        }}
+        errorMessage="Transient sync warning"
+        onUpdateProfile={onUpdateProfile}
+        onSnoozeNotifications={onSnoozeNotifications}
+      />
+    );
+
+    // Dismissing a prop error hides the alert cleanly
+    expect(screen.getByRole('alert')).toHaveTextContent(/Transient sync warning/i);
+    await user.click(screen.getByRole('button', { name: /^Dismiss$/i }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Snooze banner & quick snooze buttons
+    expect(screen.getByText(/Notifications snoozed until/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Snooze 4h/i }));
+    expect(onSnoozeNotifications).toHaveBeenCalledWith(240);
+
+    // Duplicate effective pattern (case-insensitive) short-circuits without calling onUpdateProfile
+    await user.type(
+      screen.getByLabelText(/New effective explanation pattern/i),
+      'SMALL CONCRETE EXAMPLES BEFORE FORMAL DEFINITIONS'
+    );
+    await user.click(screen.getByRole('button', { name: /Add Effective Pattern/i }));
+    expect(screen.getByText(/That pattern is already listed\./i)).toBeInTheDocument();
+    expect(onUpdateProfile).not.toHaveBeenCalled();
+
+    // Editing a blind spot belonging to an archived course preserves its courseCode via fallback <option>
+    await user.click(screen.getByRole('button', { name: /Edit blind spot: Automata/i }));
+    const editCourseSelect = screen.getByLabelText(/Edit blind spot course/i) as HTMLSelectElement;
+    expect(editCourseSelect.value).toBe('2OLD0');
+    expect(within(editCourseSelect).getByRole('option', { name: /2OLD0 \(Archived\)/i })).toBeInTheDocument();
+  });
 });
 
 describe('AhaJournalPage (Task 3.2)', () => {
@@ -579,5 +639,42 @@ describe('AhaJournalPage (Task 3.2)', () => {
     const deleteButtons = screen.getAllByRole('button', { name: /^Delete$/i });
     await user.click(deleteButtons[0]!);
     expect(onDeleteEntry).toHaveBeenCalledWith('aha-1');
+  });
+
+  it('dismisses prop errors cleanly and renders an archived course fallback option when editing an archived-course entry', async () => {
+    const user = userEvent.setup();
+    const archivedAha: EnrichedAhaEntry = {
+      id: 'aha-archived',
+      courseId: 'c-archived',
+      courseCode: '2OLD0',
+      courseName: 'Archived Course',
+      conceptId: null,
+      conceptTitle: null,
+      sessionId: null,
+      studentInsight: 'Archived insight that still needs editing cleanly.',
+      triggerAnalogy: 'Old textbook analogy',
+      markdownExportRef: null,
+      createdAt: '2026-10-01T10:00:00.000Z',
+      updatedAt: '2026-10-01T10:00:00.000Z',
+    };
+
+    render(
+      <AhaJournalPage
+        entries={[archivedAha]}
+        courses={COURSES}
+        errorMessage="API warning from parent"
+      />
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/API warning from parent/i);
+    await user.click(screen.getByRole('button', { name: /^Dismiss$/i }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^Edit$/i }));
+    const courseSelect = screen.getByLabelText(/^Course$/i) as HTMLSelectElement;
+    expect(courseSelect.value).toBe('c-archived');
+    expect(
+      within(courseSelect).getByRole('option', { name: /2OLD0 — Archived Course \(Archived\)/i })
+    ).toBeInTheDocument();
   });
 });

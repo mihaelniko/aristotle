@@ -6,6 +6,7 @@ import {
   type Course,
   type LearnerBlindSpot,
   type LearnerProfile,
+  type NotificationStatusResponse,
   type UpdateLearnerProfileRequest,
 } from '../lib/api-client.js';
 import {
@@ -22,8 +23,10 @@ import { formatDateShort } from '../components/profile/formatDate.js';
 export interface LearnerProfilePageProps {
   profile?: LearnerProfile;
   courses?: Course[];
+  notificationStatus?: NotificationStatusResponse | null;
   onUpdateProfile?: (patch: UpdateLearnerProfileRequest) => Promise<LearnerProfile | void> | void;
   onToggleCourseMute?: (courseId: string, notificationsMuted: boolean) => Promise<void> | void;
+  onSnoozeNotifications?: (minutes: number) => Promise<NotificationStatusResponse | void> | void;
   onRetry?: () => void;
   isLoading?: boolean;
   isRetrying?: boolean;
@@ -51,15 +54,19 @@ const BLIND_SPOT_NOTICES: Record<BlindSpotMutationAction, string> = {
 function LearnerProfileView({
   profile,
   courses = [],
+  notificationStatus = null,
   onUpdateProfile,
   onToggleCourseMute,
+  onSnoozeNotifications,
   onRetry,
   isLoading = false,
   isRetrying = false,
   errorMessage = null,
 }: LearnerProfilePageProps) {
   const [saving, setSaving] = useState(false);
+  const [snoozing, setSnoozing] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [dismissedPropError, setDismissedPropError] = useState<string | null>(null);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
   async function commitPatch(patch: UpdateLearnerProfileRequest, notice: string): Promise<boolean> {
@@ -104,7 +111,27 @@ function LearnerProfileView({
     }
   };
 
-  const activeError = localError ?? errorMessage;
+  const handleSnoozeNotifications = async (minutes: number): Promise<void> => {
+    if (!onSnoozeNotifications || snoozing) return;
+    setSnoozing(true);
+    setLocalError(null);
+    setSavedBanner(null);
+    try {
+      await onSnoozeNotifications(minutes);
+      const label = minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
+      setSavedBanner(`Notifications snoozed for ${label}.`);
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : 'Unable to snooze Fedora desktop notifications.'
+      );
+    } finally {
+      setSnoozing(false);
+    }
+  };
+
+  const visiblePropError =
+    errorMessage && errorMessage !== dismissedPropError ? errorMessage : null;
+  const activeError = localError ?? visiblePropError;
   const loadErrorText =
     errorMessage ?? 'Could not load your Learner Profile from the local API server.';
 
@@ -192,7 +219,13 @@ function LearnerProfileView({
               <span>{activeError}</span>
               <button
                 type="button"
-                onClick={() => setLocalError(null)}
+                onClick={() => {
+                  if (localError) {
+                    setLocalError(null);
+                  } else if (errorMessage) {
+                    setDismissedPropError(errorMessage);
+                  }
+                }}
                 className="desk-btn-secondary px-2 py-1 text-xs cursor-pointer"
               >
                 Dismiss
@@ -282,14 +315,17 @@ function LearnerProfileView({
             idleTimeoutSec={profile.idleTimeoutSec}
             quietHours={profile.quietHours}
             notificationPrefs={profile.notificationPrefs}
+            notificationStatus={notificationStatus}
             courses={courses}
             saving={saving}
+            snoozing={snoozing}
             onSavePreferences={(patch) => commitPatch(patch, 'Preferences saved.')}
             onValidationError={(message) => {
               setSavedBanner(null);
               setLocalError(message);
             }}
             onToggleCourseMute={handleToggleCourseMute}
+            onSnoozeNotifications={onSnoozeNotifications ? handleSnoozeNotifications : undefined}
           />
         </>
       )}
@@ -312,11 +348,22 @@ function LiveLearnerProfilePage(props: LearnerProfilePageProps) {
     enabled: props.courses === undefined,
   });
 
+  const resolvedProfile = props.profile ?? profileQuery.data;
+
+  const notificationStatusQuery = useQuery({
+    queryKey: ['notifications-status'],
+    queryFn: () => apiClient.getNotificationStatus(),
+    enabled: props.notificationStatus === undefined && Boolean(resolvedProfile),
+  });
+
   const updateProfileMutation = useMutation({
     mutationFn: (patch: UpdateLearnerProfileRequest) => apiClient.updateLearnerProfile(patch),
     onSuccess: (updated) => {
       queryClient.setQueryData(['learner-profile'], updated);
+      void queryClient.invalidateQueries({ queryKey: ['learner-profile'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications-status'] });
     },
   });
 
@@ -330,13 +377,23 @@ function LiveLearnerProfilePage(props: LearnerProfilePageProps) {
     }) => apiClient.updateCourse(courseId, { notificationsMuted }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['courses'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications-status'] });
+    },
+  });
+
+  const snoozeNotificationsMutation = useMutation({
+    mutationFn: (minutes: number) => apiClient.snoozeNotifications(minutes),
+    onSuccess: (status) => {
+      queryClient.setQueryData(['notifications-status'], status);
+      void queryClient.invalidateQueries({ queryKey: ['notifications-status'] });
     },
   });
 
   return (
     <LearnerProfileView
-      profile={props.profile ?? profileQuery.data}
+      profile={resolvedProfile}
       courses={props.courses ?? coursesQuery.data ?? []}
+      notificationStatus={props.notificationStatus ?? notificationStatusQuery.data ?? null}
       onUpdateProfile={async (patch) => {
         if (props.onUpdateProfile) {
           return await props.onUpdateProfile(patch);
@@ -349,6 +406,12 @@ function LiveLearnerProfilePage(props: LearnerProfilePageProps) {
           return;
         }
         await muteCourseMutation.mutateAsync({ courseId, notificationsMuted });
+      }}
+      onSnoozeNotifications={async (minutes) => {
+        if (props.onSnoozeNotifications) {
+          return await props.onSnoozeNotifications(minutes);
+        }
+        return await snoozeNotificationsMutation.mutateAsync(minutes);
       }}
       onRetry={
         props.onRetry ??

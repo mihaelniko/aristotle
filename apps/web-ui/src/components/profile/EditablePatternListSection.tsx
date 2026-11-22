@@ -38,6 +38,7 @@ export function EditablePatternListSection({
   const [newPattern, setNewPattern] = useState('');
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [editingVal, setEditingVal] = useState('');
+  const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
 
   const patternsKey = JSON.stringify(patterns);
   useEffect(() => {
@@ -49,7 +50,12 @@ export function EditablePatternListSection({
     const trimmed = newPattern.trim();
     if (!trimmed) return;
     const exists = items.some((p) => p.trim().toLowerCase() === trimmed.toLowerCase());
-    const next = exists ? items : [...items, trimmed];
+    if (exists) {
+      setDuplicateNotice('That pattern is already listed.');
+      return;
+    }
+    setDuplicateNotice(null);
+    const next = [...items, trimmed];
     const ok = await onSavePatterns(next, 'added');
     if (ok) {
       setItems(next);
@@ -60,6 +66,7 @@ export function EditablePatternListSection({
   const handleSaveEdit = async (idx: number) => {
     const trimmed = editingVal.trim();
     if (!trimmed) return;
+    setDuplicateNotice(null);
     const next = items.map((item, i) => (i === idx ? trimmed : item));
     const ok = await onSavePatterns(next, 'updated');
     if (ok) {
@@ -70,6 +77,7 @@ export function EditablePatternListSection({
   };
 
   const handleDelete = async (idx: number) => {
+    setDuplicateNotice(null);
     const next = items.filter((_, i) => i !== idx);
     const ok = await onSavePatterns(next, 'removed');
     if (ok) {
@@ -184,7 +192,10 @@ export function EditablePatternListSection({
           aria-label={addInputLabel}
           type="text"
           value={newPattern}
-          onChange={(e) => setNewPattern(e.target.value)}
+          onChange={(e) => {
+            setNewPattern(e.target.value);
+            if (duplicateNotice) setDuplicateNotice(null);
+          }}
           placeholder={addPlaceholder}
           className="desk-input flex-1 text-xs"
         />
@@ -197,6 +208,12 @@ export function EditablePatternListSection({
           {addButtonLabel}
         </button>
       </form>
+
+      {duplicateNotice && (
+        <p role="status" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+          {duplicateNotice}
+        </p>
+      )}
     </section>
   );
 }

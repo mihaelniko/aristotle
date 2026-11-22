@@ -59,6 +59,12 @@ describe('agent-runtime contracts and ACP isolation', () => {
         title: 'Breadth-First Search & Shortest Paths',
       }),
     ]);
+
+    // Respects learnerProfile.pacingProfile.warmupConcepts cap (including 0)
+    store.queue.updateLearnerProfile({ pacingProfile: { warmupConcepts: 0 } });
+    const noWarmupDossier = buildSessionDossier(store, sessionId);
+    expect(noWarmupDossier.dueColdRecalls).toEqual([]);
+
     store.close();
   });
 

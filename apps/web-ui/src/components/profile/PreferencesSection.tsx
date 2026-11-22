@@ -3,6 +3,7 @@ import { Bell, BellOff, Clock, Compass, Moon, Save, Sparkles } from 'lucide-reac
 import type {
   Course,
   LearnerProfile,
+  NotificationStatusResponse,
   UpdateLearnerProfileRequest,
 } from '../../lib/api-client.js';
 
@@ -12,11 +13,25 @@ export interface PreferencesSectionProps {
   idleTimeoutSec: number;
   quietHours: LearnerProfile['quietHours'];
   notificationPrefs: LearnerProfile['notificationPrefs'];
+  notificationStatus?: NotificationStatusResponse | null;
   courses: Course[];
   saving: boolean;
+  snoozing?: boolean;
   onSavePreferences: (patch: UpdateLearnerProfileRequest) => Promise<boolean>;
   onValidationError: (message: string) => void;
   onToggleCourseMute: (course: Course, nextMuted: boolean) => Promise<boolean>;
+  onSnoozeNotifications?: (minutes: number) => Promise<void> | void;
+}
+
+function formatSnoozedUntil(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return iso;
+  return new Date(parsed).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export function PreferencesSection({
@@ -25,11 +40,14 @@ export function PreferencesSection({
   idleTimeoutSec,
   quietHours,
   notificationPrefs,
+  notificationStatus = null,
   courses,
   saving,
+  snoozing = false,
   onSavePreferences,
   onValidationError,
   onToggleCourseMute,
+  onSnoozeNotifications,
 }: PreferencesSectionProps) {
   const { preferredStepMinutes, comfortableSessionMinutes, warmupConcepts } = pacingProfile;
   const { enabled: quietHoursEnabled, start: quietHoursStart, end: quietHoursEnd } = quietHours;
@@ -398,6 +416,54 @@ export function PreferencesSection({
               />
             </label>
           </div>
+
+          {(onSnoozeNotifications || notificationStatus?.snoozedUntil) && (
+            <div
+              className="pt-2.5 border-t space-y-2"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span style={{ color: 'var(--ink-secondary)' }}>Quick Snooze</span>
+                {notificationStatus?.snoozedUntil ? (
+                  <span
+                    className="font-mono-code text-[11px] px-2 py-0.5 rounded-full"
+                    style={{
+                      backgroundColor: 'var(--accent-amber-soft)',
+                      color: 'var(--accent-amber)',
+                    }}
+                  >
+                    Notifications snoozed until {formatSnoozedUntil(notificationStatus.snoozedUntil)}
+                  </span>
+                ) : (
+                  <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                    {notificationStatus?.inQuietHours ? 'Quiet hours active' : 'Not snoozed'}
+                  </span>
+                )}
+              </div>
+
+              {onSnoozeNotifications && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { label: 'Snooze 1h', minutes: 60 },
+                      { label: 'Snooze 4h', minutes: 240 },
+                      { label: 'Snooze 24h', minutes: 1440 },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.minutes}
+                      type="button"
+                      disabled={snoozing || !notifEnabled}
+                      onClick={() => void onSnoozeNotifications(opt.minutes)}
+                      className="desk-btn-secondary px-2.5 py-1 text-xs cursor-pointer"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

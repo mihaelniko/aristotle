@@ -452,25 +452,35 @@ export function buildSessionDossier(
       masteryState: n.masteryState,
     }));
 
-  // Due cold recalls
+  // Learner profile (used for warmup concept cap and dossier learnerProfileSlice)
+  const profile = store.queue.getLearnerProfile();
+  const warmupLimit = Number.isFinite(profile.pacingProfile.warmupConcepts)
+    ? Math.max(0, Math.floor(profile.pacingProfile.warmupConcepts))
+    : 2;
+
+  // Due cold recalls (bounded by learner's warmupConcepts pacing preference)
   const nowStr = nowIsoOverride ?? nowIso();
   const parsedNowMs = Date.parse(nowStr);
   const nowMs = Number.isNaN(parsedNowMs) ? Date.now() : parsedNowMs;
 
-  const dueColdRecalls: SessionDossier['dueColdRecalls'] = store.concepts
-    .listDueColdRecalls(session.courseId, nowStr)
-    .map((n) => {
-      const refTime = n.lastVerifiedAt ?? n.updatedAt;
-      const refMs = Date.parse(refTime);
-      const daysSinceVerified = Number.isNaN(refMs)
-        ? 0
-        : Math.max(0, Number(((nowMs - refMs) / DAY_MS).toFixed(1)));
-      return {
-        id: n.id,
-        title: n.title,
-        daysSinceVerified,
-      };
-    });
+  const dueColdRecalls: SessionDossier['dueColdRecalls'] =
+    warmupLimit === 0
+      ? []
+      : store.concepts
+          .listDueColdRecalls(session.courseId, nowStr)
+          .slice(0, warmupLimit)
+          .map((n) => {
+            const refTime = n.lastVerifiedAt ?? n.updatedAt;
+            const refMs = Date.parse(refTime);
+            const daysSinceVerified = Number.isNaN(refMs)
+              ? 0
+              : Math.max(0, Number(((nowMs - refMs) / DAY_MS).toFixed(1)));
+            return {
+              id: n.id,
+              title: n.title,
+              daysSinceVerified,
+            };
+          });
 
   // Upcoming deadlines within 14d
   const cutoffMs = nowMs + 14 * DAY_MS;
@@ -514,7 +524,6 @@ export function buildSessionDossier(
     }));
 
   // Learner profile slice (filter blind spots relevant to this course or general)
-  const profile = store.queue.getLearnerProfile();
   const relevantBlindSpots = profile.blindSpots
     .filter((spot) => !spot.courseCode || spot.courseCode === course.code)
     .map((spot) => `[${spot.domain}] ${spot.description}`);

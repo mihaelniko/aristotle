@@ -959,4 +959,80 @@ describe('aristotle-mcp contract and mode security', () => {
       expect(afterClose).not.toContain(payload);
     }
   });
+
+  it('resolves session.agenda concepts first in get_session_dossier with upstream prerequisites and honors warmupConcepts limit', async () => {
+    const fx = await makeFixture({ mode: 'LectureLearning' });
+
+    const lecture2 = fx.store.academic.createLecture({
+      courseId: fx.courseId,
+      weekNumber: 2,
+      title: 'Quantifiers & First-Order Proofs',
+      status: 'Planned',
+    });
+
+    const cPrereq = fx.store.concepts.createConcept({
+      courseId: fx.courseId,
+      lectureId: fx.lectureId,
+      title: 'Truth Tables Foundation',
+      summary: 'Boolean connectives',
+    });
+    const cTargetA = fx.store.concepts.createConcept({
+      courseId: fx.courseId,
+      lectureId: lecture2.id,
+      title: 'Universal Quantifier Intro',
+      summary: 'Arbitrary element generalization',
+      prerequisiteIds: [cPrereq.id],
+    });
+    const cTargetB = fx.store.concepts.createConcept({
+      courseId: fx.courseId,
+      lectureId: lecture2.id,
+      title: 'Existential Quantifier Elim',
+      summary: 'Fresh witness elimination',
+      prerequisiteIds: [cTargetA.id],
+    });
+
+    // Put cTargetB before cTargetA with a duplicate to verify order preservation & deduplication
+    fx.store.sessions.updateSession(fx.sessionId, {
+      agenda: [
+        { conceptId: cTargetB.id, title: cTargetB.title, status: 'Untouched' },
+        { conceptId: cTargetA.id, title: cTargetA.title, status: 'Untouched' },
+        { conceptId: cTargetB.id, title: cTargetB.title, status: 'Untouched' },
+      ],
+    });
+
+    // Make 3 concepts overdue for cold recall
+    const pastIso = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
+    for (const id of [cPrereq.id, cTargetA.id, cTargetB.id]) {
+      fx.store.db.raw
+        .prepare(
+          `UPDATE concept_nodes
+           SET mastery_state = 'Solid', first_solid_at = ?, last_verified_at = ?, next_review_at = ?
+           WHERE id = ?`
+        )
+        .run(pastIso, pastIso, pastIso, id);
+    }
+
+    // Limit warmupConcepts to 1
+    fx.store.queue.updateLearnerProfile({ pacingProfile: { warmupConcepts: 1 } });
+
+    const res = await fx.call('get_session_dossier', {});
+    expect(res.isError).toBe(false);
+    const structured = res.structured as {
+      targetConcepts: Array<{ id: string; title: string }>;
+      prerequisiteSnapshots: Array<{ id: string; title: string }>;
+      dueColdRecalls: Array<{ id: string; title: string }>;
+    };
+
+    expect(structured.targetConcepts.map((c) => c.id)).toEqual([cTargetB.id, cTargetA.id]);
+    // Upstream prereq cPrereq is NOT in targetConcepts so it must appear in prerequisiteSnapshots;
+    // cTargetA IS in targetConcepts so it must NOT be duplicated in prerequisiteSnapshots.
+    expect(structured.prerequisiteSnapshots.map((p) => p.id)).toEqual([cPrereq.id]);
+    expect(structured.dueColdRecalls).toHaveLength(1);
+
+    // Setting warmupConcepts to 0 suppresses dueColdRecalls cleanly
+    fx.store.queue.updateLearnerProfile({ pacingProfile: { warmupConcepts: 0 } });
+    const zeroWarmup = await fx.call('get_session_dossier', {});
+    expect(zeroWarmup.isError).toBe(false);
+    expect((zeroWarmup.structured as { dueColdRecalls: unknown[] }).dueColdRecalls).toEqual([]);
+  });
 });

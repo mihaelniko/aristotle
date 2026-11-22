@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Background,
@@ -66,6 +66,26 @@ function getErrorMessage(err: unknown, fallback: string): string {
     return err.message;
   }
   return fallback;
+}
+
+function useStableNowMs(nowIso?: string): number {
+  const [clockMs, setClockMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (nowIso) return;
+    const id = setInterval(() => {
+      setClockMs(Date.now());
+    }, 60_000);
+    return () => clearInterval(id);
+  }, [nowIso]);
+
+  if (nowIso) {
+    const parsed = Date.parse(nowIso);
+    if (!Number.isNaN(parsed)) {
+      return parsed;
+    }
+  }
+  return clockMs;
 }
 
 interface CourseSkillTreeViewProps {
@@ -687,32 +707,36 @@ function LiveCourseSkillTree({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['course-concepts', courseId] });
       void queryClient.invalidateQueries({ queryKey: ['course-pass-risk', courseId] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
     },
   });
 
   const addEdgeMutation = useMutation({
     mutationFn: ({ prerequisiteId, dependentId }: { prerequisiteId: string; dependentId: string }) =>
       apiClient.addConceptEdge(courseId, { prerequisiteId, dependentId }),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: ['course-concepts', courseId] });
-      if (selectedConceptId) {
-        void queryClient.invalidateQueries({ queryKey: ['concept-detail', selectedConceptId] });
-      }
+      void queryClient.invalidateQueries({ queryKey: ['concept-detail', variables.prerequisiteId] });
+      void queryClient.invalidateQueries({ queryKey: ['concept-detail', variables.dependentId] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
     },
   });
 
   const removeEdgeMutation = useMutation({
     mutationFn: ({ prerequisiteId, dependentId }: { prerequisiteId: string; dependentId: string }) =>
       apiClient.removeConceptEdge(courseId, { prerequisiteId, dependentId }),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: ['course-concepts', courseId] });
-      if (selectedConceptId) {
-        void queryClient.invalidateQueries({ queryKey: ['concept-detail', selectedConceptId] });
-      }
+      void queryClient.invalidateQueries({ queryKey: ['concept-detail', variables.prerequisiteId] });
+      void queryClient.invalidateQueries({ queryKey: ['concept-detail', variables.dependentId] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
     },
   });
 
-  const nowMs = nowIso ? Date.parse(nowIso) : Date.now();
+  const nowMs = useStableNowMs(nowIso);
   const graphError = graphQuery.isError
     ? getErrorMessage(graphQuery.error, 'Could not load course skill tree.')
     : null;
@@ -739,7 +763,7 @@ function LiveCourseSkillTree({
       onRetryDetail={() => {
         void detailQuery.refetch();
       }}
-      nowMs={Number.isNaN(nowMs) ? Date.now() : nowMs}
+      nowMs={nowMs}
       studyPending={studyPending}
       onStudyConcept={onStudyConcept}
       onCreateConcept={async (input) => {
@@ -766,8 +790,7 @@ function ControlledCourseSkillTree(props: ControlledCourseSkillTreeProps) {
   const edges = props.edges ?? [];
   const lectures = props.lectures ?? [];
   const assets = props.assets ?? [];
-  const parsedNow = props.nowIso ? Date.parse(props.nowIso) : Date.now();
-  const nowMs = Number.isNaN(parsedNow) ? Date.now() : parsedNow;
+  const nowMs = useStableNowMs(props.nowIso);
 
   const selectedDetail: ConceptDetailResponse | null = useMemo(() => {
     if (!selectedConceptId) return null;

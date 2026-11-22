@@ -18,6 +18,7 @@ export { newId, nowIso } from './ids.js';
 export * from './calculators/index.js';
 export * from './repositories/academic-repo.js';
 export * from './repositories/concept-repo.js';
+export * from './repositories/exam-readiness-helper.js';
 export * from './repositories/exam-repo.js';
 export * from './repositories/gamification-repo.js';
 export * from './repositories/session-repo.js';
