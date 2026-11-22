@@ -51,6 +51,7 @@ const PreviewIcsBodySchema = z.object({
 
 const ApplyIcsBodySchema = z.object({
   confirmed: z.boolean().optional(),
+  previewHash: z.string().regex(/^[a-f0-9]{64}$/, 'previewHash must be a 64-char hex SHA-256 hash').optional(),
   quartileId: z.string().min(1).optional(),
   applyRemovals: z.boolean().optional(),
   selectedExternalUids: z.array(z.string().min(1)).optional(),
@@ -77,13 +78,22 @@ function resolveTargetQuartile(store: DomainStore, quartileId?: string): Quartil
 function resolveWindowBounds(quartile: Quartile | null): {
   windowStart: string;
   windowEnd: string;
+  resitWindowEnd?: string;
   quartileStartDate: string;
 } {
   if (quartile) {
-    const endDate = quartile.resitEndDate ?? quartile.examEndDate ?? quartile.endDate;
+    const regularEndDate =
+      quartile.examEndDate && quartile.examEndDate > quartile.endDate
+        ? quartile.examEndDate
+        : quartile.endDate;
+    const resitWindowEnd =
+      quartile.resitEndDate && quartile.resitEndDate > regularEndDate
+        ? `${quartile.resitEndDate}T23:59:59.999Z`
+        : undefined;
     return {
       windowStart: `${quartile.startDate}T00:00:00.000Z`,
-      windowEnd: `${endDate}T23:59:59.999Z`,
+      windowEnd: `${regularEndDate}T23:59:59.999Z`,
+      resitWindowEnd,
       quartileStartDate: quartile.startDate,
     };
   }
@@ -277,11 +287,13 @@ export async function registerConnectorRoutes(
     const body = parseBody(UpdateIcsSubscriptionBodySchema, request.body);
     const normalizedFeedUrl =
       body.feedUrl !== undefined ? validateIcsFeedUrl(body.feedUrl).normalizedUrl : undefined;
+    const shouldResetEtag = body.feedUrl !== undefined || body.courseMapping !== undefined;
     const updated = deps.store.connectors.updateSubscription(request.params.id, {
       label: body.label,
       feedUrl: normalizedFeedUrl,
       courseMapping: body.courseMapping,
       enabled: body.enabled,
+      ...(shouldResetEtag ? { lastEtag: null } : {}),
     });
     if (!updated) {
       throw new HttpError(
@@ -309,7 +321,8 @@ export async function registerConnectorRoutes(
     const subscription = getSubscriptionOrThrow(request.params.id);
     const body = parseBody(PreviewIcsBodySchema, request.body ?? {});
     const quartile = resolveTargetQuartile(deps.store, body.quartileId);
-    const { windowStart, windowEnd, quartileStartDate } = resolveWindowBounds(quartile);
+    const { windowStart, windowEnd, resitWindowEnd, quartileStartDate } =
+      resolveWindowBounds(quartile);
 
     const previouslySynced = deps.store.connectors.listSyncedEvents(subscription.id);
     const fetchResult = await effectiveFetcher.fetch({
@@ -342,6 +355,7 @@ export async function registerConnectorRoutes(
       kind: subscription.kind,
       windowStart,
       windowEnd,
+      resitWindowEnd,
       quartileStartDate,
       courseMapping: subscription.courseMapping,
       courses,
@@ -378,8 +392,17 @@ export async function registerConnectorRoutes(
       );
     }
 
+    if (!body.previewHash) {
+      throw new HttpError(
+        400,
+        'ERR_PREVIEW_HASH_REQUIRED',
+        'previewHash from a fresh Preview Sync response is required before applying .ics sync changes.'
+      );
+    }
+
     const quartile = resolveTargetQuartile(deps.store, body.quartileId);
-    const { windowStart, windowEnd, quartileStartDate } = resolveWindowBounds(quartile);
+    const { windowStart, windowEnd, resitWindowEnd, quartileStartDate } =
+      resolveWindowBounds(quartile);
     const courses = loadTargetCourses(quartile);
 
     // Fetch fresh feed without If-None-Match so full content is available to apply
@@ -404,6 +427,7 @@ export async function registerConnectorRoutes(
       kind: subscription.kind,
       windowStart,
       windowEnd,
+      resitWindowEnd,
       quartileStartDate,
       courseMapping: subscription.courseMapping,
       courses,
@@ -422,6 +446,15 @@ export async function registerConnectorRoutes(
         previouslySynced,
         existingEntities,
       });
+
+      const currentPreviewHash = computePreviewHash(diff);
+      if (body.previewHash !== currentPreviewHash) {
+        throw new HttpError(
+          409,
+          'ERR_ICS_PREVIEW_STALE',
+          'The .ics feed or local schedule changed since your last preview. Please re-run Preview Sync before applying.'
+        );
+      }
 
       let addedCount = 0;
       let updatedCount = 0;
@@ -591,9 +624,14 @@ export async function registerConnectorRoutes(
         });
       }
 
+      // Only persist ETag when the entire previewed diff was applied with no deferred/unmatched items
+      const hasDeferredOrUnmatched =
+        diff.unmatchedEvents.length > 0 ||
+        (diff.removed.length > 0 && !applyRemovals) ||
+        selectedUidSet !== null;
       const updatedSub = deps.store.connectors.updateSubscription(subscription.id, {
         lastSyncedAt: syncedAt,
-        lastEtag: fetchResult.etag,
+        lastEtag: hasDeferredOrUnmatched ? null : fetchResult.etag,
       })!;
 
       return {

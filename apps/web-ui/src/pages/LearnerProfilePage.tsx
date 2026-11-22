@@ -36,6 +36,7 @@ export interface LearnerProfilePageProps {
   onSnoozeNotifications?: (minutes: number) => Promise<NotificationStatusResponse | void> | void;
   icsSubscriptions?: IcsSubscriptionDto[];
   icsLoading?: boolean;
+  icsErrorMessage?: string | null;
   onAddIcsSubscription?: (
     input: CreateIcsSubscriptionRequest
   ) => Promise<IcsSubscriptionDto | void>;
@@ -75,6 +76,7 @@ function LearnerProfileView({
   onSnoozeNotifications,
   icsSubscriptions = [],
   icsLoading = false,
+  icsErrorMessage = null,
   onAddIcsSubscription,
   onDeleteIcsSubscription,
   onPreviewIcsSync,
@@ -353,6 +355,7 @@ function LearnerProfileView({
             subscriptions={icsSubscriptions}
             courses={courses}
             isLoading={icsLoading}
+            loadError={icsErrorMessage}
             onAddSubscription={
               onAddIcsSubscription ??
               (async () => {
@@ -472,9 +475,12 @@ function LiveLearnerProfilePage(props: LearnerProfilePageProps) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['ics-subscriptions'] });
       void queryClient.invalidateQueries({ queryKey: ['courses'] });
-      void queryClient.invalidateQueries({ queryKey: ['lectures'] });
-      void queryClient.invalidateQueries({ queryKey: ['assignments'] });
+      void queryClient.invalidateQueries({ queryKey: ['course-lectures'] });
+      void queryClient.invalidateQueries({ queryKey: ['course-assignments'] });
+      void queryClient.invalidateQueries({ queryKey: ['course-exams'] });
       void queryClient.invalidateQueries({ queryKey: ['exams'] });
+      void queryClient.invalidateQueries({ queryKey: ['exam-blueprint'] });
+      void queryClient.invalidateQueries({ queryKey: ['exam-readiness'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
       void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
     },
@@ -489,6 +495,12 @@ function LiveLearnerProfilePage(props: LearnerProfilePageProps) {
       icsLoading={
         props.icsLoading ??
         (props.icsSubscriptions === undefined && icsSubscriptionsQuery.isLoading)
+      }
+      icsErrorMessage={
+        props.icsErrorMessage ??
+        (props.icsSubscriptions === undefined && icsSubscriptionsQuery.isError
+          ? 'Could not load .ics subscriptions from the local API server.'
+          : null)
       }
       onAddIcsSubscription={async (input) => {
         if (props.onAddIcsSubscription) {

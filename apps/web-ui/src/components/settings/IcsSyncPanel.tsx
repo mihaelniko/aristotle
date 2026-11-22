@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -26,6 +26,7 @@ export interface IcsSyncPanelProps {
   subscriptions: IcsSubscriptionDto[];
   courses: Course[];
   isLoading?: boolean;
+  loadError?: string | null;
   onAddSubscription: (input: CreateIcsSubscriptionRequest) => Promise<IcsSubscriptionDto | void>;
   onDeleteSubscription: (id: string) => Promise<void>;
   onPreviewSync: (id: string, opts?: PreviewIcsSyncRequest) => Promise<IcsPreviewResponse>;
@@ -58,6 +59,7 @@ export function IcsSyncPanel({
   subscriptions,
   courses,
   isLoading = false,
+  loadError = null,
   onAddSubscription,
   onDeleteSubscription,
   onPreviewSync,
@@ -79,8 +81,17 @@ export function IcsSyncPanel({
   const [applyRemovals, setApplyRemovals] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
   const [panelNotice, setPanelNotice] = useState<string | null>(null);
+  const previewSeqRef = useRef(0);
 
   const courseNameById = new Map(courses.map((c) => [c.id, `${c.code} — ${c.name}`]));
+
+  const hasActionableChanges = Boolean(
+    activePreview &&
+      !activePreview.notModified &&
+      (activePreview.diff.added.length > 0 ||
+        activePreview.diff.updated.length > 0 ||
+        (applyRemovals && activePreview.diff.removed.length > 0))
+  );
 
   const handleAddMapping = () => {
     const trimmedHint = mappingHint.trim();
@@ -135,29 +146,35 @@ export function IcsSyncPanel({
     }
   };
 
-  const handlePreview = async (subscriptionId: string) => {
+  const handlePreview = async (subscriptionId: string, opts?: PreviewIcsSyncRequest) => {
+    const seq = ++previewSeqRef.current;
     setPreviewingId(subscriptionId);
     setPanelError(null);
     setPanelNotice(null);
-    setApplyRemovals(false);
     try {
-      const preview = await onPreviewSync(subscriptionId);
+      const preview = await onPreviewSync(subscriptionId, opts);
+      if (seq !== previewSeqRef.current) return;
+      setApplyRemovals(false);
       setActivePreview(preview);
     } catch (err) {
+      if (seq !== previewSeqRef.current) return;
       setPanelError(err instanceof Error ? err.message : 'Unable to preview .ics sync.');
     } finally {
-      setPreviewingId(null);
+      if (seq === previewSeqRef.current) {
+        setPreviewingId(null);
+      }
     }
   };
 
   const handleApply = async () => {
-    if (!activePreview) return;
+    if (!activePreview || !hasActionableChanges) return;
     setApplying(true);
     setPanelError(null);
     setPanelNotice(null);
     try {
       const res = await onApplySync(activePreview.subscription.id, {
         confirmed: true,
+        previewHash: activePreview.previewHash,
         applyRemovals,
       });
       setActivePreview(null);
@@ -222,7 +239,7 @@ export function IcsSyncPanel({
         </span>
       </div>
 
-      {panelError && (
+      {(panelError || loadError) && (
         <div
           role="alert"
           className="desk-pane-subtle p-3 text-xs flex items-center justify-between gap-3"
@@ -238,15 +255,17 @@ export function IcsSyncPanel({
               style={{ color: 'var(--accent-amber)' }}
               aria-hidden="true"
             />
-            {panelError}
+            {panelError ?? loadError}
           </span>
-          <button
-            type="button"
-            onClick={() => setPanelError(null)}
-            className="desk-btn-secondary px-2 py-0.5 text-[11px] cursor-pointer"
-          >
-            Close
-          </button>
+          {panelError && (
+            <button
+              type="button"
+              onClick={() => setPanelError(null)}
+              className="desk-btn-secondary px-2 py-0.5 text-[11px] cursor-pointer"
+            >
+              Close
+            </button>
+          )}
         </div>
       )}
 
@@ -462,7 +481,7 @@ export function IcsSyncPanel({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    disabled={previewingId === sub.id}
+                    disabled={previewingId === sub.id || applying}
                     onClick={() => void handlePreview(sub.id)}
                     className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
                   >
@@ -474,7 +493,7 @@ export function IcsSyncPanel({
                   </button>
                   <button
                     type="button"
-                    disabled={deletingId === sub.id}
+                    disabled={deletingId === sub.id || applying}
                     onClick={() => void handleDelete(sub.id)}
                     className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs cursor-pointer"
                   >
@@ -508,6 +527,7 @@ export function IcsSyncPanel({
             </div>
             <button
               type="button"
+              disabled={applying}
               onClick={() => setActivePreview(null)}
               className="desk-btn-secondary px-2.5 py-1 text-xs cursor-pointer"
             >
@@ -577,9 +597,22 @@ export function IcsSyncPanel({
           </div>
 
           {activePreview.notModified && (
-            <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-              Feed ETag unchanged (304 Not Modified) — schedule is already up to date.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <p style={{ color: 'var(--ink-muted)' }}>
+                Feed ETag unchanged (304 Not Modified) — schedule is already up to date.
+              </p>
+              <button
+                type="button"
+                disabled={previewingId === activePreview.subscription.id || applying}
+                onClick={() =>
+                  void handlePreview(activePreview.subscription.id, { forceRefresh: true })
+                }
+                className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                Force Refresh
+              </button>
+            </div>
           )}
 
           {/* Added Items */}
@@ -770,6 +803,7 @@ export function IcsSyncPanel({
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                disabled={applying}
                 onClick={() => setActivePreview(null)}
                 className="desk-btn-secondary px-3 py-1.5 text-xs cursor-pointer"
               >
@@ -777,7 +811,7 @@ export function IcsSyncPanel({
               </button>
               <button
                 type="button"
-                disabled={applying}
+                disabled={applying || !hasActionableChanges}
                 onClick={() => void handleApply()}
                 className="desk-btn-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs cursor-pointer"
               >

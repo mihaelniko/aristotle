@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import https from 'node:https';
 import net from 'node:net';
 import {
   expandRecurringEvent,
@@ -72,6 +73,7 @@ export type DnsLookupFn = (
 export interface FetchIcsFeedDeps {
   dnsLookup?: DnsLookupFn;
   fetchImpl?: typeof globalThis.fetch;
+  httpsRequestImpl?: typeof https.request;
 }
 
 export interface CourseRef {
@@ -84,6 +86,8 @@ export interface ParseIcsFeedOptions {
   kind: IcsSubscriptionKind;
   windowStart: string;
   windowEnd: string;
+  /** Optional extended end bound solely for Resit exam events (never expands regular lectures/assignments). */
+  resitWindowEnd?: string;
   quartileStartDate?: string;
   courseMapping?: Record<string, string>;
   courses: CourseRef[];
@@ -178,6 +182,7 @@ function isPrivateOrReservedIpv4(ip: string): boolean {
   if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / metadata)
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 (RFC1918)
   if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24, 192.0.2.0/24
+  if (a === 192 && b === 88 && c === 99) return true; // 192.88.99.0/24 (6to4 relay anycast)
   if (a === 192 && b === 168) return true; // 192.168.0.0/16 (RFC1918)
   if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
   if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24
@@ -260,14 +265,20 @@ export function isPrivateOrReservedIp(ip: string): boolean {
       return true;
     }
 
+    // SIIT IPv4-translated (::ffff:0:0:0/96)
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) {
+      return true;
+    }
+
     // IPv4-compatible IPv6 (::/96)
     if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
       return true;
     }
 
-    // NAT64 well-known prefix (64:ff9b::/96)
-    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
-      return true;
+    // NAT64 well-known prefix (64:ff9b::/96) and local-use prefix (64:ff9b:1::/48)
+    if (g0 === 0x0064 && g1 === 0xff9b) {
+      if (g2 === 0x0001) return true;
+      if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true;
     }
 
     // Discard prefix (100::/64)
@@ -275,8 +286,18 @@ export function isPrivateOrReservedIp(ip: string): boolean {
       return true;
     }
 
+    // Teredo tunneling (2001::/32)
+    if (g0 === 0x2001 && g1 === 0x0000) {
+      return true;
+    }
+
     // Documentation (2001:db8::/32)
     if (g0 === 0x2001 && g1 === 0x0db8) {
+      return true;
+    }
+
+    // 6to4 tunneling (2002::/16 — can embed private/loopback IPv4)
+    if (g0 === 0x2002) {
       return true;
     }
 
@@ -298,7 +319,6 @@ export function isPrivateOrReservedIp(ip: string): boolean {
     return false;
   }
 
-  // Anything not recognized as a valid IP is treated as unsafe when checked as an IP.
   return true;
 }
 
@@ -326,6 +346,13 @@ export function validateIcsFeedUrl(rawUrl: string): ValidatedIcsUrl {
     throw new IcsConnectorError(
       'ERR_ICS_INVALID_URL',
       `Only read-only HTTPS .ics URLs are allowed (received '${parsed.protocol}').`
+    );
+  }
+
+  if (parsed.port !== '' && parsed.port !== '443') {
+    throw new IcsConnectorError(
+      'ERR_ICS_SSRF_BLOCKED',
+      `Only standard HTTPS port 443 is allowed for .ics feeds (received port '${parsed.port}').`
     );
   }
 
@@ -380,9 +407,17 @@ export function validateIcsFeedUrl(rawUrl: string): ValidatedIcsUrl {
   };
 }
 
-async function readResponseTextWithCap(
+function cancelResponseBodyQuietly(response: Response): void {
+  if (response.body) {
+    void response.body.cancel().catch(() => {});
+  }
+}
+
+async function readResponseTextWithCapAndDeadline(
   response: Response,
-  maxBytes: number
+  maxBytes: number,
+  signal: AbortSignal,
+  timeoutMs: number
 ): Promise<{
   text: string;
   byteLength: number;
@@ -391,6 +426,7 @@ async function readResponseTextWithCap(
   if (contentLength !== null) {
     const declared = Number.parseInt(contentLength, 10);
     if (Number.isFinite(declared) && declared > maxBytes) {
+      cancelResponseBodyQuietly(response);
       throw new IcsConnectorError(
         'ERR_ICS_TOO_LARGE',
         `ICS feed size (${declared} bytes) exceeds maximum allowed limit (${maxBytes} bytes).`
@@ -403,9 +439,33 @@ async function readResponseTextWithCap(
     const chunks: Uint8Array[] = [];
     let totalBytes = 0;
 
+    const makeTimeoutError = () =>
+      new IcsConnectorError(
+        'ERR_ICS_TIMEOUT',
+        `Fetching ICS feed timed out after ${timeoutMs}ms.`
+      );
+
+    if (signal.aborted) {
+      await reader.cancel().catch(() => {});
+      throw makeTimeoutError();
+    }
+
+    let onAbortRef: (() => void) | null = null;
+    const abortPromise = new Promise<never>((_, reject) => {
+      const handler = (): void => {
+        reject(makeTimeoutError());
+        void reader.cancel().catch(() => {});
+      };
+      onAbortRef = handler;
+      signal.addEventListener('abort', handler, { once: true });
+    });
+
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await Promise.race([reader.read(), abortPromise]);
+        if (signal.aborted) {
+          throw makeTimeoutError();
+        }
         if (done) break;
         if (!value) continue;
         totalBytes += value.byteLength;
@@ -418,8 +478,28 @@ async function readResponseTextWithCap(
         }
         chunks.push(value);
       }
+    } catch (err) {
+      if (err instanceof IcsConnectorError) throw err;
+      if (signal.aborted) {
+        throw makeTimeoutError();
+      }
+      throw new IcsConnectorError(
+        'ERR_ICS_FETCH_FAILED',
+        `Failed to read ICS response body: ${err instanceof Error ? err.message : String(err)}`
+      );
     } finally {
-      reader.releaseLock();
+      if (onAbortRef) {
+        signal.removeEventListener('abort', onAbortRef);
+      }
+      try {
+        reader.releaseLock();
+      } catch {
+        // already released
+      }
+    }
+
+    if (signal.aborted) {
+      throw makeTimeoutError();
     }
 
     const merged = new Uint8Array(totalBytes);
@@ -435,6 +515,12 @@ async function readResponseTextWithCap(
   }
 
   const buffer = new Uint8Array(await response.arrayBuffer());
+  if (signal.aborted) {
+    throw new IcsConnectorError(
+      'ERR_ICS_TIMEOUT',
+      `Fetching ICS feed timed out after ${timeoutMs}ms.`
+    );
+  }
   if (buffer.byteLength > maxBytes) {
     throw new IcsConnectorError(
       'ERR_ICS_TOO_LARGE',
@@ -447,6 +533,219 @@ async function readResponseTextWithCap(
   };
 }
 
+interface PinnedHopResponse {
+  status: number;
+  location: string | null;
+  etag: string | null;
+  text: string;
+  byteLength: number;
+}
+
+/**
+ * Executes a single HTTPS GET using node:https with a pinned socket `lookup`
+ * callback returning the already-validated IP address. Eliminates DNS rebinding
+ * TOCTOU while preserving TLS SNI (`servername`) and Host verification.
+ */
+function executePinnedHttpsGet(params: {
+  validated: ValidatedIcsUrl;
+  pinnedAddress: { address: string; family: number };
+  headers: Record<string, string>;
+  maxBytes: number;
+  signal: AbortSignal;
+  timeoutMs: number;
+  httpsRequestImpl: typeof https.request;
+}): Promise<PinnedHopResponse> {
+  const { validated, pinnedAddress, headers, maxBytes, signal, timeoutMs, httpsRequestImpl } =
+    params;
+
+  return new Promise<PinnedHopResponse>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(
+        new IcsConnectorError(
+          'ERR_ICS_TIMEOUT',
+          `Fetching ICS feed timed out after ${timeoutMs}ms.`
+        )
+      );
+      return;
+    }
+
+    let settled = false;
+    const finishError = (err: IcsConnectorError): void => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      reject(err);
+    };
+    const finishOk = (res: PinnedHopResponse): void => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      resolve(res);
+    };
+
+    const req = httpsRequestImpl(
+      {
+        protocol: 'https:',
+        hostname: validated.hostname,
+        port: 443,
+        path: `${validated.url.pathname}${validated.url.search}`,
+        method: 'GET',
+        headers: {
+          ...headers,
+          Host: validated.url.host,
+        },
+        servername: net.isIP(validated.hostname) === 0 ? validated.hostname : undefined,
+        rejectUnauthorized: true,
+        lookup: (
+          _hostname: string,
+          options: unknown,
+          callback: (
+            err: NodeJS.ErrnoException | null,
+            address: string | Array<{ address: string; family: number }>,
+            family?: number
+          ) => void
+        ) => {
+          const wantsAll =
+            typeof options === 'object' &&
+            options !== null &&
+            'all' in options &&
+            Boolean((options as { all?: boolean }).all);
+          if (wantsAll) {
+            callback(null, [{ address: pinnedAddress.address, family: pinnedAddress.family }]);
+          } else {
+            callback(null, pinnedAddress.address, pinnedAddress.family);
+          }
+        },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const rawLocation = res.headers.location;
+        const location = Array.isArray(rawLocation) ? (rawLocation[0] ?? null) : (rawLocation ?? null);
+        const rawEtag = res.headers.etag;
+        const etag = Array.isArray(rawEtag) ? (rawEtag[0] ?? null) : (rawEtag ?? null);
+
+        if (REDIRECT_STATUS_CODES.has(status) || status === 304) {
+          res.resume();
+          finishOk({ status, location, etag, text: '', byteLength: 0 });
+          return;
+        }
+
+        if (status < 200 || status >= 300) {
+          res.resume();
+          finishError(
+            new IcsConnectorError('ERR_ICS_FETCH_FAILED', `ICS feed responded with HTTP ${status}.`)
+          );
+          return;
+        }
+
+        const rawLen = res.headers['content-length'];
+        const lenStr = Array.isArray(rawLen) ? rawLen[0] : rawLen;
+        if (lenStr !== undefined) {
+          const declared = Number.parseInt(lenStr, 10);
+          if (Number.isFinite(declared) && declared > maxBytes) {
+            res.destroy();
+            req.destroy();
+            finishError(
+              new IcsConnectorError(
+                'ERR_ICS_TOO_LARGE',
+                `ICS feed size (${declared} bytes) exceeds maximum allowed limit (${maxBytes} bytes).`
+              )
+            );
+            return;
+          }
+        }
+
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+
+        res.on('data', (chunk: Buffer | string) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.byteLength;
+          if (totalBytes > maxBytes) {
+            res.destroy();
+            req.destroy();
+            finishError(
+              new IcsConnectorError(
+                'ERR_ICS_TOO_LARGE',
+                `ICS feed exceeded maximum allowed size of ${maxBytes} bytes.`
+              )
+            );
+            return;
+          }
+          chunks.push(buf);
+        });
+
+        res.on('end', () => {
+          if (settled) return;
+          if (signal.aborted) {
+            finishError(
+              new IcsConnectorError(
+                'ERR_ICS_TIMEOUT',
+                `Fetching ICS feed timed out after ${timeoutMs}ms.`
+              )
+            );
+            return;
+          }
+          const merged = Buffer.concat(chunks, totalBytes);
+          finishOk({
+            status,
+            location,
+            etag,
+            text: merged.toString('utf8'),
+            byteLength: totalBytes,
+          });
+        });
+
+        res.on('error', (err) => {
+          if (signal.aborted) {
+            finishError(
+              new IcsConnectorError(
+                'ERR_ICS_TIMEOUT',
+                `Fetching ICS feed timed out after ${timeoutMs}ms.`
+              )
+            );
+            return;
+          }
+          finishError(
+            new IcsConnectorError(
+              'ERR_ICS_FETCH_FAILED',
+              `Failed to read ICS response body: ${err.message}`
+            )
+          );
+        });
+      }
+    );
+
+    const onAbort = (): void => {
+      req.destroy();
+      finishError(
+        new IcsConnectorError(
+          'ERR_ICS_TIMEOUT',
+          `Fetching ICS feed timed out after ${timeoutMs}ms.`
+        )
+      );
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    req.on('error', (err) => {
+      if (signal.aborted) {
+        finishError(
+          new IcsConnectorError(
+            'ERR_ICS_TIMEOUT',
+            `Fetching ICS feed timed out after ${timeoutMs}ms.`
+          )
+        );
+        return;
+      }
+      finishError(
+        new IcsConnectorError('ERR_ICS_FETCH_FAILED', `Failed to fetch ICS feed: ${err.message}`)
+      );
+    });
+
+    req.end();
+  });
+}
+
 export async function fetchIcsFeed(
   request: IcsFetchRequest,
   deps: FetchIcsFeedDeps = {}
@@ -457,7 +756,6 @@ export async function fetchIcsFeed(
       const records = await dns.lookup(hostname, { all: true });
       return records.map((r) => ({ address: r.address, family: r.family }));
     });
-  const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBytes = request.maxBytes ?? DEFAULT_MAX_BYTES;
   const maxRedirects = request.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
@@ -465,123 +763,204 @@ export async function fetchIcsFeed(
   let currentValidated = validateIcsFeedUrl(request.url);
   let redirectHops = 0;
 
-  while (true) {
-    if (net.isIP(currentValidated.hostname) === 0) {
-      let resolved: Array<{ address: string; family: number }>;
-      try {
-        resolved = await dnsLookup(currentValidated.hostname);
-      } catch (err) {
-        throw new IcsConnectorError(
-          'ERR_ICS_FETCH_FAILED',
-          `DNS lookup failed for '${currentValidated.hostname}': ${
-            err instanceof Error ? err.message : String(err)
-          }`
-        );
-      }
+  // Single total deadline across DNS, all redirect hops, and full body streaming
+  const controller = new AbortController();
+  const overallTimer = setTimeout(() => controller.abort(), timeoutMs);
 
-      if (!resolved || resolved.length === 0) {
-        throw new IcsConnectorError(
-          'ERR_ICS_FETCH_FAILED',
-          `DNS lookup returned no addresses for '${currentValidated.hostname}'.`
-        );
-      }
-
-      for (const addr of resolved) {
-        if (isPrivateOrReservedIp(addr.address)) {
-          throw new IcsConnectorError(
-            'ERR_ICS_SSRF_BLOCKED',
-            `Host '${currentValidated.hostname}' resolved to non-public IP '${addr.address}'.`
-          );
-        }
-      }
-    }
-
-    // Strictly read-only headers: never send Canvas PAT, Authorization, or Cookie headers
-    const headers: Record<string, string> = {
-      Accept: 'text/calendar, text/plain;q=0.9',
-      'User-Agent': 'Aristotle-ICS-Sync/1.0 (read-only)',
-    };
-    if (request.etag) {
-      headers['If-None-Match'] = request.etag;
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    let response: Response;
-    try {
-      response = await fetchImpl(currentValidated.normalizedUrl, {
-        method: 'GET',
-        redirect: 'manual',
-        headers,
-        signal: controller.signal,
-      });
-    } catch (err) {
+  try {
+    while (true) {
       if (controller.signal.aborted) {
         throw new IcsConnectorError(
           'ERR_ICS_TIMEOUT',
           `Fetching ICS feed timed out after ${timeoutMs}ms.`
         );
       }
-      throw new IcsConnectorError(
-        'ERR_ICS_FETCH_FAILED',
-        `Failed to fetch ICS feed: ${err instanceof Error ? err.message : String(err)}`
-      );
-    } finally {
-      clearTimeout(timer);
-    }
 
-    if (REDIRECT_STATUS_CODES.has(response.status)) {
-      if (redirectHops >= maxRedirects) {
-        throw new IcsConnectorError(
-          'ERR_ICS_TOO_MANY_REDIRECTS',
-          `ICS feed exceeded maximum redirect limit (${maxRedirects}).`
-        );
-      }
-      const location = response.headers.get('location');
-      if (!location) {
-        throw new IcsConnectorError(
-          'ERR_ICS_FETCH_FAILED',
-          `ICS feed redirect (${response.status}) missing Location header.`
-        );
-      }
-      let nextRawUrl: string;
-      try {
-        nextRawUrl = new URL(location, currentValidated.normalizedUrl).toString();
-      } catch {
-        throw new IcsConnectorError(
-          'ERR_ICS_INVALID_URL',
-          `Invalid redirect Location '${location}'.`
-        );
-      }
-      currentValidated = validateIcsFeedUrl(nextRawUrl);
-      redirectHops += 1;
-      continue;
-    }
+      let pinnedAddress: { address: string; family: number };
+      const literalIpVersion = net.isIP(currentValidated.hostname);
+      if (literalIpVersion === 0) {
+        let resolved: Array<{ address: string; family: number }>;
+        try {
+          resolved = await dnsLookup(currentValidated.hostname);
+        } catch (err) {
+          throw new IcsConnectorError(
+            'ERR_ICS_FETCH_FAILED',
+            `DNS lookup failed for '${currentValidated.hostname}': ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
 
-    if (response.status === 304) {
+        if (!resolved || resolved.length === 0) {
+          throw new IcsConnectorError(
+            'ERR_ICS_FETCH_FAILED',
+            `DNS lookup returned no addresses for '${currentValidated.hostname}'.`
+          );
+        }
+
+        for (const addr of resolved) {
+          if (isPrivateOrReservedIp(addr.address)) {
+            throw new IcsConnectorError(
+              'ERR_ICS_SSRF_BLOCKED',
+              `Host '${currentValidated.hostname}' resolved to non-public IP '${addr.address}'.`
+            );
+          }
+        }
+        pinnedAddress = resolved[0]!;
+      } else {
+        pinnedAddress = { address: currentValidated.hostname, family: literalIpVersion };
+      }
+
+      // Strictly read-only headers: never send Canvas PAT, Authorization, or Cookie headers
+      const headers: Record<string, string> = {
+        Accept: 'text/calendar, text/plain;q=0.9',
+        'User-Agent': 'Aristotle-ICS-Sync/1.0 (read-only)',
+      };
+      if (request.etag) {
+        headers['If-None-Match'] = request.etag;
+      }
+
+      // Use custom fetchImpl ONLY when explicitly injected by tests; default path uses
+      // IP-pinned node:https to eliminate DNS rebinding TOCTOU completely.
+      if (deps.fetchImpl) {
+        let response: Response;
+        try {
+          response = await deps.fetchImpl(currentValidated.normalizedUrl, {
+            method: 'GET',
+            redirect: 'manual',
+            headers,
+            signal: controller.signal,
+          });
+        } catch (err) {
+          if (controller.signal.aborted) {
+            throw new IcsConnectorError(
+              'ERR_ICS_TIMEOUT',
+              `Fetching ICS feed timed out after ${timeoutMs}ms.`
+            );
+          }
+          throw new IcsConnectorError(
+            'ERR_ICS_FETCH_FAILED',
+            `Failed to fetch ICS feed: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+
+        if (REDIRECT_STATUS_CODES.has(response.status)) {
+          const location = response.headers.get('location');
+          cancelResponseBodyQuietly(response);
+          if (redirectHops >= maxRedirects) {
+            throw new IcsConnectorError(
+              'ERR_ICS_TOO_MANY_REDIRECTS',
+              `ICS feed exceeded maximum redirect limit (${maxRedirects}).`
+            );
+          }
+          if (!location) {
+            throw new IcsConnectorError(
+              'ERR_ICS_FETCH_FAILED',
+              `ICS feed redirect (${response.status}) missing Location header.`
+            );
+          }
+          let nextRawUrl: string;
+          try {
+            nextRawUrl = new URL(location, currentValidated.normalizedUrl).toString();
+          } catch {
+            throw new IcsConnectorError(
+              'ERR_ICS_INVALID_URL',
+              `Invalid redirect Location '${location}'.`
+            );
+          }
+          currentValidated = validateIcsFeedUrl(nextRawUrl);
+          redirectHops += 1;
+          continue;
+        }
+
+        if (response.status === 304) {
+          const etag = response.headers.get('etag') ?? request.etag ?? null;
+          cancelResponseBodyQuietly(response);
+          return {
+            notModified: true,
+            etag,
+            finalUrl: currentValidated.normalizedUrl,
+          };
+        }
+
+        if (!response.ok) {
+          cancelResponseBodyQuietly(response);
+          throw new IcsConnectorError(
+            'ERR_ICS_FETCH_FAILED',
+            `ICS feed responded with HTTP ${response.status}.`
+          );
+        }
+
+        const { text, byteLength } = await readResponseTextWithCapAndDeadline(
+          response,
+          maxBytes,
+          controller.signal,
+          timeoutMs
+        );
+        return {
+          notModified: false,
+          icsText: text,
+          etag: response.headers.get('etag'),
+          finalUrl: currentValidated.normalizedUrl,
+          byteLength,
+        };
+      }
+
+      const hop = await executePinnedHttpsGet({
+        validated: currentValidated,
+        pinnedAddress,
+        headers,
+        maxBytes,
+        signal: controller.signal,
+        timeoutMs,
+        httpsRequestImpl: deps.httpsRequestImpl ?? https.request,
+      });
+
+      if (REDIRECT_STATUS_CODES.has(hop.status)) {
+        if (redirectHops >= maxRedirects) {
+          throw new IcsConnectorError(
+            'ERR_ICS_TOO_MANY_REDIRECTS',
+            `ICS feed exceeded maximum redirect limit (${maxRedirects}).`
+          );
+        }
+        if (!hop.location) {
+          throw new IcsConnectorError(
+            'ERR_ICS_FETCH_FAILED',
+            `ICS feed redirect (${hop.status}) missing Location header.`
+          );
+        }
+        let nextRawUrl: string;
+        try {
+          nextRawUrl = new URL(hop.location, currentValidated.normalizedUrl).toString();
+        } catch {
+          throw new IcsConnectorError(
+            'ERR_ICS_INVALID_URL',
+            `Invalid redirect Location '${hop.location}'.`
+          );
+        }
+        currentValidated = validateIcsFeedUrl(nextRawUrl);
+        redirectHops += 1;
+        continue;
+      }
+
+      if (hop.status === 304) {
+        return {
+          notModified: true,
+          etag: hop.etag ?? request.etag ?? null,
+          finalUrl: currentValidated.normalizedUrl,
+        };
+      }
+
       return {
-        notModified: true,
-        etag: response.headers.get('etag') ?? request.etag ?? null,
+        notModified: false,
+        icsText: hop.text,
+        etag: hop.etag,
         finalUrl: currentValidated.normalizedUrl,
+        byteLength: hop.byteLength,
       };
     }
-
-    if (!response.ok) {
-      throw new IcsConnectorError(
-        'ERR_ICS_FETCH_FAILED',
-        `ICS feed responded with HTTP ${response.status}.`
-      );
-    }
-
-    const { text, byteLength } = await readResponseTextWithCap(response, maxBytes);
-    return {
-      notModified: false,
-      icsText: text,
-      etag: response.headers.get('etag'),
-      finalUrl: currentValidated.normalizedUrl,
-      byteLength,
-    };
+  } finally {
+    clearTimeout(overallTimer);
   }
 }
 
@@ -619,8 +998,18 @@ function extractCategories(event: VEvent): string[] {
     .filter(Boolean);
 }
 
+const NON_EXAM_PREP_PHRASE_PATTERN =
+  /\b(practice\s+exam|mock\s+exam|sample\s+exam|past\s+exam|exam\s+prep(aration)?|exam\s+review|exam\s+q&a|exam\s+tutorial|exam\s+practice)\b/i;
+
 const EXAM_SUMMARY_PATTERN =
   /\b(midterm(\s+exam)?|final\s+exam|final\s+test|final\s+tentamen|resit(\s+exam)?|re-?exam|tentamen|hertentamen|deeltentamen|written\s+exam|interim\s+exam|exam)\b/i;
+
+function isExamText(text: string): boolean {
+  if (NON_EXAM_PREP_PHRASE_PATTERN.test(text)) {
+    return false;
+  }
+  return EXAM_SUMMARY_PATTERN.test(text);
+}
 
 function inferExamKind(text: string): ExamKind {
   if (/\b(resit|hertentamen|re-?exam|retake)\b/i.test(text)) {
@@ -660,7 +1049,7 @@ function classifyEntityType(
 ): IcsSyncedEntityType {
   const categoriesJoined = categories.join(' ');
   if (kind === 'CanvasCalendar') {
-    if (EXAM_SUMMARY_PATTERN.test(summary)) {
+    if (isExamText(summary)) {
       return 'exam';
     }
     return 'assignment';
@@ -668,8 +1057,8 @@ function classifyEntityType(
 
   // MyTimetable
   if (
-    EXAM_SUMMARY_PATTERN.test(summary) ||
-    EXAM_SUMMARY_PATTERN.test(categoriesJoined) ||
+    isExamText(summary) ||
+    isExamText(categoriesJoined) ||
     categories.some((c) => /^(exam|tentamen|hertentamen|deeltentamen|midterm|resit)$/i.test(c))
   ) {
     return 'exam';
@@ -691,12 +1080,10 @@ export function extractCourseCodeHints(text: string): string[] {
     }
   };
 
-  // 1. Explicit bracketed tags like [2IT60], [PROG-Q2], [2IT60-2026]
   for (const match of text.matchAll(/\[([^\[\]]{2,32})\]/g)) {
     const inside = match[1]?.trim();
     if (inside) {
       pushHint(inside);
-      // Also push prefix before dash/space if formatted like [2IT60-2026]
       const prefix = inside.split(/[\s_-]+/)[0];
       if (prefix && prefix.length >= 4 && prefix !== inside) {
         pushHint(prefix);
@@ -704,7 +1091,6 @@ export function extractCourseCodeHints(text: string): string[] {
     }
   }
 
-  // 2. Parenthesized course tags like (2IL50)
   for (const match of text.matchAll(/\(([A-Za-z0-9_-]{4,16})\)/g)) {
     const inside = match[1]?.trim();
     if (inside && /[A-Za-z]/.test(inside) && /\d/.test(inside)) {
@@ -712,7 +1098,6 @@ export function extractCourseCodeHints(text: string): string[] {
     }
   }
 
-  // 3. Standard TU/e alphanumeric course codes (e.g., 2IT60, 2IP90, 2IL50, 2IRR00, JBM010, 0SAB0)
   for (const match of text.matchAll(
     /\b([0-9][A-Za-z]{2,3}[A-Za-z0-9]{1,3}|[A-Za-z]{2,4}[0-9]{2,4}[A-Za-z0-9]?)\b/g
   )) {
@@ -742,7 +1127,6 @@ function resolveCourse(
     return courseById.get(trimmed) ?? courseByUpperCode.get(trimmed.toUpperCase()) ?? null;
   };
 
-  // 1. Explicit courseMapping by extracted hints (case-insensitive)
   const mappingByUpperKey = new Map<string, string>();
   for (const [k, v] of Object.entries(courseMapping)) {
     const key = k.trim().toUpperCase();
@@ -759,7 +1143,6 @@ function resolveCourse(
     }
   }
 
-  // 2. Explicit courseMapping substring match in summary/categories/description
   const upperText = searchableText.toUpperCase();
   for (const [upperKey, mappedTarget] of mappingByUpperKey.entries()) {
     if (upperKey.length >= 2 && upperText.includes(upperKey)) {
@@ -768,13 +1151,11 @@ function resolveCourse(
     }
   }
 
-  // 3. Direct match of extracted hints against course codes
   for (const hint of hints) {
     const direct = courseByUpperCode.get(hint.toUpperCase());
     if (direct) return direct;
   }
 
-  // 4. Whole-token match of any known course code in searchable text
   for (const course of courses) {
     const escapedCode = course.code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp(`(^|[^A-Za-z0-9])${escapedCode}([^A-Za-z0-9]|$)`, 'i').test(searchableText)) {
@@ -813,14 +1194,41 @@ function computeEventContentHash(payload: Record<string, unknown>): string {
   return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
+function assertValidIcsContainer(icsText: string): void {
+  const hasBegin = /(?:^|\r?\n)BEGIN:VCALENDAR(?:\r?\n|$)/i.test(icsText);
+  const hasEnd = /(?:^|\r?\n)END:VCALENDAR(?:\r?\n|$)/i.test(icsText);
+  if (!hasBegin || !hasEnd) {
+    throw new IcsConnectorError(
+      'ERR_ICS_PARSE_FAILED',
+      'Response is not a valid RFC 5545 iCalendar document (missing BEGIN:VCALENDAR / END:VCALENDAR).'
+    );
+  }
+}
+
 export function parseIcsFeed(icsText: string, options: ParseIcsFeedOptions): ParseIcsFeedResult {
+  assertValidIcsContainer(icsText);
+
   const from = new Date(options.windowStart);
-  const to = new Date(options.windowEnd);
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) {
+  const regularTo = new Date(options.windowEnd);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(regularTo.getTime()) || from > regularTo) {
     throw new IcsConnectorError(
       'ERR_ICS_PARSE_FAILED',
       `Invalid parse window [${options.windowStart}, ${options.windowEnd}].`
     );
+  }
+
+  let resitTo: Date | null = null;
+  if (options.resitWindowEnd) {
+    const parsedResit = new Date(options.resitWindowEnd);
+    if (Number.isNaN(parsedResit.getTime())) {
+      throw new IcsConnectorError(
+        'ERR_ICS_PARSE_FAILED',
+        `Invalid resitWindowEnd '${options.resitWindowEnd}'.`
+      );
+    }
+    if (parsedResit > regularTo) {
+      resitTo = parsedResit;
+    }
   }
 
   let parsedCalendar: ReturnType<typeof icalSync.parseICS>;
@@ -857,11 +1265,22 @@ export function parseIcsFeed(icsText: string, options: ParseIcsFeedOptions): Par
     }
     totalRawVEvents += 1;
 
+    // Expand regular/recurring events strictly up to regularTo (quartile/exam end);
+    // only allow non-recurring Resit exam events to use resitTo.
+    const baseTitle = normalizeTitle(extractParamValue(vevent.summary));
+    const baseCategories = extractCategories(vevent);
+    const baseType = classifyEntityType(options.kind, baseTitle, baseCategories);
+    const isResitCandidate =
+      !vevent.rrule &&
+      baseType === 'exam' &&
+      inferExamKind(`${baseTitle} ${baseCategories.join(' ')}`) === 'Resit';
+    const expansionTo = isResitCandidate && resitTo ? resitTo : regularTo;
+
     let instances: EventInstance[];
     try {
       instances = expandRecurringEvent(vevent, {
         from,
-        to,
+        to: expansionTo,
         includeOverrides: true,
         excludeExdates: true,
         maxIterations,
@@ -919,9 +1338,21 @@ export function parseIcsFeed(icsText: string, options: ParseIcsFeedOptions): Par
         extractParamValue(instanceEvent.location ?? vevent.location)
       );
       const location = locationRaw.length > 0 ? locationRaw : null;
-      const categories = [...extractCategories(instanceEvent), ...extractCategories(vevent)];
+      const categories = instance.isOverride
+        ? Array.from(new Set([...extractCategories(instanceEvent), ...extractCategories(vevent)]))
+        : extractCategories(instanceEvent);
 
       const entityType = classifyEntityType(options.kind, title, categories);
+
+      // Enforce regular window bound for all non-resit items (even if an override moved past regularTo)
+      if (instance.start > regularTo) {
+        const isResitExam =
+          entityType === 'exam' && inferExamKind(`${title} ${categories.join(' ')}`) === 'Resit';
+        if (!isResitExam || !resitTo || instance.start > resitTo) {
+          continue;
+        }
+      }
+
       const searchableText = [title, categories.join(' '), description].filter(Boolean).join(' ');
       const hints = extractCourseCodeHints(searchableText);
       const matchedCourse = resolveCourse(hints, searchableText, courseMapping, options.courses);
@@ -1034,6 +1465,6 @@ export function parseIcsFeed(icsText: string, options: ParseIcsFeedOptions): Par
     unmatchedEvents,
     totalRawVEvents,
     windowStart: from.toISOString(),
-    windowEnd: to.toISOString(),
+    windowEnd: regularTo.toISOString(),
   };
 }

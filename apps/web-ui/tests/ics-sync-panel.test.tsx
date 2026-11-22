@@ -162,6 +162,23 @@ const SAMPLE_PREVIEW: IcsPreviewResponse = {
   },
 };
 
+const NOT_MODIFIED_PREVIEW: IcsPreviewResponse = {
+  subscription: EXISTING_SUB,
+  windowStart: '2026-11-09T00:00:00.000Z',
+  windowEnd: '2027-01-24T23:59:59.999Z',
+  etag: '"etag-1"',
+  notModified: true,
+  previewHash: 'd'.repeat(64),
+  diff: {
+    added: [],
+    updated: [],
+    removed: [],
+    skippedManualOverrides: [],
+    unchangedCount: 4,
+    unmatchedEvents: [],
+  },
+};
+
 const SAMPLE_APPLY_RESPONSE: IcsApplyResponse = {
   applied: {
     added: 1,
@@ -218,7 +235,7 @@ describe('IcsSyncPanel (Task 4.1)', () => {
     });
   });
 
-  it('previews diff counts, field updates, and skipped manual overrides, and requires explicit Confirm & Apply Sync click', async () => {
+  it('previews diff counts, passes previewHash on explicit Confirm & Apply Sync click, and supports Cancel without applying', async () => {
     const user = userEvent.setup();
     const onAddSubscription = vi.fn();
     const onDeleteSubscription = vi.fn().mockResolvedValue(undefined);
@@ -238,10 +255,16 @@ describe('IcsSyncPanel (Task 4.1)', () => {
 
     expect(screen.getByText('Q2 Canvas Calendar')).toBeInTheDocument();
 
+    // Preview then Cancel must not call onApplySync
     await user.click(screen.getByRole('button', { name: /Preview Sync/i }));
-    expect(onPreviewSync).toHaveBeenCalledWith('sub-1');
+    expect(onPreviewSync).toHaveBeenCalledWith('sub-1', undefined);
+    expect(await screen.findByText(/Homework 4: Induction \[2IT60\]/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Cancel$/i }));
     expect(onApplySync).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('ICS Sync Diff Preview')).not.toBeInTheDocument();
 
+    // Re-preview and explicitly confirm with removals enabled
+    await user.click(screen.getByRole('button', { name: /Preview Sync/i }));
     expect(await screen.findByText(/Homework 4: Induction \[2IT60\]/i)).toBeInTheDocument();
     expect(screen.getByText(/Lab 3: Balanced Trees \[2IL50\]/i)).toBeInTheDocument();
     expect(screen.getByText(/Cancelled Practice Quiz/i)).toBeInTheDocument();
@@ -259,6 +282,7 @@ describe('IcsSyncPanel (Task 4.1)', () => {
     await user.click(screen.getByRole('button', { name: /Confirm & Apply Sync/i }));
     expect(onApplySync).toHaveBeenCalledWith('sub-1', {
       confirmed: true,
+      previewHash: 'a'.repeat(64),
       applyRemovals: true,
     });
 
@@ -266,5 +290,51 @@ describe('IcsSyncPanel (Task 4.1)', () => {
 
     await user.click(screen.getByRole('button', { name: /Remove/i }));
     expect(onDeleteSubscription).toHaveBeenCalledWith('sub-1');
+  });
+
+  it('disables Confirm & Apply on 304 Not Modified preview, offers Force Refresh, and renders errors cleanly', async () => {
+    const user = userEvent.setup();
+    const onAddSubscription = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Only read-only HTTPS .ics URLs are allowed'));
+    const onDeleteSubscription = vi.fn().mockResolvedValue(undefined);
+    const onPreviewSync = vi
+      .fn()
+      .mockResolvedValueOnce(NOT_MODIFIED_PREVIEW)
+      .mockResolvedValueOnce(SAMPLE_PREVIEW);
+    const onApplySync = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Feed changed since preview; please re-preview.'));
+
+    render(
+      <IcsSyncPanel
+        subscriptions={[EXISTING_SUB]}
+        courses={COURSES}
+        onAddSubscription={onAddSubscription}
+        onDeleteSubscription={onDeleteSubscription}
+        onPreviewSync={onPreviewSync}
+        onApplySync={onApplySync}
+      />
+    );
+
+    // Trigger add error alert
+    await user.type(screen.getByLabelText(/Feed label/i), 'Bad Feed');
+    await user.type(screen.getByLabelText(/ICS feed URL/i), 'http://canvas.tue.nl/feed.ics');
+    await user.click(screen.getByRole('button', { name: /Add \.ics Feed/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Only read-only HTTPS/i);
+
+    // 304 Not Modified disables Confirm & Apply and exposes Force Refresh
+    await user.click(screen.getByRole('button', { name: /Preview Sync/i }));
+    expect(await screen.findByText(/304 Not Modified/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Confirm & Apply Sync/i })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: /Force Refresh/i }));
+    expect(onPreviewSync).toHaveBeenLastCalledWith('sub-1', { forceRefresh: true });
+    expect(await screen.findByText(/Homework 4: Induction \[2IT60\]/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Confirm & Apply Sync/i })).toBeEnabled();
+
+    // Apply error displays alert without dismissing preview
+    await user.click(screen.getByRole('button', { name: /Confirm & Apply Sync/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Feed changed since preview/i);
   });
 });

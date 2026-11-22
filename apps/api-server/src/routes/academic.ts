@@ -700,7 +700,9 @@ export async function registerAcademicRoutes(
       throw new HttpError(404, 'ERR_LECTURE_NOT_FOUND', `Lecture '${request.params.id}' not found.`);
     }
     const touchesSchedule =
-      body.title !== undefined || body.scheduledAt !== undefined || body.weekNumber !== undefined;
+      (body.title !== undefined && body.title !== existing.title) ||
+      (body.scheduledAt !== undefined && body.scheduledAt !== existing.scheduledAt) ||
+      (body.weekNumber !== undefined && body.weekNumber !== existing.weekNumber);
     const patch =
       existing.externalUid !== null && touchesSchedule && body.manualOverride === undefined
         ? { ...body, manualOverride: true }
@@ -766,7 +768,9 @@ export async function registerAcademicRoutes(
         `Assignment '${request.params.id}' not found.`
       );
     }
-    const touchesSchedule = rest.title !== undefined || rest.dueAt !== undefined;
+    const touchesSchedule =
+      (rest.title !== undefined && rest.title !== existing.title) ||
+      (rest.dueAt !== undefined && rest.dueAt !== existing.dueAt);
     const patch =
       existing.externalUid !== null && touchesSchedule && rest.manualOverride === undefined
         ? { ...rest, manualOverride: true }
@@ -905,7 +909,9 @@ export async function registerAcademicRoutes(
       throw new HttpError(404, 'ERR_EXAM_NOT_FOUND', `Exam '${request.params.id}' not found.`);
     }
     const touchesSchedule =
-      rest.title !== undefined || rest.examAt !== undefined || rest.durationMinutes !== undefined;
+      (rest.title !== undefined && rest.title !== existing.title) ||
+      (rest.examAt !== undefined && rest.examAt !== existing.examAt) ||
+      (rest.durationMinutes !== undefined && rest.durationMinutes !== existing.durationMinutes);
     const patch =
       existing.externalUid !== null && touchesSchedule && rest.manualOverride === undefined
         ? { ...rest, manualOverride: true }

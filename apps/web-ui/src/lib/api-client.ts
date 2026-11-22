@@ -1414,6 +1414,7 @@ export interface IcsPreviewResponse {
 
 export interface ApplyIcsSyncRequest {
   confirmed: boolean;
+  previewHash: string;
   quartileId?: string;
   applyRemovals?: boolean;
   selectedExternalUids?: string[];

@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import type https from 'node:https';
 import { describe, expect, it, vi } from 'vitest';
 import {
   IcsConnectorError,
@@ -21,6 +23,7 @@ const COURSES: CourseRef[] = [
 const QUARTILE_START = '2026-11-09';
 const WINDOW_START = '2026-11-09T00:00:00.000Z';
 const WINDOW_END = '2027-01-24T23:59:59.999Z';
+const RESIT_WINDOW_END = '2027-04-09T23:59:59.999Z';
 
 describe('HTTPS & SSRF URL Validation (Task 4.1)', () => {
   it('accepts legitimate HTTPS TU/e Canvas and MyTimetable feed URLs', () => {
@@ -34,12 +37,13 @@ describe('HTTPS & SSRF URL Validation (Task 4.1)', () => {
     expect(timetable.hostname).toBe('mytimetable.tue.nl');
   });
 
-  it('rejects non-HTTPS protocols, embedded credentials, local hostnames, and private/metadata IPs', () => {
+  it('rejects non-HTTPS protocols, non-443 ports, embedded credentials, local hostnames, and private/special-use IPs', () => {
     const forbiddenUrls = [
       'http://canvas.tue.nl/feeds/calendars/user_1.ics',
       'file:///etc/passwd',
       'data:text/calendar,BEGIN:VCALENDAR',
       'javascript:alert(1)',
+      'https://canvas.tue.nl:8443/feeds/calendars/user_1.ics',
       'https://user:secret@canvas.tue.nl/feeds/calendars/user_1.ics',
       'https://localhost/feed.ics',
       'https://api.localhost/feed.ics',
@@ -52,6 +56,7 @@ describe('HTTPS & SSRF URL Validation (Task 4.1)', () => {
       'https://172.16.0.5/feed.ics',
       'https://172.31.255.10/feed.ics',
       'https://192.168.1.15/feed.ics',
+      'https://192.88.99.1/feed.ics',
       'https://169.254.169.254/latest/meta-data/',
       'https://100.64.0.10/feed.ics',
       'https://[::1]/feed.ics',
@@ -60,6 +65,10 @@ describe('HTTPS & SSRF URL Validation (Task 4.1)', () => {
       'https://[fd12:3456::1]/feed.ics',
       'https://[::ffff:127.0.0.1]/feed.ics',
       'https://[::ffff:169.254.169.254]/feed.ics',
+      'https://[::ffff:0:127.0.0.1]/feed.ics',
+      'https://[2002:7f00:0001::1]/feed.ics',
+      'https://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/feed.ics',
+      'https://[64:ff9b:1::127.0.0.1]/feed.ics',
     ];
 
     for (const url of forbiddenUrls) {
@@ -69,11 +78,12 @@ describe('HTTPS & SSRF URL Validation (Task 4.1)', () => {
     }
   });
 
-  it('classifies private, loopback, link-local, CGNAT, ULA, and IPv4-mapped IPv6 addresses accurately', () => {
+  it('classifies private, loopback, link-local, CGNAT, ULA, tunneling, and IPv4-mapped IPv6 addresses accurately', () => {
     expect(isPrivateOrReservedIp('127.0.0.1')).toBe(true);
     expect(isPrivateOrReservedIp('10.20.30.40')).toBe(true);
     expect(isPrivateOrReservedIp('172.20.0.1')).toBe(true);
     expect(isPrivateOrReservedIp('192.168.0.1')).toBe(true);
+    expect(isPrivateOrReservedIp('192.88.99.1')).toBe(true);
     expect(isPrivateOrReservedIp('169.254.169.254')).toBe(true);
     expect(isPrivateOrReservedIp('100.100.0.1')).toBe(true);
     expect(isPrivateOrReservedIp('::1')).toBe(true);
@@ -81,6 +91,10 @@ describe('HTTPS & SSRF URL Validation (Task 4.1)', () => {
     expect(isPrivateOrReservedIp('fd00::1')).toBe(true);
     expect(isPrivateOrReservedIp('::ffff:192.168.1.1')).toBe(true);
     expect(isPrivateOrReservedIp('::ffff:7f00:1')).toBe(true);
+    expect(isPrivateOrReservedIp('::ffff:0:7f00:1')).toBe(true);
+    expect(isPrivateOrReservedIp('2002:7f00:0001::1')).toBe(true);
+    expect(isPrivateOrReservedIp('2001::1')).toBe(true);
+    expect(isPrivateOrReservedIp('64:ff9b:1::1')).toBe(true);
 
     // Public IPs must be permitted
     expect(isPrivateOrReservedIp('131.155.2.7')).toBe(false);
@@ -88,7 +102,73 @@ describe('HTTPS & SSRF URL Validation (Task 4.1)', () => {
     expect(isPrivateOrReservedIp('2001:610:1108::1')).toBe(false);
   });
 
-  it('blocks DNS rebinding to private IPs, unsafe redirects, and oversized responses while supporting ETag 304 without credentials', async () => {
+  it('pins the validated IP into node:https socket lookup (defeating DNS rebinding), preserves SNI/Host, and never sends credentials', async () => {
+    let capturedOptions: Record<string, unknown> | null = null;
+    const fakeHttpsRequest = ((
+      options: Record<string, unknown>,
+      onResponse: (res: unknown) => void
+    ) => {
+      capturedOptions = options;
+      const req = new EventEmitter() as EventEmitter & {
+        end: () => void;
+        destroy: () => void;
+      };
+      req.destroy = () => {};
+      req.end = () => {
+        const res = new EventEmitter() as EventEmitter & {
+          statusCode: number;
+          headers: Record<string, string>;
+          resume: () => void;
+          destroy: () => void;
+        };
+        res.statusCode = 200;
+        res.headers = { etag: '"pinned-v1"' };
+        res.resume = () => {};
+        res.destroy = () => {};
+        onResponse(res);
+        queueMicrotask(() => {
+          res.emit('data', Buffer.from('BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR'));
+          res.emit('end');
+        });
+      };
+      return req;
+    }) as unknown as typeof https.request;
+
+    const dnsLookup = vi.fn().mockResolvedValue([{ address: '131.155.2.7', family: 4 }]);
+    const res = await fetchIcsFeed(
+      { url: 'https://canvas.tue.nl/feeds/calendars/user_1.ics', etag: '"old-etag"' },
+      { dnsLookup, httpsRequestImpl: fakeHttpsRequest }
+    );
+
+    expect(res.notModified).toBe(false);
+    expect(dnsLookup).toHaveBeenCalledTimes(1);
+    expect(capturedOptions).not.toBeNull();
+    expect(capturedOptions!.servername).toBe('canvas.tue.nl');
+    expect(capturedOptions!.rejectUnauthorized).toBe(true);
+    const reqHeaders = capturedOptions!.headers as Record<string, string>;
+    expect(reqHeaders.Host).toBe('canvas.tue.nl');
+    expect(reqHeaders['If-None-Match']).toBe('"old-etag"');
+    expect(reqHeaders.Authorization).toBeUndefined();
+    expect(reqHeaders.Cookie).toBeUndefined();
+
+    // Verify the custom lookup callback returns the exact pinned public IP without re-querying DNS
+    const lookupFn = capturedOptions!.lookup as (
+      host: string,
+      opts: Record<string, unknown>,
+      cb: (err: Error | null, addr: unknown, fam?: number) => void
+    ) => void;
+    let resolvedAddr: unknown = null;
+    let resolvedFam: number | undefined;
+    lookupFn('canvas.tue.nl', {}, (_err, addr, fam) => {
+      resolvedAddr = addr;
+      resolvedFam = fam;
+    });
+    expect(resolvedAddr).toBe('131.155.2.7');
+    expect(resolvedFam).toBe(4);
+    expect(dnsLookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks DNS private resolution, unsafe/downgraded redirects, redirect loops, oversized responses, and header/body timeouts while supporting 304 ETag', async () => {
     const fetchSpy = vi.fn();
     await expect(
       fetchIcsFeed(
@@ -101,38 +181,66 @@ describe('HTTPS & SSRF URL Validation (Task 4.1)', () => {
     ).rejects.toMatchObject({ code: 'ERR_ICS_SSRF_BLOCKED' });
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    const redirectToPrivateFetch = vi.fn().mockResolvedValueOnce(
-      new Response(null, {
-        status: 302,
-        headers: { location: 'https://127.0.0.1/secret.ics' },
-      })
-    );
+    // Redirect to private IP blocked
     await expect(
       fetchIcsFeed(
         { url: 'https://canvas.tue.nl/feeds/calendars/user_1.ics' },
         {
           dnsLookup: async () => [{ address: '131.155.2.7', family: 4 }],
-          fetchImpl: redirectToPrivateFetch as unknown as typeof globalThis.fetch,
+          fetchImpl: vi
+            .fn()
+            .mockResolvedValueOnce(
+              new Response(null, { status: 302, headers: { location: 'https://127.0.0.1/secret.ics' } })
+            ) as unknown as typeof globalThis.fetch,
         }
       )
     ).rejects.toMatchObject({ code: 'ERR_ICS_SSRF_BLOCKED' });
 
+    // Redirect HTTPS -> HTTP downgrade blocked
+    await expect(
+      fetchIcsFeed(
+        { url: 'https://canvas.tue.nl/feeds/calendars/user_1.ics' },
+        {
+          dnsLookup: async () => [{ address: '131.155.2.7', family: 4 }],
+          fetchImpl: vi
+            .fn()
+            .mockResolvedValueOnce(
+              new Response(null, {
+                status: 302,
+                headers: { location: 'http://canvas.tue.nl/feeds/calendars/user_1.ics' },
+              })
+            ) as unknown as typeof globalThis.fetch,
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ERR_ICS_INVALID_URL' });
+
+    // Too many redirects blocked
+    await expect(
+      fetchIcsFeed(
+        { url: 'https://canvas.tue.nl/feeds/calendars/hop0.ics', maxRedirects: 2 },
+        {
+          dnsLookup: async () => [{ address: '131.155.2.7', family: 4 }],
+          fetchImpl: vi.fn().mockImplementation(async () =>
+            new Response(null, {
+              status: 302,
+              headers: { location: 'https://canvas.tue.nl/feeds/calendars/next.ics' },
+            })
+          ) as unknown as typeof globalThis.fetch,
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ERR_ICS_TOO_MANY_REDIRECTS' });
+
+    // 304 Not Modified without credentials
     const capturedHeaders: Headers[] = [];
     const notModifiedFetch = vi
       .fn()
       .mockImplementation(async (_input: unknown, init?: RequestInit) => {
         capturedHeaders.push(new Headers(init?.headers));
-        return new Response(null, {
-          status: 304,
-          headers: { etag: '"v2-etag"' },
-        });
+        return new Response(null, { status: 304, headers: { etag: '"v2-etag"' } });
       });
 
     const res304 = await fetchIcsFeed(
-      {
-        url: 'https://canvas.tue.nl/feeds/calendars/user_1.ics',
-        etag: '"v2-etag"',
-      },
+      { url: 'https://canvas.tue.nl/feeds/calendars/user_1.ics', etag: '"v2-etag"' },
       {
         dnsLookup: async () => [{ address: '131.155.2.7', family: 4 }],
         fetchImpl: notModifiedFetch as unknown as typeof globalThis.fetch,
@@ -144,26 +252,91 @@ describe('HTTPS & SSRF URL Validation (Task 4.1)', () => {
     expect(capturedHeaders[0]?.get('authorization')).toBeNull();
     expect(capturedHeaders[0]?.get('cookie')).toBeNull();
 
-    const hugeFetch = vi.fn().mockResolvedValueOnce(
-      new Response('A'.repeat(2048), {
-        status: 200,
-        headers: { 'content-type': 'text/calendar' },
-      })
-    );
+    // Oversized body blocked
     await expect(
       fetchIcsFeed(
         { url: 'https://canvas.tue.nl/feeds/calendars/user_1.ics', maxBytes: 512 },
         {
           dnsLookup: async () => [{ address: '131.155.2.7', family: 4 }],
-          fetchImpl: hugeFetch as unknown as typeof globalThis.fetch,
+          fetchImpl: vi
+            .fn()
+            .mockResolvedValueOnce(
+              new Response('A'.repeat(2048), {
+                status: 200,
+                headers: { 'content-type': 'text/calendar' },
+              })
+            ) as unknown as typeof globalThis.fetch,
         }
       )
     ).rejects.toMatchObject({ code: 'ERR_ICS_TOO_LARGE' });
+
+    // Stalled headers timeout
+    await expect(
+      fetchIcsFeed(
+        { url: 'https://canvas.tue.nl/feeds/calendars/slow-headers.ics', timeoutMs: 40 },
+        {
+          dnsLookup: async () => [{ address: '131.155.2.7', family: 4 }],
+          fetchImpl: vi.fn().mockImplementation(
+            (_url: unknown, init?: RequestInit) =>
+              new Promise((_resolve, reject) => {
+                init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+              })
+          ) as unknown as typeof globalThis.fetch,
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ERR_ICS_TIMEOUT' });
+
+    // Stalled body streaming timeout (Slowloris defense)
+    const stalledStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('BEGIN:VCALENDAR\r\n'));
+        // Never closes
+      },
+    });
+    await expect(
+      fetchIcsFeed(
+        { url: 'https://canvas.tue.nl/feeds/calendars/slow-body.ics', timeoutMs: 50 },
+        {
+          dnsLookup: async () => [{ address: '131.155.2.7', family: 4 }],
+          fetchImpl: vi
+            .fn()
+            .mockResolvedValueOnce(
+              new Response(stalledStream, {
+                status: 200,
+                headers: { 'content-type': 'text/calendar' },
+              })
+            ) as unknown as typeof globalThis.fetch,
+        }
+      )
+    ).rejects.toMatchObject({ code: 'ERR_ICS_TIMEOUT' });
   });
 });
 
 describe('ICS Parser: CanvasCalendar & MyTimetable with RRULE / EXDATE / RECURRENCE-ID (Task 4.1)', () => {
-  it('parses CanvasCalendar events into assignments and exams, uses courseMapping, and separates unmatched events', () => {
+  it('rejects non-iCalendar HTTP 200 HTML/text responses instead of treating them as empty feeds', () => {
+    const htmlLogin = '<!doctype html><html><body><h1>TU/e SSO Login</h1></body></html>';
+    expect(() =>
+      parseIcsFeed(htmlLogin, {
+        kind: 'CanvasCalendar',
+        windowStart: WINDOW_START,
+        windowEnd: WINDOW_END,
+        courses: COURSES,
+      })
+    ).toThrow(IcsConnectorError);
+
+    try {
+      parseIcsFeed('{"error":"session expired"}', {
+        kind: 'MyTimetable',
+        windowStart: WINDOW_START,
+        windowEnd: WINDOW_END,
+        courses: COURSES,
+      });
+    } catch (err) {
+      expect(err).toMatchObject({ code: 'ERR_ICS_PARSE_FAILED' });
+    }
+  });
+
+  it('parses CanvasCalendar events into assignments and exams, excludes exam-prep phrases from exams, uses courseMapping, and separates unmatched events', () => {
     const canvasIcs = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -174,6 +347,13 @@ describe('ICS Parser: CanvasCalendar & MyTimetable with RRULE / EXDATE / RECURRE
       'DTSTART:20261116T225900Z',
       'DTEND:20261116T225900Z',
       'SUMMARY:Homework 1: Propositional Logic [2IT60]',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:canvas-practice-exam',
+      'DTSTAMP:20261108T080000Z',
+      'DTSTART:20261128T180000Z',
+      'DTEND:20261128T180000Z',
+      'SUMMARY:Practice Exam Questions [2IT60]',
       'END:VEVENT',
       'BEGIN:VEVENT',
       'UID:canvas-midterm-1',
@@ -208,7 +388,7 @@ describe('ICS Parser: CanvasCalendar & MyTimetable with RRULE / EXDATE / RECURRE
       courses: COURSES,
     });
 
-    expect(parsed.events).toHaveLength(3);
+    expect(parsed.events).toHaveLength(4);
     expect(parsed.unmatchedEvents).toHaveLength(1);
     expect(parsed.unmatchedEvents[0]).toMatchObject({
       externalUid: 'canvas-unknown-course',
@@ -224,6 +404,10 @@ describe('ICS Parser: CanvasCalendar & MyTimetable with RRULE / EXDATE / RECURRE
       dueAt: '2026-11-16T22:59:00.000Z',
     });
     expect(hw?.contentHash).toMatch(/^[a-f0-9]{64}$/);
+
+    // "Practice Exam Questions" must stay an assignment, not an Exam
+    const practiceExam = parsed.events.find((e) => e.externalUid === 'canvas-practice-exam');
+    expect(practiceExam?.entityType).toBe('assignment');
 
     const midterm = parsed.events.find((e) => e.externalUid === 'canvas-midterm-1');
     expect(midterm).toMatchObject({
@@ -242,7 +426,7 @@ describe('ICS Parser: CanvasCalendar & MyTimetable with RRULE / EXDATE / RECURRE
     });
   });
 
-  it('expands MyTimetable RRULE lectures strictly within quartile bounds, honors EXDATE and RECURRENCE-ID overrides, and detects exams', () => {
+  it('expands MyTimetable RRULE lectures strictly within regular quartile end (not resit end), honors EXDATE, RECURRENCE-ID & CANCELLED overrides, and includes Resit exams in resitWindowEnd', () => {
     const timetableIcs = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -252,7 +436,7 @@ describe('ICS Parser: CanvasCalendar & MyTimetable with RRULE / EXDATE / RECURRE
       'DTSTAMP:20261108T080000Z',
       'DTSTART:20261109T090000Z',
       'DTEND:20261109T104500Z',
-      'RRULE:FREQ=WEEKLY;COUNT=15',
+      'RRULE:FREQ=WEEKLY;COUNT=25',
       'EXDATE:20261116T090000Z',
       'SUMMARY:2IL50 Lecture - Algorithms & Trees',
       'LOCATION:Aud 4',
@@ -267,6 +451,15 @@ describe('ICS Parser: CanvasCalendar & MyTimetable with RRULE / EXDATE / RECURRE
       'LOCATION:Atlas 1.100',
       'END:VEVENT',
       'BEGIN:VEVENT',
+      'UID:tt-2il50-lec',
+      'DTSTAMP:20261108T080600Z',
+      'RECURRENCE-ID:20261130T090000Z',
+      'DTSTART:20261130T090000Z',
+      'DTEND:20261130T104500Z',
+      'STATUS:CANCELLED',
+      'SUMMARY:2IL50 Lecture - Cancelled Holiday',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
       'UID:tt-2il50-final',
       'DTSTAMP:20261108T080000Z',
       'DTSTART:20270118T080000Z',
@@ -274,24 +467,35 @@ describe('ICS Parser: CanvasCalendar & MyTimetable with RRULE / EXDATE / RECURRE
       'CATEGORIES:Tentamen',
       'SUMMARY:2IL50 Final Tentamen',
       'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:tt-2il50-resit',
+      'DTSTAMP:20261108T080000Z',
+      'DTSTART:20270402T080000Z',
+      'DTEND:20270402T110000Z',
+      'CATEGORIES:Hertentamen',
+      'SUMMARY:2IL50 Resit Exam',
+      'END:VEVENT',
       'END:VCALENDAR',
     ].join('\r\n');
 
-    const shortWindowEnd = '2026-12-02T23:59:59.999Z';
-    const parsedShort = parseIcsFeed(timetableIcs, {
+    const parsedFull = parseIcsFeed(timetableIcs, {
       kind: 'MyTimetable',
       windowStart: WINDOW_START,
-      windowEnd: shortWindowEnd,
+      windowEnd: WINDOW_END,
+      resitWindowEnd: RESIT_WINDOW_END,
       quartileStartDate: QUARTILE_START,
       courses: COURSES,
     });
 
-    const lectures = parsedShort.events.filter((e) => e.entityType === 'lecture');
-    expect(lectures).toHaveLength(3);
-    expect(lectures.map((l) => l.weekNumber)).toEqual([1, 3, 4]);
-    expect(lectures.some((l) => l.scheduledAt.startsWith('2026-11-16'))).toBe(false);
+    const fullLectures = parsedFull.events.filter((e) => e.entityType === 'lecture');
+    // Nov 9 -> Jan 18 has 11 Mondays; Nov 16 excluded via EXDATE, Nov 30 excluded via STATUS:CANCELLED -> 9 lectures
+    // Crucially: recurring lectures NEVER spill into Feb-Apr even though resitWindowEnd is 2027-04-09!
+    expect(fullLectures).toHaveLength(9);
+    expect(fullLectures.every((l) => l.scheduledAt <= WINDOW_END)).toBe(true);
+    expect(fullLectures.some((l) => l.scheduledAt.startsWith('2026-11-16'))).toBe(false);
+    expect(fullLectures.some((l) => l.scheduledAt.startsWith('2026-11-30'))).toBe(false);
 
-    const overridden = lectures.find((l) => l.weekNumber === 3);
+    const overridden = fullLectures.find((l) => l.weekNumber === 3);
     expect(overridden).toMatchObject({
       externalUid: 'tt-2il50-lec::2026-11-23T09:00:00.000Z',
       title: '2IL50 Lecture - Moved Guest Session',
@@ -299,17 +503,6 @@ describe('ICS Parser: CanvasCalendar & MyTimetable with RRULE / EXDATE / RECURRE
       isRecurringInstance: true,
       isOverride: true,
     });
-
-    const parsedFull = parseIcsFeed(timetableIcs, {
-      kind: 'MyTimetable',
-      windowStart: WINDOW_START,
-      windowEnd: WINDOW_END,
-      quartileStartDate: QUARTILE_START,
-      courses: COURSES,
-    });
-    const fullLectures = parsedFull.events.filter((e) => e.entityType === 'lecture');
-    expect(fullLectures).toHaveLength(10);
-    expect(fullLectures.every((l) => l.weekNumber >= 1 && l.weekNumber <= 12)).toBe(true);
 
     const finalExam = parsedFull.events.find((e) => e.externalUid === 'tt-2il50-final');
     expect(finalExam).toMatchObject({
@@ -319,6 +512,53 @@ describe('ICS Parser: CanvasCalendar & MyTimetable with RRULE / EXDATE / RECURRE
       examAt: '2027-01-18T08:00:00.000Z',
       durationMinutes: 180,
     });
+
+    // Resit exam within resitWindowEnd IS included
+    const resitExam = parsedFull.events.find((e) => e.externalUid === 'tt-2il50-resit');
+    expect(resitExam).toMatchObject({
+      entityType: 'exam',
+      courseId: 'course-2il50',
+      examKind: 'Resit',
+      examAt: '2027-04-02T08:00:00.000Z',
+      durationMinutes: 180,
+    });
+
+    // Verify RECURRENCE-ID override updates an existing previously-synced occurrence in computeIcsDiff
+    const diffOverride = computeIcsDiff({
+      parsedEvents: [overridden!],
+      previouslySynced: [
+        {
+          externalUid: 'tt-2il50-lec::2026-11-23T09:00:00.000Z',
+          entityType: 'lecture',
+          entityId: 'lec-w3',
+          lastHash: 'old',
+        },
+      ],
+      existingEntities: [
+        {
+          id: 'lec-w3',
+          entityType: 'lecture',
+          courseId: 'course-2il50',
+          externalUid: 'tt-2il50-lec::2026-11-23T09:00:00.000Z',
+          manualOverride: false,
+          title: '2IL50 Lecture - Algorithms & Trees',
+          scheduledAt: '2026-11-23T09:00:00.000Z',
+          weekNumber: 3,
+        },
+      ],
+    });
+    expect(diffOverride.added).toHaveLength(0);
+    expect(diffOverride.updated).toHaveLength(1);
+    expect(diffOverride.updated[0]?.entityId).toBe('lec-w3');
+    expect(diffOverride.updated[0]?.changes).toEqual(
+      expect.arrayContaining([
+        {
+          field: 'scheduledAt',
+          before: '2026-11-23T09:00:00.000Z',
+          after: '2026-11-23T13:00:00.000Z',
+        },
+      ])
+    );
   });
 });
 
