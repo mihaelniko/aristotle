@@ -1433,6 +1433,104 @@ export interface IcsApplyResponse {
   subscription: IcsSubscriptionDto;
 }
 
+// ── Pre-Exam Cheat Sheet & Multi-Quartile Archive ─────────────────────────────
+
+export interface ExamCheatSheetStats {
+  coveredConceptCount: number;
+  solidConceptCount: number;
+  examReadyConceptCount: number;
+  focusCheckCount: number;
+  ahaCount: number;
+  postMortemWarningCount: number;
+  slideCitationCount: number;
+}
+
+export interface ExamCheatSheetResponse {
+  examId: string;
+  filePath: string;
+  relativePath: string;
+  filename: string;
+  markdown: string;
+  generatedAt: string;
+  stats: ExamCheatSheetStats;
+}
+
+export type ArchiveSearchEntityType =
+  | 'course'
+  | 'lecture'
+  | 'concept'
+  | 'aha'
+  | 'exam'
+  | 'session';
+
+export interface ArchiveQuartileCourseSummary {
+  id: string;
+  code: string;
+  name: string;
+  ects: number;
+  archived: boolean;
+  conceptCount: number;
+  verifiedConceptCount: number;
+}
+
+export interface ArchiveQuartileSummary {
+  quartileId: string;
+  academicYearId: string;
+  academicYearLabel: string;
+  number: number;
+  status: QuartileStatus;
+  startDate: string;
+  endDate: string;
+  examStartDate: string;
+  examEndDate: string;
+  courseCount: number;
+  conceptCount: number;
+  verifiedConceptCount: number;
+  ahaCount: number;
+  examCount: number;
+  sessionCount: number;
+  totalActiveMinutes: number;
+  courses: ArchiveQuartileCourseSummary[];
+}
+
+export interface ArchiveQuartilesResponse {
+  quartiles: ArchiveQuartileSummary[];
+}
+
+export interface ArchiveSearchHit {
+  type: ArchiveSearchEntityType;
+  id: string;
+  title: string;
+  snippet: string;
+  quartileId: string;
+  quartileNumber: number;
+  academicYearId: string;
+  academicYearLabel: string;
+  quartileStatus: QuartileStatus;
+  courseId: string;
+  courseCode: string;
+  courseName: string;
+  archived: boolean;
+  meta: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ArchiveSearchResponse {
+  query: string;
+  totalCount: number;
+  hits: ArchiveSearchHit[];
+}
+
+export interface ArchiveSearchParams {
+  q?: string;
+  quartileId?: string;
+  academicYearId?: string;
+  courseId?: string;
+  archivedOnly?: boolean;
+  types?: ArchiveSearchEntityType[];
+  limit?: number;
+}
+
 // ── HTTP Client Helpers ───────────────────────────────────────────────────────
 
 export class ApiError extends Error {
@@ -1741,6 +1839,14 @@ export const apiClient = {
         body: JSON.stringify(input),
       }
     ),
+  generateExamCheatSheet: (examId: string, nowIso?: string) =>
+    requestJson<ExamCheatSheetResponse>(
+      `/api/v1/exams/${encodeURIComponent(examId)}/cheatsheet`,
+      {
+        method: 'POST',
+        body: JSON.stringify(nowIso ? { nowIso } : {}),
+      }
+    ),
 
   // Assets
   listAssets: (
@@ -2003,6 +2109,22 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+
+  // Multi-Quartile Archive & Cross-Quartile Read-Only Search
+  listArchiveQuartiles: () =>
+    requestJson<ArchiveQuartilesResponse>('/api/v1/archive/quartiles'),
+  searchArchive: (params?: ArchiveSearchParams) =>
+    requestJson<ArchiveSearchResponse>(
+      `/api/v1/archive/search${buildQuery({
+        q: params?.q,
+        quartileId: params?.quartileId,
+        academicYearId: params?.academicYearId,
+        courseId: params?.courseId,
+        archivedOnly: params?.archivedOnly ? 'true' : undefined,
+        types: params?.types && params.types.length > 0 ? params.types.join(',') : undefined,
+        limit: params?.limit,
+      })}`
+    ),
 };
 
 // ── Reusable Typed Session WebSocket Client (auto-reconnect with backoff) ────

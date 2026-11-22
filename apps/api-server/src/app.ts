@@ -13,6 +13,7 @@ import type { IcsFetcher } from '@aristotle/tue-connectors';
 import { mapErrorToHttp } from './http-utils.js';
 import { registerAcademicRoutes } from './routes/academic.js';
 import { registerAnalyticsRoutes } from './routes/analytics.js';
+import { registerArchiveRoutes } from './routes/archive.js';
 import { registerCodeWorkspaceRoutes } from './routes/code-workspace.js';
 import { registerConnectorRoutes } from './routes/connectors.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
@@ -177,6 +178,10 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
     store,
     pdfService,
     vaultService,
+  });
+
+  await registerArchiveRoutes(app, {
+    store,
   });
 
   await registerSessionRoutes(app, {

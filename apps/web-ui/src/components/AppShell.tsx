@@ -2,6 +2,7 @@ import { useContext, useState, type ReactNode } from 'react';
 import { QueryClientContext, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  Archive,
   BookOpen,
   Calendar,
   Check,
@@ -84,6 +85,7 @@ const NAV_ITEMS = [
   { to: '/exams', label: 'Exams', icon: GraduationCap, end: false },
   { to: '/catchup', label: 'Catch-Up', icon: Layers, end: false },
   { to: '/aha', label: 'Aha!', icon: Sparkles, end: false },
+  { to: '/archive', label: 'Archive', icon: Archive, end: false },
   { to: '/profile', label: 'Profile', icon: UserCog, end: false },
 ] as const;
 

@@ -107,9 +107,12 @@ export function CoursesPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['quartiles'] });
       void queryClient.invalidateQueries({ queryKey: ['courses'] });
+      void queryClient.invalidateQueries({ queryKey: ['exams'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
       void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
       void queryClient.invalidateQueries({ queryKey: ['gamification'] });
+      void queryClient.invalidateQueries({ queryKey: ['archive-quartiles'] });
+      void queryClient.invalidateQueries({ queryKey: ['archive-search'] });
     },
   });
 
@@ -229,7 +232,13 @@ export function CoursesPage() {
             <Calendar className="w-4 h-4" style={{ color: 'var(--accent-indigo)' }} aria-hidden="true" />
             Quartiles
           </h2>
-          <div className="flex items-center gap-1.5 text-xs">
+          <div className="flex items-center gap-2 text-xs">
+            <Link
+              to="/archive"
+              className="desk-btn-secondary px-2.5 py-1 text-xs no-underline"
+            >
+              Browse Archive
+            </Link>
             <button
               type="button"
               onClick={() => setSelectedQuartileId('all')}
@@ -309,13 +318,14 @@ export function CoursesPage() {
                       {q.status !== 'Archived' && (
                         <button
                           type="button"
+                          disabled={archiveQuartileMutation.isPending}
                           onClick={() => archiveQuartileMutation.mutate(q.id)}
                           aria-label={`Archive quartile ${q.number}`}
-                          className="p-1.5 rounded-lg cursor-pointer"
-                          style={{ color: 'var(--ink-muted)' }}
-                          title="Archive quartile"
+                          className="desk-btn-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px] cursor-pointer"
+                          title="Archive quartile and move courses to read-only archive"
                         >
-                          <Archive className="w-3.5 h-3.5" />
+                          <Archive className="w-3 h-3" aria-hidden="true" />
+                          Archive Quartile
                         </button>
                       )}
                     </div>

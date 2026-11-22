@@ -1043,7 +1043,18 @@ export function createAcademicRepo(db: AristotleDb): AcademicRepo {
   }
 
   function archiveQuartile(id: string): Quartile | null {
-    return updateQuartile(id, { status: 'Archived' });
+    return db.withTransaction(() => {
+      const existing = getQuartile(id);
+      if (!existing) return null;
+      const now = nowIso();
+      db.raw
+        .prepare(`UPDATE quartiles SET status = 'Archived', updated_at = ? WHERE id = ?`)
+        .run(now, id);
+      db.raw
+        .prepare(`UPDATE courses SET archived = 1, updated_at = ? WHERE quartile_id = ?`)
+        .run(now, id);
+      return getQuartile(id);
+    });
   }
 
   // ── Courses ───────────────────────────────────────────────────────────────

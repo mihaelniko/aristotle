@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell.js';
 import { AhaJournalPage } from './pages/AhaJournalPage.js';
+import { ArchiveSearchPage } from './pages/ArchiveSearchPage.js';
 import { CatchUpPage } from './pages/CatchUpPage.js';
 import { CourseDetailPage } from './pages/CourseDetailPage.js';
 import { CoursesPage } from './pages/CoursesPage.js';
@@ -37,6 +38,7 @@ export function App() {
             <Route path="/exams/:examId" element={<ExamDetailPage />} />
             <Route path="/catchup" element={<CatchUpPage />} />
             <Route path="/aha" element={<AhaJournalPage />} />
+            <Route path="/archive" element={<ArchiveSearchPage />} />
             <Route path="/profile" element={<LearnerProfilePage />} />
             <Route
               path="/sessions/:sessionId"

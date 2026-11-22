@@ -15,7 +15,9 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Download,
   ExternalLink,
+  FileDown,
   FileText,
   FlaskConical,
   Lock,
@@ -31,6 +33,7 @@ import { PostMortemPanel } from '../components/exam/PostMortemPanel.js';
 import { ProvenanceBadge } from '../components/exam/ProvenanceBadge.js';
 import {
   apiClient,
+  type ExamCheatSheetResponse,
   type SyntheticExamScope,
 } from '../lib/api-client.js';
 
@@ -84,6 +87,7 @@ export function ExamDetailPage() {
   const [expandedAttemptId, setExpandedAttemptId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [cheatSheet, setCheatSheet] = useState<ExamCheatSheetResponse | null>(null);
 
   const blueprintQuery = useQuery({
     queryKey: ['exam-blueprint', examId],
@@ -209,6 +213,36 @@ export function ExamDetailPage() {
       setActionError(err instanceof Error ? err.message : 'Unable to launch exam attempt.');
     },
   });
+
+  const generateCheatSheetMutation = useMutation({
+    mutationFn: () => apiClient.generateExamCheatSheet(examId),
+    onSuccess: (data) => {
+      setActionError(null);
+      setCheatSheet(data);
+      setActionNotice(`Saved pre-exam cheat sheet to ${data.relativePath}.`);
+    },
+    onError: (err) => {
+      setActionError(
+        err instanceof Error ? err.message : 'Unable to generate pre-exam cheat sheet.'
+      );
+    },
+  });
+
+  const handleDownloadCheatSheet = () => {
+    if (!cheatSheet) return;
+    const blob = new Blob([cheatSheet.markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = cheatSheet.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
 
   if (blueprintQuery.isLoading) {
     return (
@@ -375,6 +409,88 @@ export function ExamDetailPage() {
             }}
           >
             {actionNotice}
+          </div>
+        )}
+      </section>
+
+      {/* 1b. Pre-Exam Cheat-Sheet Exporter */}
+      <section className="desk-pane p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold inline-flex items-center gap-2 m-0">
+              <FileDown
+                className="w-4 h-4"
+                style={{ color: 'var(--accent-indigo)' }}
+                aria-hidden="true"
+              />
+              Pre-Exam Cheat Sheet
+            </h2>
+            <p className="text-xs mt-0.5 mb-0" style={{ color: 'var(--ink-muted)' }}>
+              Export a printable Markdown sheet combining verified Solid &amp; ExamReady concepts,
+              grounded slide citations, Aha! intuitions, post-mortem warnings, and calm focus
+              checks.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={generateCheatSheetMutation.isPending}
+              onClick={() => generateCheatSheetMutation.mutate()}
+              className="desk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+              {generateCheatSheetMutation.isPending
+                ? 'Generating Cheat Sheet…'
+                : 'Generate Pre-Exam Cheat Sheet'}
+            </button>
+
+            {cheatSheet && (
+              <button
+                type="button"
+                onClick={handleDownloadCheatSheet}
+                className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Download .md
+              </button>
+            )}
+          </div>
+        </div>
+
+        {cheatSheet && (
+          <div className="desk-pane-subtle p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-mono-code" style={{ color: 'var(--ink-secondary)' }}>
+                Saved to: {cheatSheet.relativePath}
+              </span>
+              <div
+                className="flex flex-wrap items-center gap-2 text-[11px]"
+                style={{ color: 'var(--ink-muted)' }}
+              >
+                <span>
+                  Verified:{' '}
+                  {cheatSheet.stats.examReadyConceptCount + cheatSheet.stats.solidConceptCount}
+                </span>
+                <span>·</span>
+                <span>Aha!: {cheatSheet.stats.ahaCount}</span>
+                <span>·</span>
+                <span>Warnings: {cheatSheet.stats.postMortemWarningCount}</span>
+                <span>·</span>
+                <span>Focus checks: {cheatSheet.stats.focusCheckCount}</span>
+              </div>
+            </div>
+
+            <pre
+              className="text-xs font-mono-code overflow-x-auto whitespace-pre-wrap rounded-lg p-3.5 m-0 max-h-96 overflow-y-auto"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                color: 'var(--ink-primary)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              {cheatSheet.markdown}
+            </pre>
           </div>
         )}
       </section>

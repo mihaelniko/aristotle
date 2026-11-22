@@ -106,6 +106,14 @@ const PostmortemBodySchema = z.object({
   ),
 });
 
+const GenerateCheatSheetBodySchema = z.object({
+  nowIso: z
+    .string()
+    .min(10)
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid ISO timestamp')
+    .optional(),
+});
+
 export async function registerExamRoutes(
   app: FastifyInstance,
   deps: ExamRouteDeps
@@ -309,6 +317,17 @@ export async function registerExamRoutes(
       }
 
       return result;
+    }
+  );
+
+  // 11. Generate deterministic printable Pre-Exam Cheat Sheet Markdown export
+  app.post<{ Params: { id: string } }>(
+    '/api/v1/exams/:id/cheatsheet',
+    async (request) => {
+      const body = parseBody(GenerateCheatSheetBodySchema, request.body ?? {});
+      return deps.store.cheatsheets.generateExamCheatSheet(request.params.id, {
+        nowIso: body.nowIso,
+      });
     }
   );
 }
