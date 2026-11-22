@@ -102,28 +102,48 @@ export function CoursesPage() {
     },
   });
 
+  const [quartileActionError, setQuartileActionError] = useState<string | null>(null);
+
+  const invalidateQuartileDependentQueries = () => {
+    void queryClient.invalidateQueries({ queryKey: ['quartiles'] });
+    void queryClient.invalidateQueries({ queryKey: ['courses'] });
+    void queryClient.invalidateQueries({ queryKey: ['exams'] });
+    void queryClient.invalidateQueries({ queryKey: ['catchup'] });
+    void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+    void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+    void queryClient.invalidateQueries({ queryKey: ['gamification'] });
+    void queryClient.invalidateQueries({ queryKey: ['archive-quartiles'] });
+    void queryClient.invalidateQueries({ queryKey: ['archive-search'] });
+  };
+
   const archiveQuartileMutation = useMutation({
     mutationFn: (id: string) => apiClient.archiveQuartile(id),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['quartiles'] });
-      void queryClient.invalidateQueries({ queryKey: ['courses'] });
-      void queryClient.invalidateQueries({ queryKey: ['exams'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
-      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
-      void queryClient.invalidateQueries({ queryKey: ['gamification'] });
-      void queryClient.invalidateQueries({ queryKey: ['archive-quartiles'] });
-      void queryClient.invalidateQueries({ queryKey: ['archive-search'] });
+      setQuartileActionError(null);
+      invalidateQuartileDependentQueries();
+    },
+    onError: (err) => {
+      setQuartileActionError(
+        err instanceof Error ? err.message : 'Unable to archive quartile right now.'
+      );
     },
   });
 
   const activateQuartileMutation = useMutation({
     mutationFn: (id: string) => apiClient.updateQuartile(id, { status: 'Active' }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['quartiles'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
-      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+      setQuartileActionError(null);
+      invalidateQuartileDependentQueries();
+    },
+    onError: (err) => {
+      setQuartileActionError(
+        err instanceof Error ? err.message : 'Unable to activate quartile right now.'
+      );
     },
   });
+
+  const quartileMutationPending =
+    archiveQuartileMutation.isPending || activateQuartileMutation.isPending;
 
   const createCourseMutation = useMutation({
     mutationFn: (payload: CreateCourseRequest) => apiClient.createCourse(payload),
@@ -162,7 +182,17 @@ export function CoursesPage() {
 
   const quartiles = quartilesQuery.data ?? [];
   const courses = coursesQuery.data ?? [];
-  const activeQuartile = quartiles.find((q) => q.status === 'Active') ?? quartiles[0];
+  const nonArchivedQuartiles = quartiles.filter((q) => q.status !== 'Archived');
+  const activeQuartile =
+    nonArchivedQuartiles.find((q) => q.status === 'Active') ?? nonArchivedQuartiles[0];
+  const modalQuartiles = editingCourse
+    ? quartiles.filter((q) => q.status !== 'Archived' || q.id === editingCourse.quartileId)
+    : nonArchivedQuartiles;
+  const selectedNonArchivedQuartileId =
+    selectedQuartileId !== 'all' &&
+    nonArchivedQuartiles.some((q) => q.id === selectedQuartileId)
+      ? selectedQuartileId
+      : activeQuartile?.id;
 
   const handleQuartileSubmit = async (payload: CreateQuartileRequest) => {
     setModalError(null);
@@ -216,7 +246,7 @@ export function CoursesPage() {
               setEditingCourse(null);
               setCourseModalOpen(true);
             }}
-            disabled={quartiles.length === 0}
+            disabled={nonArchivedQuartiles.length === 0}
             className="desk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -254,6 +284,19 @@ export function CoursesPage() {
             </button>
           </div>
         </div>
+
+        {quartileActionError && (
+          <div
+            role="alert"
+            className="rounded-lg px-3.5 py-2.5 text-xs"
+            style={{
+              backgroundColor: 'var(--accent-amber-soft)',
+              color: 'var(--accent-amber)',
+            }}
+          >
+            {quartileActionError}
+          </div>
+        )}
 
         {quartiles.length === 0 ? (
           <p className="text-xs py-2" style={{ color: 'var(--ink-muted)' }}>
@@ -309,6 +352,7 @@ export function CoursesPage() {
                       {q.status !== 'Active' && (
                         <button
                           type="button"
+                          disabled={quartileMutationPending}
                           onClick={() => activateQuartileMutation.mutate(q.id)}
                           className="desk-btn-secondary px-2 py-1 text-[11px] cursor-pointer"
                         >
@@ -318,7 +362,7 @@ export function CoursesPage() {
                       {q.status !== 'Archived' && (
                         <button
                           type="button"
-                          disabled={archiveQuartileMutation.isPending}
+                          disabled={quartileMutationPending}
                           onClick={() => archiveQuartileMutation.mutate(q.id)}
                           aria-label={`Archive quartile ${q.number}`}
                           className="desk-btn-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px] cursor-pointer"
@@ -471,10 +515,8 @@ export function CoursesPage() {
 
       <CourseFormModal
         open={courseModalOpen}
-        quartiles={quartiles}
-        defaultQuartileId={
-          selectedQuartileId !== 'all' ? selectedQuartileId : activeQuartile?.id
-        }
+        quartiles={modalQuartiles}
+        defaultQuartileId={selectedNonArchivedQuartileId}
         initialCourse={editingCourse}
         onClose={() => {
           setCourseModalOpen(false);

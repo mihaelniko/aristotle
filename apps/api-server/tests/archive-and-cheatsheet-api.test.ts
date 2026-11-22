@@ -341,6 +341,21 @@ describe('Pre-Exam Cheat Sheet & Multi-Quartile Archive REST API (Task 4.3)', ()
     });
     expect(missingRes.statusCode).toBe(404);
     expect(missingRes.json().error).toBe('ERR_EXAM_NOT_FOUND');
+
+    // Empty body works and invalid nowIso returns 400 ERR_VALIDATION
+    const emptyBodyRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/exams/${examQ2.id}/cheatsheet`,
+    });
+    expect(emptyBodyRes.statusCode).toBe(200);
+
+    const badIsoRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/exams/${examQ2.id}/cheatsheet`,
+      payload: { nowIso: 'not-a-valid-date-timestamp' },
+    });
+    expect(badIsoRes.statusCode).toBe(400);
+    expect(badIsoRes.json().error).toBe('ERR_VALIDATION');
   });
 
   it('POST /api/v1/quartiles/:id/archive archives quartile + courses while preserving history, and exposes GET /api/v1/archive/quartiles & /search', async () => {
@@ -460,5 +475,57 @@ describe('Pre-Exam Cheat Sheet & Multi-Quartile Archive REST API (Task 4.3)', ()
     });
     expect(invalidTypesRes.statusCode).toBe(400);
     expect(invalidTypesRes.json().error).toBe('ERR_VALIDATION');
+
+    // Empty q falls back to query param
+    const fallbackQueryRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/archive/search?q=&query=Recursion',
+    });
+    expect(fallbackQueryRes.statusCode).toBe(200);
+    expect(fallbackQueryRes.json().totalCount).toBeGreaterThanOrEqual(2);
+
+    // Oversized q (>500 chars) and invalid limits rejected with 400 ERR_VALIDATION
+    const oversizedQ = 'a'.repeat(501);
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/api/v1/archive/search?q=${oversizedQ}`,
+        })
+      ).statusCode
+    ).toBe(400);
+    for (const badLimit of ['0', '201', 'abc']) {
+      expect(
+        (
+          await app.inject({
+            method: 'GET',
+            url: `/api/v1/archive/search?limit=${badLimit}`,
+          })
+        ).statusCode
+      ).toBe(400);
+    }
+
+    // PATCH /api/v1/quartiles/:id Archived -> Active and Active -> Archived syncs courses.archived
+    const reactivateRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/quartiles/${q1.id}`,
+      payload: { status: 'Active' },
+    });
+    expect(reactivateRes.statusCode).toBe(200);
+    const activeAfterReactivate = (
+      await app.inject({ method: 'GET', url: '/api/v1/courses' })
+    ).json();
+    expect(activeAfterReactivate.map((c: { id: string }) => c.id)).toContain(courseQ1.id);
+
+    const archiveViaPatchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/quartiles/${q1.id}`,
+      payload: { status: 'Archived' },
+    });
+    expect(archiveViaPatchRes.statusCode).toBe(200);
+    const activeAfterPatchArchive = (
+      await app.inject({ method: 'GET', url: '/api/v1/courses' })
+    ).json();
+    expect(activeAfterPatchArchive.map((c: { id: string }) => c.id)).toEqual([courseQ2.id]);
   });
 });

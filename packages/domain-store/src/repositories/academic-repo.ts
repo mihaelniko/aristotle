@@ -1015,31 +1015,47 @@ export function createAcademicRepo(db: AristotleDb): AcademicRepo {
   }
 
   function updateQuartile(id: string, patch: UpdateQuartilePatch): Quartile | null {
-    const existing = getQuartile(id);
-    if (!existing) return null;
-    const now = nowIso();
-    db.raw
-      .prepare(
-        `UPDATE quartiles SET
-          number = ?, start_date = ?, end_date = ?,
-          exam_start_date = ?, exam_end_date = ?,
-          resit_start_date = ?, resit_end_date = ?,
-          status = ?, updated_at = ?
-        WHERE id = ?`
-      )
-      .run(
-        patch.number ?? existing.number,
-        patch.startDate ?? existing.startDate,
-        patch.endDate ?? existing.endDate,
-        patch.examStartDate ?? existing.examStartDate,
-        patch.examEndDate ?? existing.examEndDate,
-        patch.resitStartDate !== undefined ? patch.resitStartDate : existing.resitStartDate,
-        patch.resitEndDate !== undefined ? patch.resitEndDate : existing.resitEndDate,
-        patch.status ?? existing.status,
-        now,
-        id
-      );
-    return getQuartile(id);
+    return db.withTransaction(() => {
+      const existing = getQuartile(id);
+      if (!existing) return null;
+      const now = nowIso();
+      const nextStatus = patch.status ?? existing.status;
+      db.raw
+        .prepare(
+          `UPDATE quartiles SET
+            number = ?, start_date = ?, end_date = ?,
+            exam_start_date = ?, exam_end_date = ?,
+            resit_start_date = ?, resit_end_date = ?,
+            status = ?, updated_at = ?
+          WHERE id = ?`
+        )
+        .run(
+          patch.number ?? existing.number,
+          patch.startDate ?? existing.startDate,
+          patch.endDate ?? existing.endDate,
+          patch.examStartDate ?? existing.examStartDate,
+          patch.examEndDate ?? existing.examEndDate,
+          patch.resitStartDate !== undefined ? patch.resitStartDate : existing.resitStartDate,
+          patch.resitEndDate !== undefined ? patch.resitEndDate : existing.resitEndDate,
+          nextStatus,
+          now,
+          id
+        );
+
+      if (patch.status !== undefined && patch.status !== existing.status) {
+        if (patch.status === 'Archived') {
+          db.raw
+            .prepare(`UPDATE courses SET archived = 1, updated_at = ? WHERE quartile_id = ?`)
+            .run(now, id);
+        } else if (existing.status === 'Archived') {
+          db.raw
+            .prepare(`UPDATE courses SET archived = 0, updated_at = ? WHERE quartile_id = ?`)
+            .run(now, id);
+        }
+      }
+
+      return getQuartile(id);
+    });
   }
 
   function archiveQuartile(id: string): Quartile | null {

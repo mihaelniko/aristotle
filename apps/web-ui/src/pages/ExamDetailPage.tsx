@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   EXAM_FORMAT_TAGS,
@@ -88,6 +88,15 @@ export function ExamDetailPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [cheatSheet, setCheatSheet] = useState<ExamCheatSheetResponse | null>(null);
+  const activeExamIdRef = useRef(examId);
+  activeExamIdRef.current = examId;
+
+  useEffect(() => {
+    setCheatSheet(null);
+    setActionNotice(null);
+    setActionError(null);
+    setExpandedAttemptId(null);
+  }, [examId]);
 
   const blueprintQuery = useQuery({
     queryKey: ['exam-blueprint', examId],
@@ -215,27 +224,32 @@ export function ExamDetailPage() {
   });
 
   const generateCheatSheetMutation = useMutation({
-    mutationFn: () => apiClient.generateExamCheatSheet(examId),
-    onSuccess: (data) => {
+    mutationFn: (targetExamId: string) => apiClient.generateExamCheatSheet(targetExamId),
+    onSuccess: (data, targetExamId) => {
+      if (targetExamId !== activeExamIdRef.current) return;
       setActionError(null);
       setCheatSheet(data);
       setActionNotice(`Saved pre-exam cheat sheet to ${data.relativePath}.`);
     },
-    onError: (err) => {
+    onError: (err, targetExamId) => {
+      if (targetExamId !== activeExamIdRef.current) return;
+      setActionNotice(null);
       setActionError(
         err instanceof Error ? err.message : 'Unable to generate pre-exam cheat sheet.'
       );
     },
   });
 
+  const activeCheatSheet = cheatSheet?.examId === examId ? cheatSheet : null;
+
   const handleDownloadCheatSheet = () => {
-    if (!cheatSheet) return;
-    const blob = new Blob([cheatSheet.markdown], { type: 'text/markdown;charset=utf-8' });
+    if (!activeCheatSheet) return;
+    const blob = new Blob([activeCheatSheet.markdown], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     try {
       const link = document.createElement('a');
       link.href = url;
-      link.download = cheatSheet.filename;
+      link.download = activeCheatSheet.filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -436,7 +450,7 @@ export function ExamDetailPage() {
             <button
               type="button"
               disabled={generateCheatSheetMutation.isPending}
-              onClick={() => generateCheatSheetMutation.mutate()}
+              onClick={() => generateCheatSheetMutation.mutate(examId)}
               className="desk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
             >
               <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
@@ -445,7 +459,7 @@ export function ExamDetailPage() {
                 : 'Generate Pre-Exam Cheat Sheet'}
             </button>
 
-            {cheatSheet && (
+            {activeCheatSheet && (
               <button
                 type="button"
                 onClick={handleDownloadCheatSheet}
@@ -458,11 +472,11 @@ export function ExamDetailPage() {
           </div>
         </div>
 
-        {cheatSheet && (
+        {activeCheatSheet && (
           <div className="desk-pane-subtle p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-mono-code" style={{ color: 'var(--ink-secondary)' }}>
-                Saved to: {cheatSheet.relativePath}
+                Saved to: {activeCheatSheet.relativePath}
               </span>
               <div
                 className="flex flex-wrap items-center gap-2 text-[11px]"
@@ -470,14 +484,15 @@ export function ExamDetailPage() {
               >
                 <span>
                   Verified:{' '}
-                  {cheatSheet.stats.examReadyConceptCount + cheatSheet.stats.solidConceptCount}
+                  {activeCheatSheet.stats.examReadyConceptCount +
+                    activeCheatSheet.stats.solidConceptCount}
                 </span>
                 <span>·</span>
-                <span>Aha!: {cheatSheet.stats.ahaCount}</span>
+                <span>Aha!: {activeCheatSheet.stats.ahaCount}</span>
                 <span>·</span>
-                <span>Warnings: {cheatSheet.stats.postMortemWarningCount}</span>
+                <span>Warnings: {activeCheatSheet.stats.postMortemWarningCount}</span>
                 <span>·</span>
-                <span>Focus checks: {cheatSheet.stats.focusCheckCount}</span>
+                <span>Focus checks: {activeCheatSheet.stats.focusCheckCount}</span>
               </div>
             </div>
 
@@ -489,7 +504,7 @@ export function ExamDetailPage() {
                 border: '1px solid var(--border-subtle)',
               }}
             >
-              {cheatSheet.markdown}
+              {activeCheatSheet.markdown}
             </pre>
           </div>
         )}

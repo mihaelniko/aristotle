@@ -357,12 +357,17 @@ export function createArchiveRepo(db: AristotleDb): ArchiveRepo {
 
   function searchArchive(options: ArchiveSearchOptions = {}): ArchiveSearchResult {
     const trimmedQuery = (options.query ?? '').trim();
-    const tokens = trimmedQuery.length > 0 ? trimmedQuery.split(/\s+/).filter(Boolean) : [];
+    const tokens =
+      trimmedQuery.length > 0
+        ? Array.from(new Set(trimmedQuery.toLowerCase().split(/\s+/).filter(Boolean))).slice(0, 20)
+        : [];
     const requestedTypes =
       options.types && options.types.length > 0
         ? Array.from(new Set(options.types))
         : [...ARCHIVE_SEARCH_ENTITY_TYPES];
-    const limit = Math.max(1, Math.min(200, Math.floor(options.limit ?? 50)));
+    const rawLimit =
+      typeof options.limit === 'number' && Number.isFinite(options.limit) ? options.limit : 50;
+    const limit = Math.max(1, Math.min(200, Math.floor(rawLimit)));
 
     const hits: ArchiveSearchHit[] = [];
 

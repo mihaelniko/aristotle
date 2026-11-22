@@ -388,6 +388,159 @@ describe('Pre-Exam Cheat-Sheet Exporter (Task 4.3)', () => {
       expect.objectContaining({ code: 'ERR_EXAM_NOT_FOUND' })
     );
   });
+
+  it('disambiguates colliding cheat-sheet filenames across exams, respects empty scoped lectures without leaking out-of-scope content, and suppresses out-of-scope post-mortem blind-spot echoes', () => {
+    const { dir, store } = createTempStore();
+
+    const y2025 = store.academic.createAcademicYear('2025-2026');
+    const y2026 = store.academic.createAcademicYear('2026-2027');
+    const qOld = store.academic.createQuartile({
+      academicYearId: y2025.id,
+      number: 2,
+      startDate: '2025-11-10',
+      endDate: '2026-01-25',
+      examStartDate: '2026-01-12',
+      examEndDate: '2026-01-25',
+      status: 'Archived',
+    });
+    const qNew = store.academic.createQuartile({
+      academicYearId: y2026.id,
+      number: 2,
+      startDate: '2026-11-09',
+      endDate: '2027-01-24',
+      examStartDate: '2027-01-11',
+      examEndDate: '2027-01-24',
+      status: 'Active',
+    });
+
+    const courseOld = store.academic.createCourse({
+      quartileId: qOld.id,
+      code: '2IT60',
+      name: 'Logic and Set Theory (Retake Year 1)',
+      archetype: 'MathTheory',
+    });
+    const courseNew = store.academic.createCourse({
+      quartileId: qNew.id,
+      code: '2IT60',
+      name: 'Logic and Set Theory',
+      archetype: 'MathTheory',
+    });
+
+    const lecEmpty = store.academic.createLecture({
+      courseId: courseNew.id,
+      weekNumber: 1,
+      title: 'Week 1 Empty Scope',
+      status: 'Planned',
+    });
+    const lecOther = store.academic.createLecture({
+      courseId: courseNew.id,
+      weekNumber: 6,
+      title: 'Week 6 Out Of Scope',
+      status: 'Studied',
+    });
+    const [outConcept] = store.concepts.upsertLectureConcepts(lecOther.id, [
+      { title: 'Week 6 Graph Colorings', summary: 'Should never appear on Week 1 scoped exam.' },
+    ]);
+    const sess = store.sessions.createSession({
+      courseId: courseNew.id,
+      mode: 'LectureLearning',
+      linkedLectureIds: [lecOther.id],
+    });
+    store.concepts.logAhaMoment({
+      courseId: courseNew.id,
+      conceptId: outConcept.id,
+      sessionId: sess.id,
+      studentInsight: 'Week 6 chromatic polynomial intuition must stay excluded from Week 1 exam.',
+      triggerAnalogy: 'Coloring map regions',
+    });
+    store.concepts.logAhaMoment({
+      courseId: courseNew.id,
+      conceptId: null,
+      sessionId: sess.id,
+      studentInsight: 'Course-wide clarity check.',
+      triggerAnalogy: 'Unit tests before shipping',
+    });
+
+    // Colliding exam titles across years
+    const examOld = store.academic.createExam({
+      courseId: courseOld.id,
+      kind: 'Final',
+      title: 'Final Exam',
+      examAt: '2026-01-20T09:00:00.000Z',
+    });
+    const examNew = store.academic.createExam({
+      courseId: courseNew.id,
+      kind: 'Final',
+      title: 'Final Exam',
+      examAt: '2027-01-20T09:00:00.000Z',
+    });
+
+    // Separate exam in courseNew whose post-mortem touches outConcept (mirrors into learner_profile)
+    const examWeek6 = store.academic.createExam({
+      courseId: courseNew.id,
+      kind: 'Quiz',
+      title: 'Week 6 Quiz',
+      examAt: '2027-01-05T09:00:00.000Z',
+    });
+    const w6Attempt = store.exams.startExamAttempt(examWeek6.id, {
+      provenance: 'Synthetic',
+      mode: 'CoachedWalkthrough',
+    });
+    store.exams.recordExamPostmortem(w6Attempt.id, {
+      scoreObtained: 50,
+      scoreMax: 100,
+      gradedItems: [
+        { questionRef: 'Q9', pointsAwarded: 5, pointsPossible: 10, feedbackMd: 'Chromatic slip' },
+      ],
+      errorTags: [
+        {
+          questionRef: 'Q9',
+          conceptId: outConcept.id,
+          rootCause: 'ConceptGap',
+          note: 'Out-of-scope Week 6 chromatic mistake must not echo into Week 1 midterm.',
+        },
+      ],
+    });
+
+    // Scope examNew strictly to lecEmpty (0 concepts)
+    store.academic.linkExamLectures(examNew.id, [lecEmpty.id], true);
+
+    const sheetOld = store.cheatsheets.generateExamCheatSheet(examOld.id, {
+      nowIso: '2026-01-15T10:00:00.000Z',
+    });
+    const sheetNew = store.cheatsheets.generateExamCheatSheet(examNew.id, {
+      nowIso: '2027-01-15T10:00:00.000Z',
+    });
+
+    // Collision disambiguation: distinct files, both preserved on disk
+    expect(sheetOld.filename).not.toBe(sheetNew.filename);
+    expect(fs.existsSync(sheetOld.filePath)).toBe(true);
+    expect(fs.existsSync(sheetNew.filePath)).toBe(true);
+    expect(fs.readFileSync(sheetOld.filePath, 'utf8')).toContain(`exam_id: "${examOld.id}"`);
+    expect(fs.readFileSync(sheetNew.filePath, 'utf8')).toContain(`exam_id: "${examNew.id}"`);
+
+    // Explicit empty scope: must NOT leak Week 6 concepts, Week 6 Aha!, or Week 6 postmortem echo
+    expect(sheetNew.stats.coveredConceptCount).toBe(0);
+    expect(sheetNew.markdown).not.toContain('Week 6 Graph Colorings');
+    expect(sheetNew.markdown).not.toContain('Week 6 chromatic polynomial intuition');
+    expect(sheetNew.markdown).not.toContain('Out-of-scope Week 6 chromatic mistake');
+    // Course-level Aha! (concept_id IS NULL) still included
+    expect(sheetNew.markdown).toContain('Course-wide clarity check.');
+
+    // Unscoped exam (no exam_lectures, no exam_concepts) still falls back to all course concepts
+    const unscopedExam = store.academic.createExam({
+      courseId: courseNew.id,
+      kind: 'Resit',
+      title: 'Full Course Resit',
+      examAt: '2027-02-15T09:00:00.000Z',
+    });
+    const unscopedSheet = store.cheatsheets.generateExamCheatSheet(unscopedExam.id, {
+      nowIso: '2027-02-10T10:00:00.000Z',
+    });
+    expect(unscopedSheet.stats.coveredConceptCount).toBe(1);
+    expect(unscopedSheet.markdown).toContain('Week 6 Graph Colorings');
+    expect(path.resolve(unscopedSheet.filePath).startsWith(path.resolve(dir, 'exports', 'cheatsheets'))).toBe(true);
+  });
 });
 
 describe('Multi-Quartile Archiving & Cross-Quartile Read-Only Search (Task 4.3)', () => {
@@ -662,5 +815,26 @@ describe('Multi-Quartile Archiving & Cross-Quartile Read-Only Search (Task 4.3)'
     expect(store.academic.getQuartile(q1.id)!.updatedAt).toBe(beforeUpdatedAt.q);
     expect(store.academic.getCourse(cQ1.id)!.updatedAt).toBe(beforeUpdatedAt.c);
     expect(store.concepts.getConcept(conQ1.id)!.updatedAt).toBe(beforeUpdatedAt.con);
+
+    // Oversized multi-token queries (e.g. >1000 words) & non-finite limit must NOT crash SQLite
+    const longQuery = Array.from({ length: 1200 }, (_, i) => `word${i}`).join(' ');
+    const safeLong = store.archive.searchArchive({ query: longQuery, limit: Number.NaN });
+    expect(safeLong.hits).toEqual([]);
+    expect(safeLong.totalCount).toBe(0);
+
+    // updateQuartile status transitions MUST sync courses.archived atomically in both directions
+    const reactivated = store.academic.updateQuartile(q1.id, { status: 'Active' });
+    expect(reactivated?.status).toBe('Active');
+    expect(store.academic.getCourse(cQ1.id)?.archived).toBe(false);
+    expect(
+      store.academic.listCourses({ includeArchived: false }).some((c) => c.id === cQ1.id)
+    ).toBe(true);
+
+    const rearchivedViaUpdate = store.academic.updateQuartile(q1.id, { status: 'Archived' });
+    expect(rearchivedViaUpdate?.status).toBe('Archived');
+    expect(store.academic.getCourse(cQ1.id)?.archived).toBe(true);
+    expect(
+      store.academic.listCourses({ includeArchived: false }).some((c) => c.id === cQ1.id)
+    ).toBe(false);
   });
 });

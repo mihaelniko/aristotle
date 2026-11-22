@@ -5,7 +5,7 @@ import { computeConceptRetrievability } from './calculators/fsrs-scheduler.js';
 import type { AristotleDb } from './db.js';
 import { newId, nowIso } from './ids.js';
 import type { ExamAttemptErrorTag } from './repositories/academic-repo.js';
-import type { ConceptNode } from './repositories/concept-repo.js';
+import { mapConceptRow, type ConceptNode, type ConceptRow } from './repositories/concept-repo.js';
 import { resolveExamCoveredConcepts } from './repositories/exam-readiness-helper.js';
 import { ExamRepoError } from './repositories/exam-repo.js';
 import type { LearnerBlindSpot } from './repositories/queue-repo.js';
@@ -123,6 +123,10 @@ export function sanitizeCheatSheetSegment(
     .slice(0, maxLength)
     .replace(/-+$/g, '');
   return cleaned.length > 0 ? cleaned : fallback;
+}
+
+function collapseSingleLine(raw: string): string {
+  return raw.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function normalizeIsoTimestamp(raw: string | undefined): string {
@@ -261,7 +265,37 @@ export function generateExamCheatSheet(
     )
     .all(exam.id) as unknown as LectureRow[];
 
-  const coveredConcepts = resolveExamCoveredConcepts(db, exam.id, exam.course_id);
+  const directConceptRows = db.raw
+    .prepare(
+      `SELECT cn.* FROM concept_nodes cn
+       INNER JOIN exam_concepts ec ON ec.concept_id = cn.id
+       WHERE ec.exam_id = ?
+       ORDER BY cn.exam_yield_weight DESC, cn.sort_order ASC, cn.created_at ASC`
+    )
+    .all(exam.id) as unknown as ConceptRow[];
+
+  const hasExplicitScope = coveredLectures.length > 0 || directConceptRows.length > 0;
+  let coveredConcepts: ConceptNode[];
+  if (hasExplicitScope) {
+    const lectureConceptRows = db.raw
+      .prepare(
+        `SELECT cn.* FROM concept_nodes cn
+         INNER JOIN exam_lectures el ON el.lecture_id = cn.lecture_id
+         WHERE el.exam_id = ?
+         ORDER BY cn.exam_yield_weight DESC, cn.sort_order ASC, cn.created_at ASC`
+      )
+      .all(exam.id) as unknown as ConceptRow[];
+    const scopedById = new Map<string, ConceptNode>();
+    for (const row of directConceptRows) {
+      if (!scopedById.has(row.id)) scopedById.set(row.id, mapConceptRow(row));
+    }
+    for (const row of lectureConceptRows) {
+      if (!scopedById.has(row.id)) scopedById.set(row.id, mapConceptRow(row));
+    }
+    coveredConcepts = Array.from(scopedById.values());
+  } else {
+    coveredConcepts = resolveExamCoveredConcepts(db, exam.id, exam.course_id);
+  }
   const coveredConceptIds = new Set(coveredConcepts.map((c) => c.id));
   const conceptTitleById = new Map(coveredConcepts.map((c) => [c.id, c.title]));
 
@@ -311,12 +345,11 @@ export function generateExamCheatSheet(
     )
     .all(exam.course_id) as unknown as AhaQueryRow[];
 
-  const ahaRows =
-    coveredConceptIds.size > 0
-      ? rawAhaRows.filter(
-          (row) => row.concept_id === null || coveredConceptIds.has(row.concept_id)
-        )
-      : rawAhaRows;
+  const ahaRows = hasExplicitScope
+    ? rawAhaRows.filter(
+        (row) => row.concept_id === null || coveredConceptIds.has(row.concept_id)
+      )
+    : rawAhaRows;
 
   // Error Post-Mortem warnings from graded attempts (this exam + covered concepts in same course)
   const gradedAttempts = db.raw
@@ -340,6 +373,16 @@ export function generateExamCheatSheet(
     const rawTags = parseJson<unknown[]>(attempt.error_tags_json, []);
     for (const rawTag of rawTags) {
       if (!isValidErrorTag(rawTag)) continue;
+      const trimmedNote = rawTag.note.trim();
+      if (!trimmedNote) continue;
+
+      // Track the exact observation string written by recordExamPostmortem for ALL attempts in
+      // this course so out-of-scope exam tags do not echo back via learner_profile.blind_spots_json.
+      const mirroredObservation = `${rawTag.rootCause} on ${rawTag.questionRef}: ${rawTag.note}`
+        .trim()
+        .toLowerCase();
+      seenNormalizedDescriptions.add(mirroredObservation);
+
       const isThisExam = attempt.exam_id === exam.id;
       const referencesCoveredConcept =
         typeof rawTag.conceptId === 'string' && coveredConceptIds.has(rawTag.conceptId);
@@ -347,19 +390,11 @@ export function generateExamCheatSheet(
         continue;
       }
 
-      const trimmedNote = rawTag.note.trim();
-      if (!trimmedNote) continue;
-
       const trimmedRef = rawTag.questionRef.trim();
       const dedupeKey = `${rawTag.rootCause.toLowerCase()}|${trimmedRef.toLowerCase()}|${trimmedNote.toLowerCase()}`;
       if (seenTagKeys.has(dedupeKey)) continue;
       seenTagKeys.add(dedupeKey);
 
-      // Track the exact observation string written by recordExamPostmortem so we never duplicate it from learner_profile
-      const mirroredObservation = `${rawTag.rootCause} on ${rawTag.questionRef}: ${rawTag.note}`
-        .trim()
-        .toLowerCase();
-      seenNormalizedDescriptions.add(mirroredObservation);
       seenNormalizedDescriptions.add(trimmedNote.toLowerCase());
 
       postMortemWarnings.push({
@@ -429,11 +464,11 @@ export function generateExamCheatSheet(
     `postmortem_warning_count: ${stats.postMortemWarningCount}`,
     '---',
     '',
-    `# ${course.code} — ${exam.title} Pre-Exam Cheat Sheet`,
+    `# ${collapseSingleLine(course.code)} — ${collapseSingleLine(exam.title)} Pre-Exam Cheat Sheet`,
     '',
     '## Exam Overview',
     '',
-    `- **Course:** ${course.code} — ${course.name}`,
+    `- **Course:** ${collapseSingleLine(course.code)} — ${collapseSingleLine(course.name)}`,
     ...(course.academic_year_label && course.quartile_number !== null
       ? [`- **Quartile:** ${course.academic_year_label} · Q${course.quartile_number}`]
       : []),
@@ -446,7 +481,7 @@ export function generateExamCheatSheet(
     ...(coveredLectures.length > 0
       ? [
           `- **Covered Lectures:** ${coveredLectures
-            .map((l) => `Week ${l.week_number}: ${l.title}`)
+            .map((l) => `Week ${l.week_number}: ${collapseSingleLine(l.title)}`)
             .join('; ')}`,
         ]
       : []),
@@ -459,7 +494,7 @@ export function generateExamCheatSheet(
     lines.push('_No covered concepts have passed mastery verification (Solid or ExamReady) yet._', '');
   } else {
     for (const concept of verifiedConcepts) {
-      lines.push(`### ${concept.title} [${concept.masteryState}]`, '');
+      lines.push(`### ${collapseSingleLine(concept.title)} [${concept.masteryState}]`, '');
       lines.push(concept.summary.trim() || '_No concept summary recorded yet._', '');
 
       const fsrs = computeConceptRetrievability(concept, generatedAt);
@@ -488,9 +523,11 @@ export function generateExamCheatSheet(
   } else {
     for (let i = 0; i < ahaRows.length; i++) {
       const entry = ahaRows[i]!;
-      const heading = entry.concept_title ? `**${entry.concept_title}**` : '**Course Intuition**';
-      lines.push(`- ${heading}: ${entry.student_insight}`);
-      lines.push(`  - _Trigger / Analogy:_ ${entry.trigger_analogy}`);
+      const heading = entry.concept_title
+        ? `**${collapseSingleLine(entry.concept_title)}**`
+        : '**Course Intuition**';
+      lines.push(`- ${heading}: ${collapseSingleLine(entry.student_insight)}`);
+      lines.push(`  - _Trigger / Analogy:_ ${collapseSingleLine(entry.trigger_analogy)}`);
     }
     lines.push('');
   }
@@ -501,9 +538,13 @@ export function generateExamCheatSheet(
   } else {
     for (const warning of postMortemWarnings) {
       const causeLabel = formatErrorCauseLabel(warning.category);
-      const refPart = warning.questionRef ? ` (${warning.questionRef})` : '';
-      const conceptPart = warning.conceptTitle ? ` — ${warning.conceptTitle}` : '';
-      lines.push(`- **[${causeLabel}]${refPart}${conceptPart}:** ${warning.text}`);
+      const refPart = warning.questionRef ? ` (${collapseSingleLine(warning.questionRef)})` : '';
+      const conceptPart = warning.conceptTitle
+        ? ` — ${collapseSingleLine(warning.conceptTitle)}`
+        : '';
+      lines.push(
+        `- **[${collapseSingleLine(causeLabel)}]${refPart}${conceptPart}:** ${collapseSingleLine(warning.text)}`
+      );
     }
     lines.push('');
   }
@@ -522,9 +563,10 @@ export function generateExamCheatSheet(
     for (const concept of focusCheckConcepts) {
       const citation = citationsByConceptId.get(concept.id);
       const citationSuffix = citation ? ` — ${citation}` : '';
-      const summaryPart = concept.summary.trim() ? `: ${concept.summary.trim()}` : '';
+      const collapsedSummary = collapseSingleLine(concept.summary);
+      const summaryPart = collapsedSummary ? `: ${collapsedSummary}` : '';
       lines.push(
-        `- **${concept.title}** [${concept.masteryState} · ${concept.examYieldWeight}x yield]${summaryPart}${citationSuffix}`
+        `- **${collapseSingleLine(concept.title)}** [${concept.masteryState} · ${concept.examYieldWeight}x yield]${summaryPart}${citationSuffix}`
       );
     }
     lines.push('');
@@ -532,14 +574,30 @@ export function generateExamCheatSheet(
 
   const markdown = `${lines.join('\n').trimEnd()}\n`;
 
-  // Safe filename construction + path containment check + atomic temp-file rename
+  // Safe filename construction + collision disambiguation + path containment check + atomic rename
   const resolvedDataRoot = path.resolve(dataRoot);
   const cheatsheetsDir = path.resolve(resolvedDataRoot, 'exports', 'cheatsheets');
   fs.mkdirSync(cheatsheetsDir, { recursive: true });
 
   const safeCourseCode = sanitizeCheatSheetSegment(course.code, 'course', 32);
   const safeExamTitle = sanitizeCheatSheetSegment(exam.title, 'exam', 64);
-  const filename = `${safeCourseCode}-${safeExamTitle}-cheatsheet.md`;
+  const baseSlug = `${safeCourseCode}-${safeExamTitle}`;
+  const otherExams = db.raw
+    .prepare(
+      `SELECT e.id, e.title, c.code
+       FROM exams e
+       INNER JOIN courses c ON c.id = e.course_id
+       WHERE e.id <> ?`
+    )
+    .all(exam.id) as unknown as Array<{ id: string; title: string; code: string }>;
+  const hasSlugCollision = otherExams.some((other) => {
+    const otherBase = `${sanitizeCheatSheetSegment(other.code, 'course', 32)}-${sanitizeCheatSheetSegment(other.title, 'exam', 64)}`;
+    return otherBase.toLowerCase() === baseSlug.toLowerCase();
+  });
+  const idSuffix = sanitizeCheatSheetSegment(exam.id.slice(0, 8), 'id', 8);
+  const filename = hasSlugCollision
+    ? `${baseSlug}-${idSuffix}-cheatsheet.md`
+    : `${baseSlug}-cheatsheet.md`;
   const filePath = path.resolve(cheatsheetsDir, filename);
 
   if (!filePath.startsWith(`${cheatsheetsDir}${path.sep}`)) {

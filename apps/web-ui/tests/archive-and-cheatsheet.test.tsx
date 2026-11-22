@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../src/components/AppShell.js';
 import {
@@ -384,6 +384,65 @@ describe('ExamDetailPage — Pre-Exam Cheat-Sheet Exporter (Task 4.3)', () => {
     expect(anchorClickSpy).toHaveBeenCalledTimes(1);
     expect(revokeUrlMock).toHaveBeenCalledWith('blob:http://localhost/cheatsheet-1');
   });
+
+  it('clears cheat-sheet preview when navigating to another examId and ignores stale in-flight responses', async () => {
+    const user = userEvent.setup();
+    const queryClient = createTestQueryClient();
+
+    const examBBlueprint: ExamBlueprintDetail = {
+      ...SAMPLE_BLUEPRINT,
+      exam: {
+        ...SAMPLE_BLUEPRINT.exam,
+        id: 'exam-2it60-final',
+        title: 'Logic Final',
+      },
+    };
+
+    vi.spyOn(apiClient, 'getExamBlueprint').mockImplementation(async (id) =>
+      id === 'exam-2it60-final' ? examBBlueprint : SAMPLE_BLUEPRINT
+    );
+    vi.spyOn(apiClient, 'getCourseConcepts').mockResolvedValue({ nodes: [], edges: [] });
+
+    let resolveInFlight!: (value: ExamCheatSheetResponse) => void;
+    const inFlightPromise = new Promise<ExamCheatSheetResponse>((resolve) => {
+      resolveInFlight = resolve;
+    });
+    vi.spyOn(apiClient, 'generateExamCheatSheet').mockReturnValueOnce(inFlightPromise);
+
+    function NavHelper() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate('/exams/exam-2it60-final')}>
+          Switch To Final
+        </button>
+      );
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/exams/exam-2it60-mid']}>
+          <NavHelper />
+          <Routes>
+            <Route path="/exams/:examId" element={<ExamDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const genBtn = await screen.findByRole('button', { name: /Generate Pre-Exam Cheat Sheet/i });
+    await user.click(genBtn);
+
+    // Navigate to exam-B BEFORE exam-A's cheat-sheet request resolves
+    await user.click(screen.getByRole('button', { name: /Switch To Final/i }));
+    expect(await screen.findByText('Logic Final')).toBeInTheDocument();
+
+    // Now resolve the stale exam-A promise -> MUST NOT appear on exam-B
+    resolveInFlight(SAMPLE_CHEATSHEET);
+    await waitFor(() => {
+      expect(screen.queryByText(/Saved to:\s*exports\/cheatsheets/i)).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /Download \.md/i })).not.toBeInTheDocument();
+  });
 });
 
 describe('CoursesPage — One-Click Archive Quartile (Task 4.3)', () => {
@@ -441,9 +500,16 @@ describe('CoursesPage — One-Click Archive Quartile (Task 4.3)', () => {
         passRiskWarning: null,
       },
     });
-    const archiveSpy = vi.spyOn(apiClient, 'archiveQuartile').mockImplementation(async () => {
-      isArchived = true;
-      return { ...baseQuartile, status: 'Archived' };
+    const archiveSpy = vi
+      .spyOn(apiClient, 'archiveQuartile')
+      .mockRejectedValueOnce(new Error('Archive service temporarily unavailable'))
+      .mockImplementationOnce(async () => {
+        isArchived = true;
+        return { ...baseQuartile, status: 'Archived' };
+      });
+    const activateSpy = vi.spyOn(apiClient, 'updateQuartile').mockImplementation(async () => {
+      isArchived = false;
+      return { ...baseQuartile, status: 'Active' };
     });
 
     render(
@@ -458,14 +524,27 @@ describe('CoursesPage — One-Click Archive Quartile (Task 4.3)', () => {
 
     const archiveBtn = screen.getByRole('button', { name: /Archive quartile 1/i });
     expect(archiveBtn).toHaveTextContent(/Archive Quartile/i);
-    await user.click(archiveBtn);
 
+    // First click errors -> calm alert banner shown
+    await user.click(archiveBtn);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Archive service temporarily unavailable/i
+    );
+
+    // Second click succeeds -> archives quartile and clears alert
+    await user.click(archiveBtn);
     expect(archiveSpy).toHaveBeenCalledWith('q-1');
     await waitFor(() => {
       expect(listQuartilesSpy).toHaveBeenCalledTimes(2);
       expect(listCoursesSpy).toHaveBeenCalledTimes(2);
       expect(screen.getByText('Archived')).toBeInTheDocument();
       expect(screen.queryByText('2IP90')).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
+
+    // Clicking Activate reactivates quartile and refreshes courses list
+    await user.click(screen.getByRole('button', { name: /^Activate$/i }));
+    expect(activateSpy).toHaveBeenCalledWith('q-1', { status: 'Active' });
+    expect(await screen.findByText('2IP90')).toBeInTheDocument();
   });
 });

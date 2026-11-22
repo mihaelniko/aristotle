@@ -273,6 +273,7 @@ export function ArchiveSearchPage() {
                 <button
                   key={q.quartileId}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => setSelectedQuartileId(isSelected ? '' : q.quartileId)}
                   className="desk-pane-subtle p-4 text-left space-y-2.5 cursor-pointer transition-colors"
                   style={{
@@ -424,7 +425,9 @@ export function ArchiveSearchPage() {
             <span>
               {searchQuery.isLoading
                 ? 'Searching archive…'
-                : `${totalCount} matching record${totalCount === 1 ? '' : 's'}`}
+                : hits.length < totalCount
+                  ? `Showing ${hits.length} of ${totalCount} matching records`
+                  : `${totalCount} matching record${totalCount === 1 ? '' : 's'}`}
             </span>
           </div>
 

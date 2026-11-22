@@ -28,8 +28,8 @@ const ArchiveTypesParamSchema = z
   .pipe(z.array(ArchiveEntityTypeSchema).optional());
 
 const ArchiveSearchQuerySchema = z.object({
-  q: z.string().optional(),
-  query: z.string().optional(),
+  q: z.string().max(500).optional(),
+  query: z.string().max(500).optional(),
   quartileId: z.string().min(1).optional(),
   academicYearId: z.string().min(1).optional(),
   courseId: z.string().min(1).optional(),
@@ -52,7 +52,7 @@ export async function registerArchiveRoutes(
 
   app.get('/api/v1/archive/search', async (request) => {
     const parsed = parseQuery(ArchiveSearchQuerySchema, request.query);
-    const searchTerm = parsed.q ?? parsed.query;
+    const searchTerm = parsed.q?.trim() ? parsed.q : parsed.query;
     const types: ArchiveSearchEntityType[] | undefined = parsed.types;
 
     return deps.store.archive.searchArchive({
