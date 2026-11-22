@@ -13,6 +13,11 @@ import type {
   TriageTier,
 } from '@aristotle/shared';
 import { rankCatchUpItems } from '../calculators/catchup.js';
+import {
+  computeConceptRetrievability,
+  deserializeFsrsCard,
+  prioritizeDueColdRecalls,
+} from '../calculators/fsrs-scheduler.js';
 import type { ExamReadinessBreakdown } from '../calculators/readiness.js';
 import { advanceStreakLedger, type StreakRow } from '../calculators/streaks.js';
 import type { AristotleDb } from '../db.js';
@@ -191,6 +196,9 @@ export interface TodayQueueDueRecall {
   masteryState: MasteryState;
   nextReviewAt: string;
   examYieldWeight: number;
+  retrievability: number | null;
+  stabilityDays: number | null;
+  needsRefresh: boolean;
 }
 
 export interface TodayStudyQueue {
@@ -1127,37 +1135,71 @@ export function createQueueRepo(db: AristotleDb): QueueRepo {
       });
     }
 
-    // 5. Due Cold Recalls
-    const dueRecallRows = db.raw
+    // 5. Due Cold Recalls (FSRS retrievability-aware & decay-prioritized)
+    const dueRecallCandidateRows = db.raw
       .prepare(
         `SELECT cn.id, cn.course_id, c.code AS course_code, cn.title,
-                cn.mastery_state, cn.next_review_at, cn.exam_yield_weight
+                cn.mastery_state, cn.last_verified_at, cn.next_review_at,
+                cn.review_interval_days, cn.fsrs_state_json, cn.exam_yield_weight
          FROM concept_nodes cn
          INNER JOIN courses c ON c.id = cn.course_id
          WHERE c.archived = 0
-           AND cn.next_review_at IS NOT NULL
-           AND cn.next_review_at <= ?
-         ORDER BY cn.next_review_at ASC, cn.exam_yield_weight DESC`
+           AND (
+             cn.next_review_at IS NOT NULL
+             OR cn.fsrs_state_json IS NOT NULL
+             OR (cn.mastery_state IN ('Solid', 'ExamReady') AND cn.last_verified_at IS NOT NULL AND cn.review_interval_days > 0)
+           )`
       )
-      .all(nowIsoStr) as unknown as Array<{
+      .all() as unknown as Array<{
       id: string;
       course_id: string;
       course_code: string;
       title: string;
       mastery_state: MasteryState;
-      next_review_at: string;
+      last_verified_at: string | null;
+      next_review_at: string | null;
+      review_interval_days: number;
+      fsrs_state_json: string | null;
       exam_yield_weight: number;
     }>;
 
-    const dueRecalls: TodayQueueDueRecall[] = dueRecallRows.map((r) => ({
-      conceptId: r.id,
-      courseId: r.course_id,
-      courseCode: r.course_code,
-      title: r.title,
-      masteryState: r.mastery_state,
-      nextReviewAt: r.next_review_at,
-      examYieldWeight: r.exam_yield_weight,
-    }));
+    const dueRecallCandidates: TodayQueueDueRecall[] = [];
+    for (const r of dueRecallCandidateRows) {
+      const metrics = computeConceptRetrievability(
+        {
+          masteryState: r.mastery_state,
+          fsrsStateJson: r.fsrs_state_json,
+          lastVerifiedAt: r.last_verified_at,
+          nextReviewAt: r.next_review_at,
+          reviewIntervalDays: r.review_interval_days,
+        },
+        nowIsoStr
+      );
+      if (!metrics.needsRefresh) {
+        continue;
+      }
+      const fallbackDue =
+        r.next_review_at ??
+        deserializeFsrsCard(r.fsrs_state_json)?.due.toISOString() ??
+        nowIsoStr;
+      dueRecallCandidates.push({
+        conceptId: r.id,
+        courseId: r.course_id,
+        courseCode: r.course_code,
+        title: r.title,
+        masteryState: r.mastery_state,
+        nextReviewAt: fallbackDue,
+        examYieldWeight: r.exam_yield_weight,
+        retrievability: metrics.retrievability,
+        stabilityDays: metrics.stabilityDays,
+        needsRefresh: metrics.needsRefresh,
+      });
+    }
+
+    const dueRecalls: TodayQueueDueRecall[] = prioritizeDueColdRecalls(
+      dueRecallCandidates,
+      nowIsoStr
+    );
 
     // 6. Top Catch-Up Item — STRICTLY capped to SINGLE highest-ranked open Critical item (or null)
     const rankedOpen = getRankedCatchUpItems();

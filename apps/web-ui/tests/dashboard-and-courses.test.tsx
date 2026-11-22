@@ -154,4 +154,34 @@ describe('AppShell preflight banner and Dashboard Today Queue', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     expect(window.localStorage.getItem('aristotle.theme')).toBe('light');
   });
+
+  it('displays FSRS retention percentage badge on due cold-recall rows when present', () => {
+    render(
+      <DashboardPage
+        queue={{
+          todaysLectures: [],
+          urgentAssignments: [],
+          examPrepBlocks: [],
+          dueRecalls: [
+            {
+              conceptId: 'c1',
+              courseId: 'course-1',
+              courseCode: '2IT60',
+              title: 'Structural Induction',
+              masteryState: 'Solid',
+              nextReviewAt: '2026-11-20T10:00:00.000Z',
+              retrievability: 0.78,
+              stabilityDays: 5.4,
+              needsRefresh: true,
+            },
+          ],
+          topCatchUpItem: null,
+          weeklyActiveMinutes: 45,
+        }}
+      />
+    );
+
+    expect(screen.getByText('Structural Induction')).toBeInTheDocument();
+    expect(screen.getByText('78% retention')).toBeInTheDocument();
+  });
 });

@@ -17,6 +17,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@aristotle/shared": "workspace:*"
+    "@aristotle/shared": "workspace:*",
+    "ts-fsrs": "^6.0.0"
   }
 }

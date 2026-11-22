@@ -3,9 +3,11 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  computeConceptRetrievability,
   computeExamReadinessForExam,
   evaluateTueGrading,
   nowIso,
+  type ConceptNode,
   type DomainStore,
   type MaterialAsset,
   type RecordedGrade,
@@ -474,6 +476,17 @@ export async function registerAcademicRoutes(
     };
   });
 
+  function enrichConceptWithFsrs(concept: ConceptNode, nowIsoStr: string) {
+    const telemetry = computeConceptRetrievability(concept, nowIsoStr);
+    return {
+      ...concept,
+      retrievability: telemetry.retrievability,
+      fsrsStabilityDays: telemetry.stabilityDays,
+      fsrsDifficulty: telemetry.difficulty,
+      needsRefresh: telemetry.needsRefresh,
+    };
+  }
+
   app.get<{ Params: { courseId: string } }>('/api/v1/courses/:courseId/concepts', async (request) => {
     const course = deps.store.academic.getCourse(request.params.courseId);
     if (!course) {
@@ -483,7 +496,15 @@ export async function registerAcademicRoutes(
         `Course '${request.params.courseId}' not found.`
       );
     }
-    return deps.store.concepts.getConceptGraph(course.id);
+    const query = parseQuery(ExamReadinessQuerySchema, request.query);
+    const effectiveNowIso = query.nowIso
+      ? new Date(Date.parse(query.nowIso)).toISOString()
+      : nowIso();
+    const graph = deps.store.concepts.getConceptGraph(course.id);
+    return {
+      ...graph,
+      nodes: graph.nodes.map((node) => enrichConceptWithFsrs(node, effectiveNowIso)),
+    };
   });
 
   app.post<{ Params: { courseId: string } }>(
@@ -545,6 +566,11 @@ export async function registerAcademicRoutes(
         `Concept '${request.params.id}' not found.`
       );
     }
+    const query = parseQuery(ExamReadinessQuerySchema, request.query);
+    const effectiveNowIso = query.nowIso
+      ? new Date(Date.parse(query.nowIso)).toISOString()
+      : nowIso();
+
     const lecture = concept.lectureId ? deps.store.academic.getLecture(concept.lectureId) : null;
     const sourceAsset = concept.sourceAssetId
       ? deps.store.academic.getMaterialAsset(concept.sourceAssetId)
@@ -556,14 +582,16 @@ export async function registerAcademicRoutes(
     const prerequisites = graph.edges
       .filter((e) => e.dependentId === concept.id)
       .map((e) => nodeById.get(e.prerequisiteId))
-      .filter((n): n is NonNullable<typeof n> => Boolean(n));
+      .filter((n): n is NonNullable<typeof n> => Boolean(n))
+      .map((n) => enrichConceptWithFsrs(n, effectiveNowIso));
     const dependents = graph.edges
       .filter((e) => e.prerequisiteId === concept.id)
       .map((e) => nodeById.get(e.dependentId))
-      .filter((n): n is NonNullable<typeof n> => Boolean(n));
+      .filter((n): n is NonNullable<typeof n> => Boolean(n))
+      .map((n) => enrichConceptWithFsrs(n, effectiveNowIso));
 
     return {
-      concept,
+      concept: enrichConceptWithFsrs(concept, effectiveNowIso),
       lecture,
       sourceAsset,
       masteryChecks,

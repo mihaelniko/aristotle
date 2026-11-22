@@ -59,6 +59,7 @@ export interface ConceptNodeCardData extends Record<string, unknown> {
   concept: ConceptNodeDto;
   weekNumber: number | null;
   needsRefresh: boolean;
+  retrievability?: number | null;
   selected?: boolean;
 }
 
@@ -82,6 +83,12 @@ export function ConceptNodeCard({ data, selected }: NodeProps<ConceptFlowNode>) 
   const isSelected = Boolean(selected || data.selected);
   const pageCitation = formatSlidePageCitation(concept.sourcePageStart, concept.sourcePageEnd);
   const highYield = (concept.examYieldWeight ?? 1) >= 1.5;
+  const rawRetrievability =
+    data.retrievability !== undefined ? data.retrievability : (concept.retrievability ?? null);
+  const retentionPct =
+    typeof rawRetrievability === 'number' && Number.isFinite(rawRetrievability)
+      ? Math.round(Math.min(1, Math.max(0, rawRetrievability)) * 100)
+      : null;
 
   return (
     <div
@@ -157,7 +164,7 @@ export function ConceptNodeCard({ data, selected }: NodeProps<ConceptFlowNode>) 
         {concept.title}
       </p>
 
-      {(needsRefresh || highYield) && (
+      {(needsRefresh || highYield || retentionPct !== null) && (
         <div className="flex flex-wrap items-center gap-1.5 mt-2">
           {needsRefresh && (
             <span
@@ -168,6 +175,18 @@ export function ConceptNodeCard({ data, selected }: NodeProps<ConceptFlowNode>) 
               }}
             >
               Needs Refresh
+            </span>
+          )}
+          {retentionPct !== null && (
+            <span
+              className="inline-flex items-center font-mono-code text-[10px] font-medium px-1.5 py-0.5 rounded"
+              style={{
+                backgroundColor:
+                  retentionPct < 90 ? 'var(--accent-amber-soft)' : 'var(--bg-pane-elevated)',
+                color: retentionPct < 90 ? 'var(--accent-amber)' : 'var(--ink-secondary)',
+              }}
+            >
+              {retentionPct}% retention
             </span>
           )}
           {highYield && (

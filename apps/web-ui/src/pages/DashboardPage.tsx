@@ -102,6 +102,9 @@ export interface DashboardQueueInput {
     title: string;
     masteryState: MasteryState;
     nextReviewAt?: string;
+    retrievability?: number | null;
+    stabilityDays?: number | null;
+    needsRefresh?: boolean;
   }>;
   topCatchUpItem: {
     id: string;
@@ -834,7 +837,7 @@ function DashboardView({
                       className="desk-pane-subtle needs-refresh-ring p-3.5 flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono-code text-xs font-semibold">
                             {recall.courseCode}
                           </span>
@@ -848,6 +851,21 @@ function DashboardView({
                             />
                             {recall.masteryState} · Needs Refresh
                           </span>
+                          {typeof recall.retrievability === 'number' &&
+                            Number.isFinite(recall.retrievability) && (
+                              <span
+                                className="font-mono-code text-[10px] font-medium px-1.5 py-0.5 rounded"
+                                style={{
+                                  backgroundColor: 'var(--accent-amber-soft)',
+                                  color: 'var(--accent-amber)',
+                                }}
+                              >
+                                {Math.round(
+                                  Math.min(1, Math.max(0, recall.retrievability)) * 100
+                                )}
+                                % retention
+                              </span>
+                            )}
                         </div>
                         <p className="text-sm font-medium mt-0.5 truncate">{recall.title}</p>
                       </div>

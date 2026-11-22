@@ -770,6 +770,9 @@ export interface TodayQueueDueRecall {
   masteryState: MasteryState;
   nextReviewAt: string;
   examYieldWeight: number;
+  retrievability?: number | null;
+  stabilityDays?: number | null;
+  needsRefresh?: boolean;
 }
 
 export interface StreakDayRow {
@@ -1543,10 +1546,14 @@ export const apiClient = {
     }),
   getCoursePassRisk: (id: string) =>
     requestJson<CoursePassRiskResponse>(`/api/v1/courses/${encodeURIComponent(id)}/pass-risk`),
-  getCourseConcepts: (courseId: string) =>
-    requestJson<ConceptGraphResponse>(`/api/v1/courses/${encodeURIComponent(courseId)}/concepts`),
-  getConceptGraph: (courseId: string) =>
-    requestJson<ConceptGraphResponse>(`/api/v1/courses/${encodeURIComponent(courseId)}/concepts`),
+  getCourseConcepts: (courseId: string, nowIso?: string) =>
+    requestJson<ConceptGraphResponse>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/concepts${buildQuery({ nowIso })}`
+    ),
+  getConceptGraph: (courseId: string, nowIso?: string) =>
+    requestJson<ConceptGraphResponse>(
+      `/api/v1/courses/${encodeURIComponent(courseId)}/concepts${buildQuery({ nowIso })}`
+    ),
   createConcept: (courseId: string, input: CreateConceptRequest) =>
     requestJson<ConceptNodeDto>(`/api/v1/courses/${encodeURIComponent(courseId)}/concepts`, {
       method: 'POST',
@@ -1561,8 +1568,10 @@ export const apiClient = {
     requestJson<{ deleted: boolean }>(`/api/v1/concepts/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
-  getConceptDetails: (id: string) =>
-    requestJson<ConceptDetailResponse>(`/api/v1/concepts/${encodeURIComponent(id)}`),
+  getConceptDetails: (id: string, nowIso?: string) =>
+    requestJson<ConceptDetailResponse>(
+      `/api/v1/concepts/${encodeURIComponent(id)}${buildQuery({ nowIso })}`
+    ),
   addConceptEdge: (
     courseId: string,
     input: { prerequisiteId: string; dependentId: string }

@@ -271,6 +271,55 @@ describe('Skill Tree layout & refresh helpers', () => {
     expect(isConceptDueForRefresh(CONCEPTS[4], nowMs)).toBe(false);
     expect(isConceptDueForRefresh(CONCEPTS[0], nowMs)).toBe(false);
   });
+
+  it('flags Solid/ExamReady concepts for refresh when FSRS retrievability drops below 90% even before nextReviewAt', () => {
+    const nowMs = Date.parse(NOW_ISO);
+
+    expect(
+      isConceptDueForRefresh(
+        {
+          masteryState: 'Solid',
+          nextReviewAt: '2026-12-01T10:00:00.000Z',
+          retrievability: 0.84,
+        },
+        nowMs
+      )
+    ).toBe(true);
+
+    expect(
+      isConceptDueForRefresh(
+        {
+          masteryState: 'ExamReady',
+          nextReviewAt: '2026-12-01T10:00:00.000Z',
+          retrievability: 0.95,
+          needsRefresh: false,
+        },
+        nowMs
+      )
+    ).toBe(false);
+
+    const decayedFsrsJson = JSON.stringify({
+      due: '2026-12-01T10:00:00.000Z',
+      stability: 2.3,
+      difficulty: 4.5,
+      scheduled_days: 2,
+      learning_steps: 0,
+      reps: 1,
+      lapses: 0,
+      state: 2,
+      last_review: '2026-11-15T12:00:00.000Z',
+    });
+    expect(
+      isConceptDueForRefresh(
+        {
+          masteryState: 'Solid',
+          nextReviewAt: '2026-12-01T10:00:00.000Z',
+          fsrsStateJson: decayedFsrsJson,
+        },
+        nowMs
+      )
+    ).toBe(true);
+  });
 });
 
 describe('CourseSkillTree UI & ConceptInspectorDrawer', () => {
@@ -587,5 +636,52 @@ describe('CourseSkillTree UI & ConceptInspectorDrawer', () => {
     // Switching nodes clears the inspector error
     fireEvent.click(document.querySelector('[data-concept-id="c-solid"]') as HTMLElement);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('renders FSRS retention percentage on concept cards and stability telemetry in the inspector drawer', () => {
+    const fsrsConcept: ConceptNodeDto = {
+      ...CONCEPTS[3],
+      id: 'c-fsrs-solid',
+      title: 'Structural Induction',
+      nextReviewAt: '2026-12-01T10:00:00.000Z',
+      retrievability: 0.84,
+      fsrsStabilityDays: 14.2,
+      fsrsDifficulty: 4.3,
+      needsRefresh: true,
+    };
+
+    const detail: ConceptDetailResponse = {
+      concept: fsrsConcept,
+      lecture: LECTURES[0],
+      sourceAsset: ASSETS[0],
+      masteryChecks: [],
+      ahaEntries: [],
+      prerequisites: [],
+      dependents: [],
+    };
+
+    render(
+      <CourseSkillTree
+        courseId="course-1"
+        nodes={[fsrsConcept]}
+        edges={[]}
+        lectures={LECTURES}
+        assets={ASSETS}
+        conceptDetailsById={{ 'c-fsrs-solid': detail }}
+        nowIso={NOW_ISO}
+        onStudyConcept={vi.fn()}
+      />
+    );
+
+    const card = document.querySelector('[data-concept-id="c-fsrs-solid"]') as HTMLElement;
+    expect(card).toHaveAttribute('data-needs-refresh', 'true');
+    expect(card.className).toContain('needs-refresh-ring');
+    expect(within(card).getByText('84% retention')).toBeInTheDocument();
+    expect(within(card).getByText('Needs Refresh')).toBeInTheDocument();
+
+    fireEvent.click(card);
+    const inspector = screen.getByRole('complementary', { name: 'Concept Inspector' });
+    expect(within(inspector).getByText('84% retention')).toBeInTheDocument();
+    expect(within(inspector).getByText(/Stability:\s*14\.2d/)).toBeInTheDocument();
   });
 });

@@ -35,6 +35,7 @@ import {
   CONCEPT_NODE_HEIGHT,
   CONCEPT_NODE_WIDTH,
   computeSkillTreeLayout,
+  getConceptFsrsDisplayMetrics,
   isConceptDueForRefresh,
 } from './layout.js';
 
@@ -200,23 +201,27 @@ function CourseSkillTreeView({
 
   const flowNodes: ConceptFlowNode[] = useMemo(
     () =>
-      filteredNodes.map((concept) => ({
-        id: concept.id,
-        type: 'concept',
-        position: layout.positions[concept.id] ?? { x: 24, y: 24 },
-        width: CONCEPT_NODE_WIDTH,
-        height: CONCEPT_NODE_HEIGHT,
-        selected: concept.id === selectedConceptId,
-        data: {
-          concept,
-          weekNumber:
-            concept.lectureId && lectureWeekById[concept.lectureId] !== undefined
-              ? lectureWeekById[concept.lectureId]
-              : null,
-          needsRefresh: isConceptDueForRefresh(concept, nowMs),
+      filteredNodes.map((concept) => {
+        const fsrsDisplay = getConceptFsrsDisplayMetrics(concept, nowMs);
+        return {
+          id: concept.id,
+          type: 'concept',
+          position: layout.positions[concept.id] ?? { x: 24, y: 24 },
+          width: CONCEPT_NODE_WIDTH,
+          height: CONCEPT_NODE_HEIGHT,
           selected: concept.id === selectedConceptId,
-        },
-      })),
+          data: {
+            concept,
+            weekNumber:
+              concept.lectureId && lectureWeekById[concept.lectureId] !== undefined
+                ? lectureWeekById[concept.lectureId]
+                : null,
+            needsRefresh: isConceptDueForRefresh(concept, nowMs),
+            retrievability: fsrsDisplay.retrievability,
+            selected: concept.id === selectedConceptId,
+          },
+        };
+      }),
     [filteredNodes, layout.positions, lectureWeekById, nowMs, selectedConceptId]
   );
 
@@ -664,6 +669,7 @@ function CourseSkillTreeView({
               error={detailError}
               onRetry={onRetryDetail}
               needsRefresh={selectedNeedsRefresh}
+              nowMs={nowMs}
               allConcepts={nodes}
               studyPending={studyPending}
               onClose={() => handleSelectConcept(null)}

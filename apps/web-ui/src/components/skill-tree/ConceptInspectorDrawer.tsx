@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { apiClient, type ConceptDetailResponse } from '../../lib/api-client.js';
 import { formatSlidePageCitation, MASTERY_VISUAL_META } from './ConceptNodeCard.js';
+import { getConceptFsrsDisplayMetrics } from './layout.js';
 
 export interface ConceptInspectorDrawerProps {
   detail: ConceptDetailResponse | null;
@@ -22,6 +23,7 @@ export interface ConceptInspectorDrawerProps {
   error?: string | null;
   onRetry?: () => void;
   needsRefresh: boolean;
+  nowMs?: number;
   allConcepts: ConceptNodeDto[];
   studyPending?: boolean;
   onClose: () => void;
@@ -47,6 +49,7 @@ export function ConceptInspectorDrawer({
   error = null,
   onRetry,
   needsRefresh,
+  nowMs,
   allConcepts,
   studyPending = false,
   onClose,
@@ -138,6 +141,12 @@ export function ConceptInspectorDrawer({
   const meta = MASTERY_VISUAL_META[concept.masteryState] ?? MASTERY_VISUAL_META.Untouched;
   const StateIcon = meta.icon;
   const pageCitation = formatSlidePageCitation(concept.sourcePageStart, concept.sourcePageEnd);
+  const fsrsMetrics = getConceptFsrsDisplayMetrics(concept, nowMs);
+  const retentionPct =
+    fsrsMetrics.retrievability !== null
+      ? Math.round(Math.min(1, Math.max(0, fsrsMetrics.retrievability)) * 100)
+      : null;
+  const stabilityDays = fsrsMetrics.stabilityDays;
 
   const existingPrereqIds = new Set(prerequisites.map((p) => p.id));
   const candidatePrereqs = allConcepts.filter(
@@ -202,6 +211,18 @@ export function ConceptInspectorDrawer({
                 Needs Refresh
               </span>
             )}
+            {retentionPct !== null && (
+              <span
+                className="inline-flex items-center font-mono-code text-[11px] font-medium px-2 py-0.5 rounded"
+                style={{
+                  backgroundColor:
+                    retentionPct < 90 ? 'var(--accent-amber-soft)' : 'var(--bg-pane-elevated)',
+                  color: retentionPct < 90 ? 'var(--accent-amber)' : 'var(--ink-secondary)',
+                }}
+              >
+                {retentionPct}% retention
+              </span>
+            )}
           </div>
           <h3 className="text-base font-semibold leading-snug">{concept.title}</h3>
         </div>
@@ -260,6 +281,11 @@ export function ConceptInspectorDrawer({
           <span className="font-mono-code">
             Exam yield {(concept.examYieldWeight ?? 1).toFixed(1)}×
           </span>
+          {stabilityDays !== null && stabilityDays > 0 && (
+            <span className="font-mono-code">
+              Stability: {stabilityDays.toFixed(1)}d
+            </span>
+          )}
         </div>
       </div>
 

@@ -4,6 +4,11 @@ import type {
   MasteryState,
 } from '@aristotle/shared';
 import { validateMasteryTransition } from '../calculators/mastery.js';
+import {
+  computeConceptRetrievability,
+  prioritizeDueColdRecalls,
+  scheduleConceptFsrsReview,
+} from '../calculators/fsrs-scheduler.js';
 import type { AristotleDb } from '../db.js';
 import { newId, nowIso } from '../ids.js';
 
@@ -732,11 +737,20 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
     const rows = db.raw
       .prepare(
         `SELECT * FROM concept_nodes
-         WHERE course_id = ? AND next_review_at IS NOT NULL AND next_review_at <= ?
-         ORDER BY next_review_at ASC, exam_yield_weight DESC`
+         WHERE course_id = ?
+           AND (
+             next_review_at IS NOT NULL
+             OR fsrs_state_json IS NOT NULL
+             OR (mastery_state IN ('Solid', 'ExamReady') AND last_verified_at IS NOT NULL AND review_interval_days > 0)
+           )`
       )
-      .all(courseId, nowIsoStr) as unknown as ConceptRow[];
-    return rows.map(mapConceptRow);
+      .all(courseId) as unknown as ConceptRow[];
+
+    const dueNodes = rows
+      .map(mapConceptRow)
+      .filter((node) => computeConceptRetrievability(node, nowIsoStr).needsRefresh);
+
+    return prioritizeDueColdRecalls(dueNodes, nowIsoStr);
   }
 
   function recordMasteryCheck(input: RecordMasteryCheckInput): RecordMasteryCheckResult {
@@ -752,6 +766,7 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
         };
       }
 
+      // Hard Invariant: always enforce Phase 1-3 mastery verification gates before scheduling FSRS
       const transition = validateMasteryTransition({
         previousState: concept.masteryState,
         requestedState: input.requestedState,
@@ -771,6 +786,16 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
         };
       }
 
+      const fsrsSchedule = scheduleConceptFsrsReview({
+        existingFsrsStateJson: concept.fsrsStateJson,
+        method: input.method,
+        outcome: input.outcome,
+        requestedState: input.requestedState,
+        nowIso: checkTime,
+        lastVerifiedAt: concept.lastVerifiedAt,
+        currentReviewIntervalDays: concept.reviewIntervalDays,
+      });
+
       const nextFirstSolidAt = transition.setFirstSolidAt ? checkTime : concept.firstSolidAt;
 
       db.raw
@@ -781,6 +806,7 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
             last_verified_at = ?,
             next_review_at = ?,
             review_interval_days = ?,
+            fsrs_state_json = ?,
             updated_at = ?
           WHERE id = ?`
         )
@@ -788,8 +814,9 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
           input.requestedState,
           nextFirstSolidAt,
           checkTime,
-          transition.nextReviewAt,
-          transition.reviewIntervalDays,
+          fsrsSchedule.nextReviewAt,
+          fsrsSchedule.reviewIntervalDays,
+          fsrsSchedule.fsrsStateJson,
           checkTime,
           concept.id
         );

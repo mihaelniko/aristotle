@@ -3,6 +3,11 @@ import type { ConceptEdgeDto, ConceptNodeDto } from '@aristotle/shared';
 
 export const CONCEPT_NODE_WIDTH = 236;
 export const CONCEPT_NODE_HEIGHT = 112;
+export const FSRS_CLIENT_REFRESH_THRESHOLD = 0.9;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FSRS6_DECAY = -0.1542;
+const FSRS6_FACTOR = Math.exp(Math.log(0.9) / FSRS6_DECAY) - 1;
 
 export interface LayoutPosition {
   x: number;
@@ -15,21 +20,152 @@ export interface SkillTreeLayoutResult {
   height: number;
 }
 
+export type ConceptRefreshCheckInput = Pick<ConceptNodeDto, 'nextReviewAt'> &
+  Partial<
+    Pick<
+      ConceptNodeDto,
+      | 'masteryState'
+      | 'fsrsStateJson'
+      | 'lastVerifiedAt'
+      | 'reviewIntervalDays'
+      | 'retrievability'
+      | 'fsrsStabilityDays'
+      | 'needsRefresh'
+    >
+  >;
+
+export interface ConceptFsrsDisplayMetrics {
+  retrievability: number | null;
+  stabilityDays: number | null;
+}
+
+function clampUnit(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
+}
+
+function fsrs6ForgettingCurve(elapsedDays: number, stabilityDays: number): number {
+  if (!Number.isFinite(stabilityDays) || stabilityDays <= 0) {
+    return 0;
+  }
+  const safeElapsed = Math.max(0, elapsedDays);
+  return clampUnit(Math.pow(1 + (FSRS6_FACTOR * safeElapsed) / stabilityDays, FSRS6_DECAY));
+}
+
+interface ParsedClientFsrsMeta {
+  stability: number;
+  lastReviewMs: number | null;
+  dueMs: number | null;
+}
+
+function parseClientFsrsMeta(fsrsStateJson?: string | null): ParsedClientFsrsMeta | null {
+  if (typeof fsrsStateJson !== 'string' || fsrsStateJson.trim().length === 0) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(fsrsStateJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    const stability = parsed.stability;
+    if (typeof stability !== 'number' || !Number.isFinite(stability) || stability <= 0) {
+      return null;
+    }
+    const lastReviewMs =
+      typeof parsed.last_review === 'string' && !Number.isNaN(Date.parse(parsed.last_review))
+        ? Date.parse(parsed.last_review)
+        : null;
+    const dueMs =
+      typeof parsed.due === 'string' && !Number.isNaN(Date.parse(parsed.due))
+        ? Date.parse(parsed.due)
+        : null;
+    return { stability, lastReviewMs, dueMs };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Returns true iff a concept has a scheduled review timestamp that is due now or overdue.
+ * Extracts FSRS display telemetry (continuous retrievability & stability in days) from either
+ * server-enriched DTO fields or a client-side FSRS-6 power-law fallback over `fsrsStateJson`.
+ */
+export function getConceptFsrsDisplayMetrics(
+  concept: ConceptRefreshCheckInput,
+  nowMs: number = Date.now()
+): ConceptFsrsDisplayMetrics {
+  const fsrsMeta = parseClientFsrsMeta(concept.fsrsStateJson);
+
+  let retrievability: number | null = null;
+  if (typeof concept.retrievability === 'number' && Number.isFinite(concept.retrievability)) {
+    retrievability = clampUnit(concept.retrievability);
+  } else if (fsrsMeta && fsrsMeta.lastReviewMs !== null) {
+    const elapsedDays = Math.max(0, (nowMs - fsrsMeta.lastReviewMs) / DAY_MS);
+    retrievability = fsrs6ForgettingCurve(elapsedDays, fsrsMeta.stability);
+  }
+
+  let stabilityDays: number | null = null;
+  if (
+    typeof concept.fsrsStabilityDays === 'number' &&
+    Number.isFinite(concept.fsrsStabilityDays) &&
+    concept.fsrsStabilityDays > 0
+  ) {
+    stabilityDays = concept.fsrsStabilityDays;
+  } else if (fsrsMeta && fsrsMeta.stability > 0) {
+    stabilityDays = fsrsMeta.stability;
+  }
+
+  return { retrievability, stabilityDays };
+}
+
+/**
+ * Returns true iff a concept requires a cold-recall refresh:
+ * - server-computed `needsRefresh === true`, OR
+ * - `nextReviewAt <= nowMs`, OR
+ * - `masteryState` is `Solid` or `ExamReady` and FSRS retrievability < 0.90
+ *   (using pre-populated `retrievability`, client-side `fsrsStateJson`, or legacy interval decay).
  */
 export function isConceptDueForRefresh(
-  concept: Pick<ConceptNodeDto, 'nextReviewAt'>,
+  concept: ConceptRefreshCheckInput,
   nowMs: number = Date.now()
 ): boolean {
-  if (!concept.nextReviewAt) {
-    return false;
+  if (concept.needsRefresh === true) {
+    return true;
   }
-  const parsed = Date.parse(concept.nextReviewAt);
-  if (Number.isNaN(parsed)) {
-    return false;
+
+  if (concept.nextReviewAt) {
+    const parsed = Date.parse(concept.nextReviewAt);
+    if (!Number.isNaN(parsed) && parsed <= nowMs) {
+      return true;
+    }
   }
-  return parsed <= nowMs;
+
+  const isVerifiedState =
+    concept.masteryState === 'Solid' || concept.masteryState === 'ExamReady';
+  if (isVerifiedState) {
+    const metrics = getConceptFsrsDisplayMetrics(concept, nowMs);
+    if (metrics.retrievability !== null && metrics.retrievability < FSRS_CLIENT_REFRESH_THRESHOLD) {
+      return true;
+    }
+
+    if (
+      metrics.retrievability === null &&
+      concept.lastVerifiedAt &&
+      typeof concept.reviewIntervalDays === 'number' &&
+      Number.isFinite(concept.reviewIntervalDays) &&
+      concept.reviewIntervalDays > 0
+    ) {
+      const lastVerifiedMs = Date.parse(concept.lastVerifiedAt);
+      if (!Number.isNaN(lastVerifiedMs)) {
+        const elapsedDays = Math.max(0, (nowMs - lastVerifiedMs) / DAY_MS);
+        const legacyR = fsrs6ForgettingCurve(elapsedDays, concept.reviewIntervalDays);
+        if (legacyR < FSRS_CLIENT_REFRESH_THRESHOLD) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
 }
 
 /**

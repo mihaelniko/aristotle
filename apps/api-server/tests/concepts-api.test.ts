@@ -579,4 +579,109 @@ describe('Concepts & Concept Edges API (Task 3.1)', () => {
       cSibling.id,
     ]);
   });
+
+  it('enriches concept graph, concept detail, and dashboard dueRecalls with continuous FSRS retrievability via ?nowIso', async () => {
+    const { app, course, lecture1 } = await createConceptFixture();
+
+    const cHigh = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/courses/${course.id}/concepts`,
+        payload: {
+          lectureId: lecture1.id,
+          title: 'Natural Deduction Proofs',
+          examYieldWeight: 2.5,
+        },
+      })
+    ).json();
+
+    const cLow = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/courses/${course.id}/concepts`,
+        payload: {
+          lectureId: lecture1.id,
+          title: 'Propositional Variables',
+          examYieldWeight: 1.0,
+        },
+      })
+    ).json();
+
+    const sessRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sessions',
+      payload: { courseId: course.id, mode: 'LectureLearning' },
+    });
+    const session = sessRes.json();
+
+    const t0 = '2026-11-09T10:00:00.000Z';
+    const t12h = '2026-11-09T22:00:00.000Z';
+    const t10d = '2026-11-19T10:00:00.000Z';
+
+    const checkHigh = app.aristotleStore.concepts.recordMasteryCheck({
+      conceptId: cHigh.id,
+      sessionId: session.id,
+      method: 'TeachBack',
+      outcome: 'Pass',
+      requestedState: 'Solid',
+      evidenceNote:
+        'Student derived implication elimination and negation introduction without hints.',
+      nowIso: t0,
+    });
+    expect(checkHigh.ok).toBe(true);
+
+    const checkLow = app.aristotleStore.concepts.recordMasteryCheck({
+      conceptId: cLow.id,
+      sessionId: session.id,
+      method: 'TeachBack',
+      outcome: 'Pass',
+      requestedState: 'Solid',
+      evidenceNote: 'Student evaluated compound propositional formulas across all assignments.',
+      nowIso: '2026-11-16T10:00:00.000Z',
+    });
+    expect(checkLow.ok).toBe(true);
+
+    const detailT0 = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/concepts/${cHigh.id}?nowIso=${encodeURIComponent(t0)}`,
+      })
+    ).json();
+    expect(detailT0.concept.retrievability).toBeCloseTo(1, 4);
+    expect(detailT0.concept.fsrsStabilityDays).toBeGreaterThan(2);
+    expect(detailT0.concept.fsrsDifficulty).toBeGreaterThanOrEqual(1);
+    expect(detailT0.concept.needsRefresh).toBe(false);
+
+    const detailT12h = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/concepts/${cHigh.id}?nowIso=${encodeURIComponent(t12h)}`,
+      })
+    ).json();
+    expect(detailT12h.concept.retrievability).toBeLessThan(1);
+    expect(detailT12h.concept.retrievability).toBeGreaterThan(0.95);
+    expect(detailT12h.concept.needsRefresh).toBe(false);
+
+    const graphT10d = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/v1/courses/${course.id}/concepts?nowIso=${encodeURIComponent(t10d)}`,
+      })
+    ).json();
+    const highNode = graphT10d.nodes.find((n: { id: string }) => n.id === cHigh.id);
+    expect(highNode.retrievability).toBeLessThan(0.9);
+    expect(highNode.fsrsStabilityDays).toBeGreaterThan(2);
+    expect(highNode.needsRefresh).toBe(true);
+
+    const todayRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/dashboard/today?nowIso=${encodeURIComponent(t10d)}`,
+    });
+    expect(todayRes.statusCode).toBe(200);
+    const dueRecalls = todayRes.json().dueRecalls;
+    expect(dueRecalls.map((r: { conceptId: string }) => r.conceptId)).toEqual([cHigh.id, cLow.id]);
+    expect(dueRecalls[0].needsRefresh).toBe(true);
+    expect(dueRecalls[0].retrievability).toBeLessThan(dueRecalls[1].retrievability);
+    expect(dueRecalls[0].stabilityDays).toBeGreaterThan(0);
+  });
 });
