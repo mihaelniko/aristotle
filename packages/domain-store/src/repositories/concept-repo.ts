@@ -794,6 +794,7 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
         nowIso: checkTime,
         lastVerifiedAt: concept.lastVerifiedAt,
         currentReviewIntervalDays: concept.reviewIntervalDays,
+        firstSolidAt: concept.firstSolidAt,
       });
 
       const nextFirstSolidAt = transition.setFirstSolidAt ? checkTime : concept.firstSolidAt;

@@ -684,4 +684,59 @@ describe('CourseSkillTree UI & ConceptInspectorDrawer', () => {
     expect(within(inspector).getByText('84% retention')).toBeInTheDocument();
     expect(within(inspector).getByText(/Stability:\s*14\.2d/)).toBeInTheDocument();
   });
+
+  it('forwards nowIso to live concept API queries and falls back to fsrsStateJson.due when nextReviewAt is null', async () => {
+    const graphSpy = vi.spyOn(apiClient, 'getConceptGraph').mockResolvedValue({
+      nodes: [CONCEPTS[3]],
+      edges: [],
+    });
+    const detailSpy = vi.spyOn(apiClient, 'getConceptDetails').mockResolvedValue(
+      DETAILS_BY_ID['c-solid'] ?? {
+        concept: CONCEPTS[3],
+        lecture: LECTURES[0],
+        sourceAsset: ASSETS[0],
+        masteryChecks: [],
+        ahaEntries: [],
+        prerequisites: [],
+        dependents: [],
+      }
+    );
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <CourseSkillTree
+          courseId="course-1"
+          lectures={LECTURES}
+          assets={ASSETS}
+          nowIso={NOW_ISO}
+          onStudyConcept={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+
+    await screen.findByText(CONCEPTS[3].title);
+    expect(graphSpy).toHaveBeenCalledWith('course-1', NOW_ISO);
+
+    fireEvent.click(document.querySelector(`[data-concept-id="${CONCEPTS[3].id}"]`) as HTMLElement);
+    await screen.findByRole('complementary', { name: 'Concept Inspector' });
+    expect(detailSpy).toHaveBeenCalledWith(CONCEPTS[3].id, NOW_ISO);
+
+    // Client fallback: null nextReviewAt still triggers Needs Refresh when fsrsStateJson.due <= nowMs
+    expect(
+      isConceptDueForRefresh(
+        {
+          nextReviewAt: null,
+          masteryState: 'Solid',
+          fsrsStateJson: JSON.stringify({
+            due: '2026-11-18T10:00:00.000Z',
+            stability: 5,
+            difficulty: 4,
+            last_review: '2026-11-15T10:00:00.000Z',
+          }),
+        },
+        Date.parse(NOW_ISO)
+      )
+    ).toBe(true);
+  });
 });

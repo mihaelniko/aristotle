@@ -8,6 +8,7 @@ import {
   CircleDot,
   Sparkles,
 } from 'lucide-react';
+import { FSRS_CLIENT_REFRESH_THRESHOLD } from './layout.js';
 
 export interface MasteryVisualMeta {
   state: MasteryState;
@@ -85,10 +86,15 @@ export function ConceptNodeCard({ data, selected }: NodeProps<ConceptFlowNode>) 
   const highYield = (concept.examYieldWeight ?? 1) >= 1.5;
   const rawRetrievability =
     data.retrievability !== undefined ? data.retrievability : (concept.retrievability ?? null);
-  const retentionPct =
+  const finiteRetrievability =
     typeof rawRetrievability === 'number' && Number.isFinite(rawRetrievability)
-      ? Math.round(Math.min(1, Math.max(0, rawRetrievability)) * 100)
+      ? Math.min(1, Math.max(0, rawRetrievability))
       : null;
+  const retentionPct =
+    finiteRetrievability !== null ? Math.round(finiteRetrievability * 100) : null;
+  const isRetentionLow =
+    needsRefresh ||
+    (finiteRetrievability !== null && finiteRetrievability < FSRS_CLIENT_REFRESH_THRESHOLD);
 
   return (
     <div
@@ -181,9 +187,10 @@ export function ConceptNodeCard({ data, selected }: NodeProps<ConceptFlowNode>) 
             <span
               className="inline-flex items-center font-mono-code text-[10px] font-medium px-1.5 py-0.5 rounded"
               style={{
-                backgroundColor:
-                  retentionPct < 90 ? 'var(--accent-amber-soft)' : 'var(--bg-pane-elevated)',
-                color: retentionPct < 90 ? 'var(--accent-amber)' : 'var(--ink-secondary)',
+                backgroundColor: isRetentionLow
+                  ? 'var(--accent-amber-soft)'
+                  : 'var(--bg-pane-elevated)',
+                color: isRetentionLow ? 'var(--accent-amber)' : 'var(--ink-secondary)',
               }}
             >
               {retentionPct}% retention

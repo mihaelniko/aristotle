@@ -8,6 +8,8 @@ import {
   fsrs,
   generatorParameters,
   Rating,
+  S_MAX,
+  S_MIN,
   State,
   type Card,
   type Grade,
@@ -28,7 +30,9 @@ const VALID_FSRS_STATES = new Set<number>([
 const scheduler = fsrs(
   generatorParameters({
     enable_fuzz: false,
-    enable_short_term: false,
+    enable_short_term: true,
+    learning_steps: [],
+    relearning_steps: [],
     request_retention: FSRS_REQUEST_RETENTION,
     maximum_interval: FSRS_MAX_INTERVAL_DAYS,
   })
@@ -48,6 +52,7 @@ export interface FsrsReviewInput {
   nowIso: string;
   lastVerifiedAt?: string | null;
   currentReviewIntervalDays?: number;
+  firstSolidAt?: string | null;
 }
 
 export interface FsrsScheduleResult {
@@ -181,11 +186,8 @@ export function deserializeFsrsCard(raw: string | null | undefined): Card | null
   if (
     typeof stability !== 'number' ||
     !Number.isFinite(stability) ||
-    stability < 0 ||
     typeof difficulty !== 'number' ||
     !Number.isFinite(difficulty) ||
-    difficulty < 0 ||
-    difficulty > 10 ||
     typeof scheduledDays !== 'number' ||
     !Number.isFinite(scheduledDays) ||
     scheduledDays < 0 ||
@@ -200,6 +202,20 @@ export function deserializeFsrsCard(raw: string | null | undefined): Card | null
     lapses < 0 ||
     typeof state !== 'number' ||
     !VALID_FSRS_STATES.has(state)
+  ) {
+    return null;
+  }
+
+  // Validate state-specific FSRS-6 memory bounds so ts-fsrs never throws FSRSValidationError
+  if (state === State.New) {
+    if (stability !== 0 || difficulty !== 0) {
+      return null;
+    }
+  } else if (
+    stability < S_MIN ||
+    stability > S_MAX ||
+    difficulty < 1 ||
+    difficulty > 10
   ) {
     return null;
   }
@@ -299,9 +315,22 @@ export function scheduleConceptFsrsReview(input: FsrsReviewInput): FsrsScheduleR
   const baseCard = buildSeedCard(input, nowMs, nowDate);
   const scheduled = scheduler.next(baseCard, nowDate, rating);
 
+  // When a concept achieves verified mastery (Solid/ExamReady) for the very first time,
+  // ensure earlier same-session scaffolding attempts (Fail/Partial) do not pin initial
+  // verified stability below FSRS-6's initial stability for that passing rating.
+  let effectiveStability = scheduled.card.stability;
+  if (
+    input.firstSolidAt === null &&
+    input.outcome === 'Pass' &&
+    (input.requestedState === 'Solid' || input.requestedState === 'ExamReady')
+  ) {
+    const freshBaseline = scheduler.next(createEmptyCard(nowDate), nowDate, rating).card;
+    effectiveStability = Math.max(effectiveStability, freshBaseline.stability);
+  }
+
   const modelInterval = scheduler.model.nextInterval(
     {
-      stability: scheduled.card.stability,
+      stability: effectiveStability,
       difficulty: scheduled.card.difficulty,
     },
     FSRS_REQUEST_RETENTION
@@ -314,6 +343,7 @@ export function scheduleConceptFsrsReview(input: FsrsReviewInput): FsrsScheduleR
 
   const syncedCard: Card = {
     ...scheduled.card,
+    stability: effectiveStability,
     scheduled_days: reviewIntervalDays,
     due: dueDate,
     last_review: nowDate,
@@ -335,6 +365,19 @@ export function computeConceptRetrievability(
   concept: ConceptRetrievabilityInput,
   nowIsoStr: string
 ): ConceptRetrievability {
+  if (concept.masteryState === 'Untouched') {
+    return {
+      retrievability: null,
+      stabilityDays: null,
+      difficulty: null,
+      reps: 0,
+      lapses: 0,
+      isDue: false,
+      needsRefresh: false,
+      decayUrgency: 0,
+    };
+  }
+
   const parsedNowMs = Date.parse(nowIsoStr);
   const nowMs = Number.isNaN(parsedNowMs) ? Date.now() : parsedNowMs;
 
@@ -365,7 +408,6 @@ export function computeConceptRetrievability(
     reps = card.reps;
     lapses = card.lapses;
   } else if (
-    concept.masteryState !== 'Untouched' &&
     concept.lastVerifiedAt &&
     typeof concept.reviewIntervalDays === 'number' &&
     Number.isFinite(concept.reviewIntervalDays) &&
@@ -381,17 +423,6 @@ export function computeConceptRetrievability(
       retrievability = roundMetric(clampUnit(rawR), 6);
       stabilityDays = roundMetric(concept.reviewIntervalDays, 4);
     }
-  } else if (concept.masteryState === 'Untouched' && !isDue) {
-    return {
-      retrievability: null,
-      stabilityDays: null,
-      difficulty: null,
-      reps: 0,
-      lapses: 0,
-      isDue: false,
-      needsRefresh: false,
-      decayUrgency: 0,
-    };
   }
 
   const isVerifiedState =
@@ -438,9 +469,19 @@ export function prioritizeDueColdRecalls<T extends DueRecallPrioritizable>(
             nowIsoStr
           );
 
+    const rawProvidedR =
+      typeof item.retrievability === 'number' && Number.isFinite(item.retrievability)
+        ? clampUnit(item.retrievability)
+        : item.retrievability === null
+          ? null
+          : undefined;
     const retrievability =
-      item.retrievability !== undefined ? item.retrievability : (metrics?.retrievability ?? null);
-    const yieldWeight = Math.max(0.1, item.examYieldWeight ?? 1.0);
+      rawProvidedR !== undefined ? rawProvidedR : (metrics?.retrievability ?? null);
+    const rawYield =
+      typeof item.examYieldWeight === 'number' && Number.isFinite(item.examYieldWeight)
+        ? item.examYieldWeight
+        : 1.0;
+    const yieldWeight = Math.max(0.1, rawYield);
     const baseDecay =
       retrievability !== null ? clampUnit(1 - retrievability) : (metrics?.decayUrgency ?? 0.25);
     const weightedUrgency = baseDecay * yieldWeight;

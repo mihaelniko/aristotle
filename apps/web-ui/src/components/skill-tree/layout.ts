@@ -132,11 +132,15 @@ export function isConceptDueForRefresh(
     return true;
   }
 
-  if (concept.nextReviewAt) {
-    const parsed = Date.parse(concept.nextReviewAt);
-    if (!Number.isNaN(parsed) && parsed <= nowMs) {
-      return true;
-    }
+  const parsedNextReview = concept.nextReviewAt ? Date.parse(concept.nextReviewAt) : Number.NaN;
+  const fsrsMeta = Number.isNaN(parsedNextReview)
+    ? parseClientFsrsMeta(concept.fsrsStateJson)
+    : null;
+  const effectiveDueMs = !Number.isNaN(parsedNextReview)
+    ? parsedNextReview
+    : (fsrsMeta?.dueMs ?? Number.NaN);
+  if (!Number.isNaN(effectiveDueMs) && effectiveDueMs <= nowMs) {
+    return true;
   }
 
   const isVerifiedState =

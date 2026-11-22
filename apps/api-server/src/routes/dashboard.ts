@@ -14,7 +14,11 @@ export interface DashboardRouteDeps {
 }
 
 const TodayQuerySchema = z.object({
-  nowIso: z.string().min(10).optional(),
+  nowIso: z
+    .string()
+    .min(10)
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid ISO timestamp')
+    .optional(),
 });
 
 const TimeLogsQuerySchema = z.object({

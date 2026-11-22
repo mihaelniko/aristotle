@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createDomainStore, type DomainStore } from '../src/index.js';
+import { createDomainStore, deserializeFsrsCard, type DomainStore } from '../src/index.js';
 
 const tempDirs: string[] = [];
 
@@ -457,7 +457,11 @@ describe('ExamRepo & Ramp-Up Track', () => {
       evidenceNote: 'Demonstrated structural induction proof on binary trees cleanly.',
       nowIso: '2026-11-20T12:00:00.000Z',
     });
-    expect(store.concepts.getConcept(cInduction.id)?.masteryState).toBe('Solid');
+    const solidBeforeExam = store.concepts.getConcept(cInduction.id)!;
+    expect(solidBeforeExam.masteryState).toBe('Solid');
+    const preExamCard = deserializeFsrsCard(solidBeforeExam.fsrsStateJson)!;
+    expect(preExamCard).not.toBeNull();
+    expect(preExamCard.lapses).toBe(0);
 
     const exam = store.academic.createExam({
       courseId: course.id,
@@ -561,6 +565,10 @@ describe('ExamRepo & Ramp-Up Track', () => {
     expect(postmortem.downgradedConcepts[0].id).toBe(cInduction.id);
     expect(postmortem.downgradedConcepts[0].masteryState).toBe('Shaky');
     expect(postmortem.downgradedConcepts[0].reviewIntervalDays).toBe(1);
+    const postExamCard = deserializeFsrsCard(postmortem.downgradedConcepts[0].fsrsStateJson)!;
+    expect(postExamCard).not.toBeNull();
+    expect(postExamCard.lapses).toBeGreaterThanOrEqual(1);
+    expect(postExamCard.stability).toBeLessThan(preExamCard.stability);
     expect(postmortem.catchUpItems).toHaveLength(2);
     expect(postmortem.catchUpItems[0].triageTier).toBe('Critical');
     expect(postmortem.catchUpItems[1].triageTier).toBe('Important');

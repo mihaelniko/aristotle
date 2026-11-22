@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { apiClient, type ConceptDetailResponse } from '../../lib/api-client.js';
 import { formatSlidePageCitation, MASTERY_VISUAL_META } from './ConceptNodeCard.js';
-import { getConceptFsrsDisplayMetrics } from './layout.js';
+import { FSRS_CLIENT_REFRESH_THRESHOLD, getConceptFsrsDisplayMetrics } from './layout.js';
 
 export interface ConceptInspectorDrawerProps {
   detail: ConceptDetailResponse | null;
@@ -142,10 +142,15 @@ export function ConceptInspectorDrawer({
   const StateIcon = meta.icon;
   const pageCitation = formatSlidePageCitation(concept.sourcePageStart, concept.sourcePageEnd);
   const fsrsMetrics = getConceptFsrsDisplayMetrics(concept, nowMs);
-  const retentionPct =
+  const finiteRetrievability =
     fsrsMetrics.retrievability !== null
-      ? Math.round(Math.min(1, Math.max(0, fsrsMetrics.retrievability)) * 100)
+      ? Math.min(1, Math.max(0, fsrsMetrics.retrievability))
       : null;
+  const retentionPct =
+    finiteRetrievability !== null ? Math.round(finiteRetrievability * 100) : null;
+  const isRetentionLow =
+    needsRefresh ||
+    (finiteRetrievability !== null && finiteRetrievability < FSRS_CLIENT_REFRESH_THRESHOLD);
   const stabilityDays = fsrsMetrics.stabilityDays;
 
   const existingPrereqIds = new Set(prerequisites.map((p) => p.id));
@@ -215,9 +220,10 @@ export function ConceptInspectorDrawer({
               <span
                 className="inline-flex items-center font-mono-code text-[11px] font-medium px-2 py-0.5 rounded"
                 style={{
-                  backgroundColor:
-                    retentionPct < 90 ? 'var(--accent-amber-soft)' : 'var(--bg-pane-elevated)',
-                  color: retentionPct < 90 ? 'var(--accent-amber)' : 'var(--ink-secondary)',
+                  backgroundColor: isRetentionLow
+                    ? 'var(--accent-amber-soft)'
+                    : 'var(--bg-pane-elevated)',
+                  color: isRetentionLow ? 'var(--accent-amber)' : 'var(--ink-secondary)',
                 }}
               >
                 {retentionPct}% retention

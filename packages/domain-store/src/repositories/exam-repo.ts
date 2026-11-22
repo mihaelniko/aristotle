@@ -5,6 +5,7 @@ import type {
   MasteryState,
   SyntheticExamDifficulty,
 } from '@aristotle/shared';
+import { scheduleConceptFsrsReview } from '../calculators/fsrs-scheduler.js';
 import type { ExamReadinessBreakdown } from '../calculators/readiness.js';
 import type { AristotleDb } from '../db.js';
 import { newId, nowIso } from '../ids.js';
@@ -1266,8 +1267,9 @@ export function createExamRepo(db: AristotleDb, deps: ExamRepoDeps): ExamRepo {
       const downgradeStmt = db.raw.prepare(
         `UPDATE concept_nodes SET
           mastery_state = 'Shaky',
-          review_interval_days = 1,
+          review_interval_days = ?,
           next_review_at = ?,
+          fsrs_state_json = ?,
           updated_at = ?
         WHERE id = ?`
       );
@@ -1287,11 +1289,30 @@ export function createExamRepo(db: AristotleDb, deps: ExamRepoDeps): ExamRepo {
           tag.conceptId &&
           !downgradedSet.has(tag.conceptId)
         ) {
-          downgradeStmt.run(nextReviewIso, now, tag.conceptId);
-          downgradedSet.add(tag.conceptId);
-          const refreshed = concepts.getConcept(tag.conceptId);
-          if (refreshed) {
-            downgradedConcepts.push(refreshed);
+          const existingConcept = concepts.getConcept(tag.conceptId);
+          if (existingConcept) {
+            const lapsedSchedule = scheduleConceptFsrsReview({
+              existingFsrsStateJson: existingConcept.fsrsStateJson,
+              method: 'ExamQuestion',
+              outcome: 'Fail',
+              requestedState: 'Shaky',
+              nowIso: now,
+              lastVerifiedAt: existingConcept.lastVerifiedAt,
+              currentReviewIntervalDays: existingConcept.reviewIntervalDays,
+              firstSolidAt: existingConcept.firstSolidAt,
+            });
+            downgradeStmt.run(
+              lapsedSchedule.reviewIntervalDays,
+              lapsedSchedule.nextReviewAt ?? nextReviewIso,
+              lapsedSchedule.fsrsStateJson,
+              now,
+              tag.conceptId
+            );
+            downgradedSet.add(tag.conceptId);
+            const refreshed = concepts.getConcept(tag.conceptId);
+            if (refreshed) {
+              downgradedConcepts.push(refreshed);
+            }
           }
         }
 

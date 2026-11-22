@@ -697,14 +697,16 @@ function LiveCourseSkillTree({
   const [selectedConceptId, setSelectedConceptId] = useState<string | null>(null);
 
   const graphQuery = useQuery({
-    queryKey: ['course-concepts', courseId],
-    queryFn: () => apiClient.getConceptGraph(courseId),
+    queryKey: nowIso ? ['course-concepts', courseId, nowIso] : ['course-concepts', courseId],
+    queryFn: () => apiClient.getConceptGraph(courseId, nowIso),
     enabled: Boolean(courseId),
   });
 
   const detailQuery = useQuery({
-    queryKey: ['concept-detail', selectedConceptId],
-    queryFn: () => apiClient.getConceptDetails(selectedConceptId!),
+    queryKey: nowIso
+      ? ['concept-detail', selectedConceptId, nowIso]
+      : ['concept-detail', selectedConceptId],
+    queryFn: () => apiClient.getConceptDetails(selectedConceptId!, nowIso),
     enabled: Boolean(selectedConceptId),
   });
 

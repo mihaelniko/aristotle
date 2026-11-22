@@ -682,5 +682,275 @@ describe('FSRS v6 spaced-repetition scheduler (Task 4.2)', () => {
 
       store.close();
     });
+
+    it('handles same-session Fail -> Solid, same-day Exposed -> Solid, and same-day Solid -> ExamReady without freezing stability', () => {
+      const { store } = createTempStore();
+      const year = store.academic.createAcademicYear('2026-2027');
+      const quartile = store.academic.createQuartile({
+        academicYearId: year.id,
+        number: 2,
+        startDate: '2026-10-01',
+        endDate: '2026-12-15',
+        examStartDate: '2026-12-01',
+        examEndDate: '2026-12-15',
+        status: 'Active',
+      });
+      const course = store.academic.createCourse({
+        quartileId: quartile.id,
+        code: '2IT60',
+        name: 'Logic and Set Theory',
+        ects: 5,
+        archetype: 'MathTheory',
+      });
+      const lecture1 = store.academic.createLecture({
+        courseId: course.id,
+        weekNumber: 1,
+        title: 'Week 1: Foundations',
+      });
+      const session = store.sessions.createSession({
+        courseId: course.id,
+        mode: 'LectureLearning',
+        linkedLectureIds: [lecture1.id],
+      });
+
+      const [cScaffold, cExposedSameDay, cExamSameDay] = store.concepts.upsertLectureConcepts(
+        lecture1.id,
+        [
+          { title: 'Inductive Step Scaffolding', summary: 'Base + step' },
+          { title: 'Relation Closure', summary: 'Transitive closure' },
+          { title: 'Bijection Proofs', summary: 'Injective + surjective' },
+        ]
+      );
+
+      // 1. Same-session Fail -> Shaky -> re-scaffold -> Pass -> Solid (+20m)
+      const failRes = store.concepts.recordMasteryCheck({
+        conceptId: cScaffold.id,
+        sessionId: session.id,
+        method: 'TeachBack',
+        outcome: 'Fail',
+        requestedState: 'Shaky',
+        evidenceNote: 'Student skipped the base case and assumed the full inductive claim.',
+        nowIso: '2026-10-01T09:00:00.000Z',
+      });
+      expect(failRes.ok).toBe(true);
+
+      const solidAfterFail = store.concepts.recordMasteryCheck({
+        conceptId: cScaffold.id,
+        sessionId: session.id,
+        method: 'TeachBack',
+        outcome: 'Pass',
+        requestedState: 'Solid',
+        evidenceNote:
+          'Student rebuilt both the base case and inductive hypothesis step from scratch without hints.',
+        nowIso: '2026-10-01T09:20:00.000Z',
+      });
+      expect(solidAfterFail.ok).toBe(true);
+      if (!solidAfterFail.ok) throw new Error('expected ok');
+      const scaffoldCard = deserializeFsrsCard(solidAfterFail.concept.fsrsStateJson)!;
+      expect(scaffoldCard.stability).toBeGreaterThanOrEqual(2);
+      expect(solidAfterFail.concept.reviewIntervalDays).toBeGreaterThanOrEqual(2);
+      const sixHoursLater = computeConceptRetrievability(
+        solidAfterFail.concept,
+        '2026-10-01T15:20:00.000Z'
+      );
+      expect(sixHoursLater.needsRefresh).toBe(false);
+      expect(sixHoursLater.retrievability).toBeGreaterThan(0.95);
+
+      // 2. Same-day Exposed (Partial) -> Solid (Pass, +20m)
+      const partialRes = store.concepts.recordMasteryCheck({
+        conceptId: cExposedSameDay.id,
+        sessionId: session.id,
+        method: 'MiniTwist',
+        outcome: 'Partial',
+        requestedState: 'Exposed',
+        evidenceNote: 'Student defined transitive closure but missed reflexive edge case.',
+        nowIso: '2026-10-01T10:00:00.000Z',
+      });
+      expect(partialRes.ok).toBe(true);
+      if (!partialRes.ok) throw new Error('expected ok');
+      const partialCard = deserializeFsrsCard(partialRes.concept.fsrsStateJson)!;
+
+      const solidSameDay = store.concepts.recordMasteryCheck({
+        conceptId: cExposedSameDay.id,
+        sessionId: session.id,
+        method: 'TeachBack',
+        outcome: 'Pass',
+        requestedState: 'Solid',
+        evidenceNote:
+          'Student corrected the reflexive closure edge case and proved idempotence cleanly.',
+        nowIso: '2026-10-01T10:20:00.000Z',
+      });
+      expect(solidSameDay.ok).toBe(true);
+      if (!solidSameDay.ok) throw new Error('expected ok');
+      const solidSameDayCard = deserializeFsrsCard(solidSameDay.concept.fsrsStateJson)!;
+      expect(solidSameDayCard.stability).toBeGreaterThan(partialCard.stability);
+      expect(solidSameDay.concept.reviewIntervalDays).toBeGreaterThan(
+        partialRes.concept.reviewIntervalDays
+      );
+
+      // 3. Same-day Solid -> ExamReady via ExamQuestion (+2h)
+      const firstSolid = store.concepts.recordMasteryCheck({
+        conceptId: cExamSameDay.id,
+        sessionId: session.id,
+        method: 'TeachBack',
+        outcome: 'Pass',
+        requestedState: 'Solid',
+        evidenceNote: 'Student proved injectivity and surjectivity for f(x) = 2x + 1 on reals.',
+        nowIso: '2026-10-01T11:00:00.000Z',
+      });
+      expect(firstSolid.ok).toBe(true);
+      if (!firstSolid.ok) throw new Error('expected ok');
+      const firstSolidCard = deserializeFsrsCard(firstSolid.concept.fsrsStateJson)!;
+
+      const sameDayExamReady = store.concepts.recordMasteryCheck({
+        conceptId: cExamSameDay.id,
+        sessionId: session.id,
+        method: 'ExamQuestion',
+        outcome: 'Pass',
+        requestedState: 'ExamReady',
+        evidenceNote:
+          'Student solved a full TU/e past exam bijection construction unassisted under timed conditions.',
+        nowIso: '2026-10-01T13:00:00.000Z',
+      });
+      expect(sameDayExamReady.ok).toBe(true);
+      if (!sameDayExamReady.ok) throw new Error('expected ok');
+      const examReadyCard = deserializeFsrsCard(sameDayExamReady.concept.fsrsStateJson)!;
+      expect(examReadyCard.stability).toBeGreaterThan(firstSolidCard.stability);
+      expect(sameDayExamReady.concept.reviewIntervalDays).toBeGreaterThan(
+        firstSolid.concept.reviewIntervalDays
+      );
+
+      store.close();
+    });
+
+    it('rejects out-of-bounds FSRS-6 memory states in deserializeFsrsCard, handles clock skew, and never flags Untouched concepts as needing refresh', () => {
+      const DAY_0 = '2026-11-09T10:00:00.000Z';
+      const invalidPayloads = [
+        JSON.stringify({
+          due: DAY_0,
+          stability: 0,
+          difficulty: 5,
+          scheduled_days: 1,
+          reps: 1,
+          lapses: 0,
+          state: 2,
+          last_review: DAY_0,
+        }),
+        JSON.stringify({
+          due: DAY_0,
+          stability: 2,
+          difficulty: 0.5,
+          scheduled_days: 2,
+          reps: 1,
+          lapses: 0,
+          state: 2,
+          last_review: DAY_0,
+        }),
+        JSON.stringify({
+          due: DAY_0,
+          stability: 0.0001,
+          difficulty: 5,
+          scheduled_days: 1,
+          reps: 1,
+          lapses: 0,
+          state: 2,
+          last_review: DAY_0,
+        }),
+        JSON.stringify({
+          due: DAY_0,
+          stability: 2,
+          difficulty: 5,
+          scheduled_days: 0,
+          reps: 0,
+          lapses: 0,
+          state: 0,
+        }),
+      ];
+
+      for (const payload of invalidPayloads) {
+        expect(deserializeFsrsCard(payload)).toBeNull();
+        // Must recover cleanly instead of throwing FSRSValidationError
+        const recovered = scheduleConceptFsrsReview({
+          existingFsrsStateJson: payload,
+          method: 'TeachBack',
+          outcome: 'Pass',
+          requestedState: 'Solid',
+          nowIso: addDays(DAY_0, 1),
+          firstSolidAt: null,
+        });
+        expect(recovered.stabilityDays).toBeGreaterThan(1);
+        expect(recovered.fsrsStateJson).not.toBeNull();
+      }
+
+      // Clock skew: nowIso earlier than last_review must not crash or yield NaN / R > 1
+      const valid = scheduleConceptFsrsReview({
+        existingFsrsStateJson: null,
+        method: 'TeachBack',
+        outcome: 'Pass',
+        requestedState: 'Solid',
+        nowIso: addDays(DAY_0, 5),
+        firstSolidAt: null,
+      });
+      const skewTelemetry = computeConceptRetrievability(
+        {
+          masteryState: 'Solid',
+          fsrsStateJson: valid.fsrsStateJson,
+          nextReviewAt: valid.nextReviewAt,
+          reviewIntervalDays: valid.reviewIntervalDays,
+        },
+        addDays(DAY_0, 3)
+      );
+      expect(skewTelemetry.retrievability).toBe(1);
+      expect(skewTelemetry.needsRefresh).toBe(false);
+
+      const skewReview = scheduleConceptFsrsReview({
+        existingFsrsStateJson: valid.fsrsStateJson,
+        method: 'ColdRecall',
+        outcome: 'Pass',
+        requestedState: 'Solid',
+        nowIso: addDays(DAY_0, 4),
+        firstSolidAt: addDays(DAY_0, 5),
+      });
+      expect(Number.isFinite(skewReview.stabilityDays)).toBe(true);
+      expect(skewReview.stabilityDays).toBeGreaterThan(0);
+
+      // Untouched concept with stale nextReviewAt / fsrsStateJson must never flag needsRefresh
+      const untouchedStale = computeConceptRetrievability(
+        {
+          masteryState: 'Untouched',
+          fsrsStateJson: valid.fsrsStateJson,
+          nextReviewAt: DAY_0,
+          reviewIntervalDays: 2,
+        },
+        addDays(DAY_0, 20)
+      );
+      expect(untouchedStale.needsRefresh).toBe(false);
+      expect(untouchedStale.isDue).toBe(false);
+      expect(untouchedStale.retrievability).toBeNull();
+
+      // NaN examYieldWeight or NaN retrievability must not destabilize prioritizeDueColdRecalls
+      const sortedSafe = prioritizeDueColdRecalls(
+        [
+          {
+            id: 'a',
+            title: 'Alpha',
+            masteryState: 'Solid',
+            retrievability: Number.NaN,
+            examYieldWeight: Number.NaN,
+            nextReviewAt: DAY_0,
+          },
+          {
+            id: 'b',
+            title: 'Beta',
+            masteryState: 'Solid',
+            retrievability: 0.4,
+            examYieldWeight: 2.0,
+            nextReviewAt: DAY_0,
+          },
+        ],
+        addDays(DAY_0, 5)
+      );
+      expect(sortedSafe[0].id).toBe('b');
+    });
   });
 });
