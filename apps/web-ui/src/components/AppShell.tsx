@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { NavLink, useInRouterContext } from 'react-router-dom';
 import {
+  ApiError,
   apiClient,
   type LocalAccessAuthStatus,
   type Quartile,
@@ -64,17 +65,18 @@ function LiveAppShell({
     staleTime: 30_000,
     retry: false,
   });
+  const { refetch: refetchAuthStatus } = authStatusQuery;
 
   useEffect(() => {
     const onAuthRequired = () => {
       setForcedLock(true);
-      void authStatusQuery.refetch();
+      void refetchAuthStatus();
     };
     window.addEventListener('aristotle:auth-required', onAuthRequired);
     return () => {
       window.removeEventListener('aristotle:auth-required', onAuthRequired);
     };
-  }, [authStatusQuery]);
+  }, [refetchAuthStatus]);
 
   const resolvedAuthStatus: LocalAccessAuthStatus =
     propAuthStatus ??
@@ -87,11 +89,12 @@ function LiveAppShell({
 
   const isLocked =
     resolvedAuthStatus.authRequired && (!resolvedAuthStatus.authenticated || forcedLock);
+  const authResolved = propAuthStatus !== undefined || !authStatusQuery.isPending;
 
   const healthQuery = useQuery({
     queryKey: ['health'],
     queryFn: () => apiClient.getHealth(),
-    enabled: health === undefined && !isLocked,
+    enabled: health === undefined && authResolved && !isLocked,
     staleTime: 30_000,
     retry: 1,
   });
@@ -99,14 +102,17 @@ function LiveAppShell({
   const quartilesQuery = useQuery({
     queryKey: ['quartiles'],
     queryFn: () => apiClient.listQuartiles(),
-    enabled: activeQuartile === undefined && !isLocked,
+    enabled: activeQuartile === undefined && authResolved && !isLocked,
     staleTime: 60_000,
   });
+
+  const isHealthAuthError =
+    healthQuery.error instanceof ApiError && healthQuery.error.status === 401;
 
   const resolvedHealth: RuntimeHealthStatus | undefined =
     health ??
     healthQuery.data?.runtime ??
-    (healthQuery.isError
+    (!isLocked && !isHealthAuthError && healthQuery.isError
       ? {
           ready: false,
           authState: 'error',

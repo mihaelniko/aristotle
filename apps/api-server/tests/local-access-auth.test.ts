@@ -119,6 +119,28 @@ describe('Task 4.4: Optional Opt-In LAN/Tailscale Access Guard (local-access-aut
         accessPinHash: 'not-a-valid-scrypt-hash',
       })
     ).rejects.toThrow(/ERR_UNSAFE_BIND_NO_AUTH/);
+
+    // 4. Non-loopback bind with one valid credential and one invalid credential MUST also fail fast
+    const validPinHash = hashAccessPin('654321');
+    await expect(
+      buildApiServer({
+        dataRoot: dir,
+        runtimeAdapter: new MockRuntimeAdapter(),
+        bindHost: '192.168.1.25',
+        accessPinHash: validPinHash,
+        accessToken: 'too-short',
+      })
+    ).rejects.toThrow(/ERR_UNSAFE_BIND_NO_AUTH/);
+
+    await expect(
+      buildApiServer({
+        dataRoot: dir,
+        runtimeAdapter: new MockRuntimeAdapter(),
+        bindHost: '192.168.1.25',
+        accessToken: 'valid-long-access-token-2026',
+        accessPinHash: '123456',
+      })
+    ).rejects.toThrow(/ERR_UNSAFE_BIND_NO_AUTH/);
   });
 
   it('enforces session cookie / Bearer token on /api/v1/*, supports PIN unlock & logout, rate-limits failed PIN attempts, and restricts /internal/* to loopback peers', async () => {

@@ -8,6 +8,21 @@ const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const DEFAULT_WS_TICKET_TTL_MS = 60 * 1000; // 60 seconds
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const DEFAULT_RATE_LIMIT_MAX_ATTEMPTS = 5;
+const MAX_ACTIVE_SESSIONS = 512;
+const MAX_ACTIVE_WS_TICKETS = 1024;
+const MAX_FAILED_IP_RECORDS = 2048;
+
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  while (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+  map.set(key, value);
+}
 
 export type LocalAccessAuthMode = 'none' | 'pin' | 'token' | 'pin_or_token';
 
@@ -149,9 +164,9 @@ export async function registerLocalAccessAuth(
   const hasValidPin = isValidScryptPinHash(rawPinHash);
 
   if (!loopbackBind) {
-    const hasInvalidProvidedToken = rawToken.length > 0 && !hasValidToken && !hasValidPin;
-    const hasInvalidProvidedPin = rawPinHash.length > 0 && !hasValidPin && !hasValidToken;
-    if (!hasValidToken && !hasValidPin) {
+    const hasInvalidProvidedToken = rawToken.length > 0 && !hasValidToken;
+    const hasInvalidProvidedPin = rawPinHash.length > 0 && !hasValidPin;
+    if (hasInvalidProvidedToken || hasInvalidProvidedPin || (!hasValidToken && !hasValidPin)) {
       const reason = hasInvalidProvidedToken
         ? 'ARISTOTLE_ACCESS_TOKEN must be at least 12 characters'
         : hasInvalidProvidedPin
@@ -250,8 +265,12 @@ export async function registerLocalAccessAuth(
 
     // /internal/* endpoints are strictly restricted to loopback peers (aristotle-mcp subprocesses)
     if (pathname.startsWith('/internal/')) {
-      const peerIp = request.ip || request.socket?.remoteAddress || '';
-      if (!isLoopbackHost(peerIp)) {
+      const reqIp = request.ip || '';
+      const socketIp = request.socket?.remoteAddress || '';
+      const peerLoopback =
+        (reqIp ? isLoopbackHost(reqIp) : isLoopbackHost(socketIp)) &&
+        (!socketIp || isLoopbackHost(socketIp));
+      if (!peerLoopback) {
         return reply.code(403).send({
           error: 'ERR_INTERNAL_LOOPBACK_ONLY',
           message: 'Internal MCP callback endpoints are restricted to local loopback peers.',
@@ -342,10 +361,15 @@ export async function registerLocalAccessAuth(
     if (!valid) {
       const existing = failedAttemptsByIp.get(clientIp);
       if (!existing || existing.resetAtMs <= nowMs) {
-        failedAttemptsByIp.set(clientIp, {
-          count: 1,
-          resetAtMs: nowMs + rateLimitWindowMs,
-        });
+        setBoundedMapEntry(
+          failedAttemptsByIp,
+          clientIp,
+          {
+            count: 1,
+            resetAtMs: nowMs + rateLimitWindowMs,
+          },
+          MAX_FAILED_IP_RECORDS
+        );
       } else {
         existing.count += 1;
       }
@@ -359,7 +383,7 @@ export async function registerLocalAccessAuth(
 
     const sessionToken = crypto.randomBytes(32).toString('hex');
     const expiresAtMs = nowMs + sessionTtlMs;
-    activeSessions.set(sessionToken, expiresAtMs);
+    setBoundedMapEntry(activeSessions, sessionToken, expiresAtMs, MAX_ACTIVE_SESSIONS);
 
     const maxAgeSec = Math.max(1, Math.floor(sessionTtlMs / 1000));
     const isSecure =
@@ -381,9 +405,15 @@ export async function registerLocalAccessAuth(
     if (sessionToken) {
       activeSessions.delete(sessionToken);
     }
+    const bearer = extractBearerToken(request.headers.authorization);
+    if (bearer) {
+      activeSessions.delete(bearer);
+    }
+    const isSecure =
+      request.protocol === 'https' || request.headers['x-forwarded-proto'] === 'https';
     reply.header(
       'Set-Cookie',
-      `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`
+      `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${isSecure ? '; Secure' : ''}`
     );
     return { authenticated: false };
   });
@@ -398,7 +428,7 @@ export async function registerLocalAccessAuth(
     const nowMs = Date.now();
     const ticket = crypto.randomBytes(24).toString('hex');
     const expiresAtMs = nowMs + wsTicketTtlMs;
-    activeWsTickets.set(ticket, expiresAtMs);
+    setBoundedMapEntry(activeWsTickets, ticket, expiresAtMs, MAX_ACTIVE_WS_TICKETS);
     return {
       ticket,
       expiresAt: new Date(expiresAtMs).toISOString(),

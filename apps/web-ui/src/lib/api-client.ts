@@ -2187,6 +2187,7 @@ export type WsConnectionState = 'idle' | 'connecting' | 'open' | 'reconnecting' 
 
 export interface SessionWsClientOptions {
   baseWsUrl?: string;
+  wsTicket?: string;
   initialBackoffMs?: number;
   maxBackoffMs?: number;
 }
@@ -2194,6 +2195,7 @@ export interface SessionWsClientOptions {
 export class SessionWsClient {
   private readonly sessionId: string;
   private readonly baseWsUrl?: string;
+  private readonly wsTicket?: string;
   private readonly initialBackoffMs: number;
   private readonly maxBackoffMs: number;
 
@@ -2210,6 +2212,7 @@ export class SessionWsClient {
   constructor(sessionId: string, options: SessionWsClientOptions = {}) {
     this.sessionId = sessionId;
     this.baseWsUrl = options.baseWsUrl;
+    this.wsTicket = options.wsTicket;
     this.initialBackoffMs = options.initialBackoffMs ?? 500;
     this.maxBackoffMs = options.maxBackoffMs ?? 15_000;
   }
@@ -2264,7 +2267,8 @@ export class SessionWsClient {
   }
 
   private buildUrl(): string {
-    const path = `/ws/sessions/${encodeURIComponent(this.sessionId)}`;
+    const query = this.wsTicket ? `?wsTicket=${encodeURIComponent(this.wsTicket)}` : '';
+    const path = `/ws/sessions/${encodeURIComponent(this.sessionId)}${query}`;
     if (this.baseWsUrl) {
       return `${this.baseWsUrl.replace(/\/$/, '')}${path}`;
     }
