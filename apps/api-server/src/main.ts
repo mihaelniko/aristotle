@@ -3,12 +3,13 @@ import { buildApiServer } from './app.js';
 
 const DAILY_BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const NOTIFIER_INTERVAL_MS = 15 * 60 * 1000;
+const MONOREPO_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 
 async function main(): Promise<void> {
   const dataRoot = path.resolve(
     process.env.ARISTOTLE_DATA_DIR ??
       process.env.ARISTOTLE_DATA_ROOT ??
-      path.join(process.cwd(), 'data')
+      path.join(MONOREPO_ROOT, 'data')
   );
   const bindHost = process.env.ARISTOTLE_BIND_HOST ?? '127.0.0.1';
   const port = Number.parseInt(process.env.ARISTOTLE_PORT ?? '4317', 10);

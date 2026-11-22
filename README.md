@@ -10,20 +10,20 @@ Every tutoring appointment spawns a genuinely isolated **Google Antigravity** (`
 
 ## 1. Architecture & Monorepo Layout
 
-Aristotle is organized as a strict TypeScript (`pnpm` workspaces) monorepo with **7 modular units** across `packages/*` and `apps/*`, plus an automated pedagogical red-team evaluation suite under `evals/*`:
+Aristotle is organized as a strict TypeScript (`pnpm` workspaces) monorepo across `packages/*` (6 core packages) and `apps/*` (2 applications), plus an automated pedagogical red-team evaluation suite (`evals/*`) and Playwright browser E2E suites (`tests/e2e/*`):
 
 ```text
 aristotle/
 ├── packages/
 │   ├── shared/                 # Shared Zod 4 schemas, enums, REST/WS DTOs, untrusted-material delimiters, tutor system prompt builder
-│   ├── domain-store/           # SQLite WAL engine (node:sqlite), unified migrations, repositories, deterministic calculators (mastery, TU/e grading, readiness, streaks, catch-up, FSRS), rolling VACUUM INTO backups, Markdown & cheat-sheet exporters
+│   ├── domain-store/           # SQLite WAL engine (node:sqlite), unified migrations, repositories, deterministic calculators (mastery, TU/e grading, readiness, streaks, catch-up, FSRS v6), rolling VACUUM INTO backups, Markdown & cheat-sheet exporters
 │   ├── agent-runtime/          # AgentRuntimeAdapter contract, AcpAntigravityAdapter (agy acp stdio client), MockRuntimeAdapter, bounded SessionDossier builder, preflight & permission gate
 │   ├── aristotle-mcp/          # Per-session stdio MCP server exposing 18 schema-validated tools with server-enforced Mode x Tool & allowed_aids permission matrix + mcp_audit_log
 │   ├── code-sandbox/           # Jailed Linux Bubblewrap (bwrap) + prlimit + timeout runner for Python, C, C++, SQL, and Java with zero network and isolated ephemeral /work
 │   └── tue-connectors/         # Stateless read-only Canvas Calendar (.ics) & MyTimetable/TimeEdit (.ics) parser + conflict-safe diff engine (never uses Canvas PATs or overwrites manual overrides)
 ├── apps/
-│   ├── api-server/             # Fastify 5 REST + WebSocket server, 6-stage SessionOrchestrator, idle-aware focus timer, Poppler PDF indexer/renderer with 250 MiB LRU cache, Fedora notify-send scheduler, opt-in LAN/Tailscale PIN/token guard
-│   └── web-ui/                 # React 19 + Vite 7 + Tailwind CSS 4 SPA ("Calm Academic Study Desk"): PDF.js slide viewer & marquee cropper, Excalidraw whiteboard, CodeMirror 6 workspace, React Flow + Dagre Course Skill Tree, Exam Hub, Aha! Journal, Personal Learner Model
+│   ├── api-server/             # Fastify 5 REST + WebSocket server, 6-stage SessionOrchestrator, idle-aware focus timer, Poppler PDF indexer/renderer with 250 MiB LRU cache, Fedora notify-send scheduler, daily rolling backups, opt-in LAN/Tailscale PIN/token guard
+│   └── web-ui/                 # React 19 + Vite 7 + Tailwind CSS 4 SPA ("Calm Academic Study Desk"): Dashboard & daily queue, Courses & TU/e pass-rule editor, Study Desk (PDF.js viewer & marquee cropper, Excalidraw whiteboard, CodeMirror 6 sandboxed workspace), React Flow + Dagre Skill Tree, Exam Hub (Timed Simulation, Coached Walkthrough, Synthetic Mocks, Error Post-Mortem, Cheat-Sheet Exporter), Catch-Up Ledger, Aha! Journal, Multi-Quartile Archive Search, Personal Learner Model & .ics Sync Panel
 ├── evals/
 │   └── pedagogical-redteam/    # 5-scenario adversarial pedagogical & prompt-injection evaluation runner (offline mock + live agy acp modes)
 └── tests/
@@ -103,7 +103,8 @@ pnpm dev
 ```
 
 Open **[http://127.0.0.1:5173](http://127.0.0.1:5173)** in your browser.
-- The top bar checks `/api/v1/health` automatically and confirms that SQLite WAL, `agy acp` authentication, Poppler, and Bubblewrap are ready.
+- The top bar checks `/api/v1/health` automatically and confirms that SQLite WAL, `agy acp` authentication, Poppler, Bubblewrap, and CSE language toolchains are ready.
+- If you already have the `systemd --user` background services running (Section 6), stop them before starting `pnpm dev` so ports `4317` and `5173` do not conflict (`systemctl --user stop aristotle-api aristotle-web`).
 
 ---
 
@@ -113,14 +114,16 @@ Aristotle runs out of the box with zero configuration on `127.0.0.1`. You can cu
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `ARISTOTLE_DATA_DIR` *(or `ARISTOTLE_DATA_ROOT`)* | `./data` | Root directory for the SQLite database, asset vault, PDF cache, Markdown exports, backups, and logs |
+| `ARISTOTLE_DATA_DIR` *(or `ARISTOTLE_DATA_ROOT`)* | `<repo-root>/data` | Root directory for the SQLite database, asset vault, PDF cache, Markdown exports, backups, and logs (resolves to the monorepo root `data/` even when launched via `pnpm dev`) |
 | `ARISTOTLE_BIND_HOST` | `127.0.0.1` | Host interface for `api-server`. Binding to any non-loopback address (e.g. `0.0.0.0` or a Tailscale IP) strictly requires `ARISTOTLE_ACCESS_PIN_HASH` or `ARISTOTLE_ACCESS_TOKEN` |
 | `ARISTOTLE_PORT` | `4317` | TCP port for `api-server` |
 | `ARISTOTLE_AGY_BIN` | Auto-resolved (`$PATH`, then `~/.local/bin/agy`) | Explicit absolute path to the `agy` executable |
+| `ARISTOTLE_AGY_KEEP_ENV` | *(unset)* | Set to `1` to keep inherited `GEMINI_HOME`, `SSH_*`, and `AGY_ACP_FORCE_FILE_STORAGE` variables when spawning `agy acp` (by default they are stripped so native KDE Secret Service `oauth-personal` auth works cleanly) |
 | `ARISTOTLE_ACCESS_PIN_HASH` | *(unset)* | Scrypt hash (`scrypt$<saltHex>$<keyHex>`) of a 6-32 digit numeric PIN for opt-in LAN/Tailscale tablet unlock |
 | `ARISTOTLE_ACCESS_TOKEN` | *(unset)* | High-entropy secret token (`>= 12` characters) for opt-in LAN/Tailscale access via `Authorization: Bearer <token>` or unlock modal |
 | `ARISTOTLE_ALLOWED_ORIGINS` | Loopback + bound host | Comma-separated list of additional allowed CORS origins (e.g. `http://100.64.0.10:5173`) |
 | `ARISTOTLE_RUNTIME` | `acp` | Set to `mock` to run `api-server` against the offline deterministic `MockRuntimeAdapter` |
+| `ARISTOTLE_LIVE_ACP` | *(unset)* | Set to `1` to enable live `agy acp` smoke tests and `pnpm eval:redteam:live` |
 
 ### Opt-In LAN / Tailscale Stylus Tablet Access
 
@@ -154,9 +157,9 @@ By default, Aristotle binds strictly to `127.0.0.1` (`authMode: "none"`). If you
 
 ---
 
-## 5. Runtime Storage Layout (`data/`)
+## 5. Runtime Storage Layout & Background Schedulers (`data/`)
 
-All user state lives under `ARISTOTLE_DATA_DIR` (default `./data/`, gitignored):
+All user state lives under `ARISTOTLE_DATA_DIR` (default `<repo-root>/data/`, gitignored). While running, `api-server` also schedules an atomic daily rolling backup (`VACUUM INTO`, 14-backup retention) and a 15-minute Fedora `notify-send` check that respects your Learner Profile quiet hours, per-course mutes, and snooze timer.
 
 ```text
 data/
@@ -164,7 +167,7 @@ data/
 ├── aristotle.sqlite-wal              # Write-Ahead Log checkpointed on turns, heartbeats, and mutations
 ├── aristotle.sqlite-shm              # SQLite shared-memory index
 ├── vault/                            # Content-addressed & organized local course asset vault
-│   └── <year>/<quartile>/<course>/   # Uploaded slide PDFs, past exams, formula sheets, Excalidraw scene JSON + PNG snapshots
+│   └── <year>/<quartile>/<course>/   # Uploaded slide PDFs, syllabi, past exams, formula sheets, Excalidraw scene JSON + PNG snapshots
 ├── exports/                          # Deterministic human-readable Markdown mirror
 │   ├── sessions/                     # Per-session study summaries (<YYYY-MM-DD>-<courseCode>-<sessionId>.md)
 │   ├── aha/                          # Cumulative per-course Aha! Journals (<courseCode>-aha-journal.md)
@@ -179,16 +182,16 @@ data/
 
 ---
 
-## 6. Optional `systemd --user` Background Service (Fedora Login)
+## 6. `systemd --user` Background Autostart (Fedora Login)
 
-To run the Aristotle API server and web UI automatically in the background whenever you log into Fedora KDE Plasma:
+Aristotle runs in the background automatically on Fedora KDE Plasma login via two `systemd --user` services (`aristotle-api.service` on `127.0.0.1:4317` and `aristotle-web.service` serving the built production bundle via `vite preview` on `127.0.0.1:5173`). `systemd --user` inherits the desktop session's `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR`, so both `agy acp` (KDE Secret Service / `kwalletd6`) and `notify-send` desktop alerts work out of the box.
 
 1. Ensure the project is built:
    ```bash
    pnpm build
    ```
 
-2. Create `~/.config/systemd/user/aristotle-api.service`:
+2. `~/.config/systemd/user/aristotle-api.service`:
    ```ini
    [Unit]
    Description=Aristotle Private TU/e CSE Tutor API Server
@@ -211,7 +214,7 @@ To run the Aristotle API server and web UI automatically in the background whene
    WantedBy=default.target
    ```
 
-3. `api-server` serves only the REST/WebSocket API, so the production web UI bundle (`apps/web-ui/dist`) runs separately via `vite preview` on `127.0.0.1:5173`. `vite preview` reuses the dev proxy and forwards `/api` and `/ws` to `127.0.0.1:4317`. Create `~/.config/systemd/user/aristotle-web.service`:
+3. `api-server` serves only the REST/WebSocket API, so the production web UI bundle (`apps/web-ui/dist`) runs separately via `vite preview` on `127.0.0.1:5173`. Vite automatically reuses `server.proxy` in preview mode and forwards `/api` and `/ws` to `127.0.0.1:4317`. `~/.config/systemd/user/aristotle-web.service`:
    ```ini
    [Unit]
    Description=Aristotle Web UI (vite preview of the production bundle)
@@ -230,17 +233,25 @@ To run the Aristotle API server and web UI automatically in the background whene
    WantedBy=default.target
    ```
 
-4. Reload `systemd --user`, then enable and start both services:
+4. Reload `systemd --user`, enable and start both services, and verify health through the UI proxy:
    ```bash
    systemctl --user daemon-reload
    systemctl --user enable --now aristotle-api.service aristotle-web.service
    systemctl --user status aristotle-api.service aristotle-web.service
+   curl -sS http://127.0.0.1:5173/api/v1/health
    ```
-   Adjust `WorkingDirectory`, `node`, and `pnpm` paths if your checkout or toolchain lives elsewhere (`which node pnpm agy`). Re-run `pnpm build` and `systemctl --user restart aristotle-api aristotle-web` after pulling updates.
+   Adjust `WorkingDirectory`, `node`, and `pnpm` paths if your checkout or toolchain lives elsewhere (`which node pnpm agy`).
 
-5. View live logs at any time:
+5. Day-to-day management:
    ```bash
+   # After pulling or editing code, rebuild and restart the background services
+   pnpm build && systemctl --user restart aristotle-api.service aristotle-web.service
+
+   # Stream live logs
    journalctl --user -u aristotle-api.service -u aristotle-web.service -f
+
+   # Temporarily stop background services when running `pnpm dev`
+   systemctl --user stop aristotle-api.service aristotle-web.service
    ```
 
 ---
