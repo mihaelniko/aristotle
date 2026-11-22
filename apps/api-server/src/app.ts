@@ -9,10 +9,12 @@ import {
   type AgentRuntimeAdapter,
 } from '@aristotle/agent-runtime';
 import { createDomainStore, type DomainStore } from '@aristotle/domain-store';
+import type { IcsFetcher } from '@aristotle/tue-connectors';
 import { mapErrorToHttp } from './http-utils.js';
 import { registerAcademicRoutes } from './routes/academic.js';
 import { registerAnalyticsRoutes } from './routes/analytics.js';
 import { registerCodeWorkspaceRoutes } from './routes/code-workspace.js';
+import { registerConnectorRoutes } from './routes/connectors.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerExamRoutes } from './routes/exams.js';
 import { registerHealthRoutes } from './routes/health.js';
@@ -44,6 +46,7 @@ export interface ApiServerConfig {
   port?: number;
   enableTestHooks?: boolean;
   logger?: boolean;
+  icsFetcher?: IcsFetcher;
   notifier?: {
     enabled?: boolean;
     intervalMs?: number;
@@ -208,6 +211,12 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
 
   await registerLearnerAndAhaRoutes(app, {
     store,
+  });
+
+  await registerConnectorRoutes(app, {
+    store,
+    icsFetcher: config.icsFetcher,
+    enableTestHooks,
   });
 
   await registerInternalRoutes(app, {

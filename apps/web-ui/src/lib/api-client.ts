@@ -26,6 +26,8 @@ import {
   type GradingRules,
   type HintTier,
   type HydratedSessionDto,
+  type IcsSubscriptionKind,
+  type IcsSyncedEntityType,
   type LectureStatus,
   type MasteryCheckEventDto,
   type MasteryState,
@@ -1269,6 +1271,164 @@ export interface RunCodeWorkspaceResponse {
   result: SandboxRunResultDto;
 }
 
+// ── TU/e .ics Connectors ──────────────────────────────────────────────────────
+
+export interface IcsSubscriptionDto {
+  id: string;
+  kind: IcsSubscriptionKind;
+  label: string;
+  feedUrl: string;
+  courseMapping: Record<string, string>;
+  lastEtag: string | null;
+  lastSyncedAt: string | null;
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface CreateIcsSubscriptionRequest {
+  kind: IcsSubscriptionKind;
+  label: string;
+  feedUrl: string;
+  courseMapping?: Record<string, string>;
+  enabled?: boolean;
+}
+
+export interface UpdateIcsSubscriptionRequest {
+  label?: string;
+  feedUrl?: string;
+  courseMapping?: Record<string, string>;
+  enabled?: boolean;
+}
+
+export interface IcsFieldChangeDto {
+  field: 'title' | 'scheduledAt' | 'weekNumber' | 'dueAt' | 'examAt' | 'durationMinutes';
+  before: string | number | null;
+  after: string | number | null;
+}
+
+export interface ParsedIcsEventBaseDto {
+  externalUid: string;
+  rawUid: string;
+  entityType: IcsSyncedEntityType;
+  courseId: string;
+  courseCode: string;
+  title: string;
+  contentHash: string;
+  isRecurringInstance: boolean;
+  isOverride: boolean;
+  location: string | null;
+}
+
+export type ParsedIcsEventDto =
+  | (ParsedIcsEventBaseDto & {
+      entityType: 'lecture';
+      scheduledAt: string;
+      weekNumber: number;
+    })
+  | (ParsedIcsEventBaseDto & {
+      entityType: 'assignment';
+      dueAt: string;
+      platform: 'Canvas';
+    })
+  | (ParsedIcsEventBaseDto & {
+      entityType: 'exam';
+      examAt: string;
+      examKind: ExamKind;
+      durationMinutes: number;
+    });
+
+export interface IcsDiffAddedItemDto {
+  externalUid: string;
+  entityType: IcsSyncedEntityType;
+  courseId: string;
+  courseCode: string;
+  title: string;
+  contentHash: string;
+  event: ParsedIcsEventDto;
+}
+
+export interface IcsDiffUpdatedItemDto {
+  externalUid: string;
+  entityType: IcsSyncedEntityType;
+  entityId: string;
+  courseId: string;
+  courseCode: string;
+  title: string;
+  contentHash: string;
+  changes: IcsFieldChangeDto[];
+  event: ParsedIcsEventDto;
+}
+
+export interface IcsDiffRemovedItemDto {
+  externalUid: string;
+  entityType: IcsSyncedEntityType;
+  entityId: string;
+  courseId: string;
+  title: string;
+}
+
+export interface IcsDiffSkippedManualOverrideDto {
+  externalUid: string;
+  entityType: IcsSyncedEntityType;
+  entityId: string;
+  courseId: string;
+  title: string;
+  reason: 'manual_override_update' | 'manual_override_removal';
+  incomingTitle?: string;
+  pendingChanges?: IcsFieldChangeDto[];
+}
+
+export interface UnmatchedIcsEventDto {
+  externalUid: string;
+  rawUid: string;
+  entityType: IcsSyncedEntityType;
+  title: string;
+  startAt: string;
+  extractedCourseHints: string[];
+  reason: 'no_course_match';
+}
+
+export interface IcsDiffResultDto {
+  added: IcsDiffAddedItemDto[];
+  updated: IcsDiffUpdatedItemDto[];
+  removed: IcsDiffRemovedItemDto[];
+  skippedManualOverrides: IcsDiffSkippedManualOverrideDto[];
+  unchangedCount: number;
+  unmatchedEvents: UnmatchedIcsEventDto[];
+}
+
+export interface PreviewIcsSyncRequest {
+  quartileId?: string;
+  forceRefresh?: boolean;
+}
+
+export interface IcsPreviewResponse {
+  subscription: IcsSubscriptionDto;
+  windowStart: string;
+  windowEnd: string;
+  etag: string | null;
+  notModified: boolean;
+  previewHash: string;
+  diff: IcsDiffResultDto;
+}
+
+export interface ApplyIcsSyncRequest {
+  confirmed: boolean;
+  quartileId?: string;
+  applyRemovals?: boolean;
+  selectedExternalUids?: string[];
+}
+
+export interface IcsApplyResponse {
+  applied: {
+    added: number;
+    updated: number;
+    removed: number;
+    skippedManualOverrides: number;
+  };
+  subscription: IcsSubscriptionDto;
+}
+
 // ── HTTP Client Helpers ───────────────────────────────────────────────────────
 
 export class ApiError extends Error {
@@ -1805,6 +1965,33 @@ export const apiClient = {
     requestJson<ExportAhaResponse>('/api/v1/aha/export', {
       method: 'POST',
       body: JSON.stringify(courseId ? { courseId } : {}),
+    }),
+
+  // TU/e .ics Connectors
+  listIcsSubscriptions: () => requestJson<IcsSubscriptionDto[]>('/api/v1/connectors/ics'),
+  createIcsSubscription: (input: CreateIcsSubscriptionRequest) =>
+    requestJson<IcsSubscriptionDto>('/api/v1/connectors/ics', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateIcsSubscription: (id: string, patch: UpdateIcsSubscriptionRequest) =>
+    requestJson<IcsSubscriptionDto>(`/api/v1/connectors/ics/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteIcsSubscription: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/api/v1/connectors/ics/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  previewIcsSync: (id: string, input: PreviewIcsSyncRequest = {}) =>
+    requestJson<IcsPreviewResponse>(`/api/v1/connectors/ics/${encodeURIComponent(id)}/preview`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  applyIcsSync: (id: string, input: ApplyIcsSyncRequest) =>
+    requestJson<IcsApplyResponse>(`/api/v1/connectors/ics/${encodeURIComponent(id)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify(input),
     }),
 };
 

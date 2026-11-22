@@ -4,6 +4,7 @@ import { openAristotleDb, type AristotleDb } from './db.js';
 import { createMarkdownExporter, type MarkdownExporter } from './markdown-exporter.js';
 import { createAcademicRepo, type AcademicRepo } from './repositories/academic-repo.js';
 import { createConceptRepo, type ConceptRepo } from './repositories/concept-repo.js';
+import { createConnectorRepo, type ConnectorRepo } from './repositories/connector-repo.js';
 import { createExamRepo, type ExamRepo } from './repositories/exam-repo.js';
 import {
   createGamificationRepo,
@@ -18,6 +19,7 @@ export { newId, nowIso } from './ids.js';
 export * from './calculators/index.js';
 export * from './repositories/academic-repo.js';
 export * from './repositories/concept-repo.js';
+export * from './repositories/connector-repo.js';
 export * from './repositories/exam-readiness-helper.js';
 export * from './repositories/exam-repo.js';
 export * from './repositories/gamification-repo.js';
@@ -29,6 +31,7 @@ export interface DomainStore {
   readonly db: AristotleDb;
   readonly academic: AcademicRepo;
   readonly concepts: ConceptRepo;
+  readonly connectors: ConnectorRepo;
   readonly exams: ExamRepo;
   readonly gamification: GamificationRepo;
   readonly sessions: SessionRepo;
@@ -43,6 +46,7 @@ export function createDomainStore(dbPath: string, dataRoot: string): DomainStore
   const resolvedDataRoot = path.resolve(dataRoot);
   const academic = createAcademicRepo(db);
   const concepts = createConceptRepo(db);
+  const connectors = createConnectorRepo(db);
   const queue = createQueueRepo(db);
   const gamification = createGamificationRepo(db);
   const exams = createExamRepo(db, { academic, concepts, queue });
@@ -53,6 +57,7 @@ export function createDomainStore(dbPath: string, dataRoot: string): DomainStore
     db,
     academic,
     concepts,
+    connectors,
     exams,
     gamification,
     sessions,

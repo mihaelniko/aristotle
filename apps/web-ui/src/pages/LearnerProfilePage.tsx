@@ -3,10 +3,16 @@ import { QueryClientContext, useMutation, useQuery, useQueryClient } from '@tans
 import { AlertTriangle, Check, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
 import {
   apiClient,
+  type ApplyIcsSyncRequest,
   type Course,
+  type CreateIcsSubscriptionRequest,
+  type IcsApplyResponse,
+  type IcsPreviewResponse,
+  type IcsSubscriptionDto,
   type LearnerBlindSpot,
   type LearnerProfile,
   type NotificationStatusResponse,
+  type PreviewIcsSyncRequest,
   type UpdateLearnerProfileRequest,
 } from '../lib/api-client.js';
 import {
@@ -19,6 +25,7 @@ import {
 } from '../components/profile/EditablePatternListSection.js';
 import { PreferencesSection } from '../components/profile/PreferencesSection.js';
 import { formatDateShort } from '../components/profile/formatDate.js';
+import { IcsSyncPanel } from '../components/settings/IcsSyncPanel.js';
 
 export interface LearnerProfilePageProps {
   profile?: LearnerProfile;
@@ -27,6 +34,14 @@ export interface LearnerProfilePageProps {
   onUpdateProfile?: (patch: UpdateLearnerProfileRequest) => Promise<LearnerProfile | void> | void;
   onToggleCourseMute?: (courseId: string, notificationsMuted: boolean) => Promise<void> | void;
   onSnoozeNotifications?: (minutes: number) => Promise<NotificationStatusResponse | void> | void;
+  icsSubscriptions?: IcsSubscriptionDto[];
+  icsLoading?: boolean;
+  onAddIcsSubscription?: (
+    input: CreateIcsSubscriptionRequest
+  ) => Promise<IcsSubscriptionDto | void>;
+  onDeleteIcsSubscription?: (id: string) => Promise<void>;
+  onPreviewIcsSync?: (id: string, opts?: PreviewIcsSyncRequest) => Promise<IcsPreviewResponse>;
+  onApplyIcsSync?: (id: string, input: ApplyIcsSyncRequest) => Promise<IcsApplyResponse>;
   onRetry?: () => void;
   isLoading?: boolean;
   isRetrying?: boolean;
@@ -58,6 +73,12 @@ function LearnerProfileView({
   onUpdateProfile,
   onToggleCourseMute,
   onSnoozeNotifications,
+  icsSubscriptions = [],
+  icsLoading = false,
+  onAddIcsSubscription,
+  onDeleteIcsSubscription,
+  onPreviewIcsSync,
+  onApplyIcsSync,
   onRetry,
   isLoading = false,
   isRetrying = false,
@@ -327,6 +348,36 @@ function LearnerProfileView({
             onToggleCourseMute={handleToggleCourseMute}
             onSnoozeNotifications={onSnoozeNotifications ? handleSnoozeNotifications : undefined}
           />
+
+          <IcsSyncPanel
+            subscriptions={icsSubscriptions}
+            courses={courses}
+            isLoading={icsLoading}
+            onAddSubscription={
+              onAddIcsSubscription ??
+              (async () => {
+                // Controlled view mode without wired ICS handlers
+              })
+            }
+            onDeleteSubscription={
+              onDeleteIcsSubscription ??
+              (async () => {
+                // Controlled view mode without wired ICS handlers
+              })
+            }
+            onPreviewSync={
+              onPreviewIcsSync ??
+              (async () => {
+                throw new Error('ICS sync preview handler is not configured.');
+              })
+            }
+            onApplySync={
+              onApplyIcsSync ??
+              (async () => {
+                throw new Error('ICS sync apply handler is not configured.');
+              })
+            }
+          />
         </>
       )}
     </div>
@@ -389,11 +440,81 @@ function LiveLearnerProfilePage(props: LearnerProfilePageProps) {
     },
   });
 
+  const icsSubscriptionsQuery = useQuery({
+    queryKey: ['ics-subscriptions'],
+    queryFn: () => apiClient.listIcsSubscriptions(),
+    enabled: props.icsSubscriptions === undefined && Boolean(resolvedProfile),
+    retry: false,
+  });
+
+  const addIcsMutation = useMutation({
+    mutationFn: (input: CreateIcsSubscriptionRequest) => apiClient.createIcsSubscription(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ics-subscriptions'] });
+    },
+  });
+
+  const deleteIcsMutation = useMutation({
+    mutationFn: (id: string) => apiClient.deleteIcsSubscription(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ics-subscriptions'] });
+    },
+  });
+
+  const previewIcsMutation = useMutation({
+    mutationFn: ({ id, opts }: { id: string; opts?: PreviewIcsSyncRequest }) =>
+      apiClient.previewIcsSync(id, opts),
+  });
+
+  const applyIcsMutation = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: ApplyIcsSyncRequest }) =>
+      apiClient.applyIcsSync(id, input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ics-subscriptions'] });
+      void queryClient.invalidateQueries({ queryKey: ['courses'] });
+      void queryClient.invalidateQueries({ queryKey: ['lectures'] });
+      void queryClient.invalidateQueries({ queryKey: ['assignments'] });
+      void queryClient.invalidateQueries({ queryKey: ['exams'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+    },
+  });
+
   return (
     <LearnerProfileView
       profile={resolvedProfile}
       courses={props.courses ?? coursesQuery.data ?? []}
       notificationStatus={props.notificationStatus ?? notificationStatusQuery.data ?? null}
+      icsSubscriptions={props.icsSubscriptions ?? icsSubscriptionsQuery.data ?? []}
+      icsLoading={
+        props.icsLoading ??
+        (props.icsSubscriptions === undefined && icsSubscriptionsQuery.isLoading)
+      }
+      onAddIcsSubscription={async (input) => {
+        if (props.onAddIcsSubscription) {
+          return await props.onAddIcsSubscription(input);
+        }
+        return await addIcsMutation.mutateAsync(input);
+      }}
+      onDeleteIcsSubscription={async (id) => {
+        if (props.onDeleteIcsSubscription) {
+          await props.onDeleteIcsSubscription(id);
+          return;
+        }
+        await deleteIcsMutation.mutateAsync(id);
+      }}
+      onPreviewIcsSync={async (id, opts) => {
+        if (props.onPreviewIcsSync) {
+          return await props.onPreviewIcsSync(id, opts);
+        }
+        return await previewIcsMutation.mutateAsync({ id, opts });
+      }}
+      onApplyIcsSync={async (id, input) => {
+        if (props.onApplyIcsSync) {
+          return await props.onApplyIcsSync(id, input);
+        }
+        return await applyIcsMutation.mutateAsync({ id, input });
+      }}
       onUpdateProfile={async (patch) => {
         if (props.onUpdateProfile) {
           return await props.onUpdateProfile(patch);

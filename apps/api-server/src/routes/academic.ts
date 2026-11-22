@@ -695,11 +695,18 @@ export async function registerAcademicRoutes(
 
   app.patch<{ Params: { id: string } }>('/api/v1/lectures/:id', async (request) => {
     const body = parseBody(UpdateLectureBodySchema, request.body);
-    const updated = deps.store.academic.updateLecture(request.params.id, body);
-    if (!updated) {
+    const existing = deps.store.academic.getLecture(request.params.id);
+    if (!existing) {
       throw new HttpError(404, 'ERR_LECTURE_NOT_FOUND', `Lecture '${request.params.id}' not found.`);
     }
-    return updated;
+    const touchesSchedule =
+      body.title !== undefined || body.scheduledAt !== undefined || body.weekNumber !== undefined;
+    const patch =
+      existing.externalUid !== null && touchesSchedule && body.manualOverride === undefined
+        ? { ...body, manualOverride: true }
+        : body;
+    const updated = deps.store.academic.updateLecture(request.params.id, patch);
+    return updated!;
   });
 
   app.delete<{ Params: { id: string } }>('/api/v1/lectures/:id', async (request) => {
@@ -751,18 +758,24 @@ export async function registerAcademicRoutes(
 
   app.patch<{ Params: { id: string } }>('/api/v1/assignments/:id', async (request) => {
     const { conceptIds, ...rest } = parseBody(UpdateAssignmentBodySchema, request.body);
-    const updated = deps.store.academic.updateAssignment(request.params.id, rest);
-    if (!updated) {
+    const existing = deps.store.academic.getAssignment(request.params.id);
+    if (!existing) {
       throw new HttpError(
         404,
         'ERR_ASSIGNMENT_NOT_FOUND',
         `Assignment '${request.params.id}' not found.`
       );
     }
+    const touchesSchedule = rest.title !== undefined || rest.dueAt !== undefined;
+    const patch =
+      existing.externalUid !== null && touchesSchedule && rest.manualOverride === undefined
+        ? { ...rest, manualOverride: true }
+        : rest;
+    const updated = deps.store.academic.updateAssignment(request.params.id, patch);
     if (conceptIds !== undefined) {
-      deps.store.academic.linkAssignmentConcepts(updated.id, conceptIds, true);
+      deps.store.academic.linkAssignmentConcepts(updated!.id, conceptIds, true);
     }
-    return updated;
+    return updated!;
   });
 
   app.delete<{ Params: { id: string } }>('/api/v1/assignments/:id', async (request) => {
@@ -887,17 +900,24 @@ export async function registerAcademicRoutes(
 
   app.patch<{ Params: { id: string } }>('/api/v1/exams/:id', async (request) => {
     const { lectureIds, conceptIds, ...rest } = parseBody(UpdateExamBodySchema, request.body);
-    const updated = deps.store.academic.updateExam(request.params.id, rest);
-    if (!updated) {
+    const existing = deps.store.academic.getExam(request.params.id);
+    if (!existing) {
       throw new HttpError(404, 'ERR_EXAM_NOT_FOUND', `Exam '${request.params.id}' not found.`);
     }
+    const touchesSchedule =
+      rest.title !== undefined || rest.examAt !== undefined || rest.durationMinutes !== undefined;
+    const patch =
+      existing.externalUid !== null && touchesSchedule && rest.manualOverride === undefined
+        ? { ...rest, manualOverride: true }
+        : rest;
+    const updated = deps.store.academic.updateExam(request.params.id, patch);
     if (lectureIds !== undefined) {
-      deps.store.academic.linkExamLectures(updated.id, lectureIds, true);
+      deps.store.academic.linkExamLectures(updated!.id, lectureIds, true);
     }
     if (conceptIds !== undefined) {
-      deps.store.academic.linkExamConcepts(updated.id, conceptIds, true);
+      deps.store.academic.linkExamConcepts(updated!.id, conceptIds, true);
     }
-    return updated;
+    return updated!;
   });
 
   app.delete<{ Params: { id: string } }>('/api/v1/exams/:id', async (request) => {

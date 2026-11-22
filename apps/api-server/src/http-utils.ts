@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { IcsConnectorError } from '@aristotle/tue-connectors';
 import { PdfServiceError } from './services/pdf-service.js';
 import { VaultServiceError } from './services/vault-service.js';
 
@@ -62,6 +63,20 @@ export function mapErrorToHttp(err: unknown): {
             err.code === 'ERR_INVALID_ASSET_ID'
           ? 400
           : 500;
+    return { statusCode, code: err.code, message: err.message };
+  }
+
+  if (err instanceof IcsConnectorError) {
+    const statusCode =
+      err.code === 'ERR_ICS_INVALID_URL' ||
+      err.code === 'ERR_ICS_SSRF_BLOCKED' ||
+      err.code === 'ERR_ICS_PARSE_FAILED'
+        ? 400
+        : err.code === 'ERR_ICS_TOO_LARGE'
+          ? 413
+          : err.code === 'ERR_ICS_TIMEOUT'
+            ? 504
+            : 502;
     return { statusCode, code: err.code, message: err.message };
   }
 

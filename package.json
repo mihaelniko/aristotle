@@ -12,7 +12,7 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "test:unit": "vitest run packages/shared packages/domain-store",
+    "test:unit": "vitest run packages/shared packages/domain-store packages/tue-connectors",
     "test:contracts": "vitest run packages/aristotle-mcp packages/agent-runtime",
     "test:sandbox": "vitest run packages/code-sandbox",
     "test:e2e": "playwright test",
