@@ -76,6 +76,7 @@ async function main(): Promise<void> {
         examYieldWeight?: number;
         sessionId?: string;
         promoteToSolid?: boolean;
+        verifiedAtIso?: string;
         nextReviewAt?: string | null;
       };
       const [created] = app.aristotleStore.concepts.upsertLectureConcepts(
@@ -104,6 +105,7 @@ async function main(): Promise<void> {
           outcome: 'Pass',
           requestedState: 'Solid',
           evidenceNote: 'Verified base case and inductive hypothesis during E2E setup.',
+          nowIso: body.verifiedAtIso,
         });
         if (!check.ok) {
           return reply.code(400).send({ error: check.code, message: check.reason });

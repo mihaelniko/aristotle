@@ -510,6 +510,7 @@ export function IcsSyncPanel({
       {/* Interactive Diff Preview */}
       {activePreview && (
         <div
+          role="region"
           className="desk-pane-subtle p-4 space-y-4 border"
           style={{ borderColor: 'var(--accent-indigo)' }}
           aria-label="ICS Sync Diff Preview"

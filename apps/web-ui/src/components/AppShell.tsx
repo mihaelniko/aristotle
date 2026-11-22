@@ -1,5 +1,5 @@
-import { useContext, useState, type ReactNode } from 'react';
-import { QueryClientContext, useQuery } from '@tanstack/react-query';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Archive,
@@ -10,6 +10,7 @@ import {
   Copy,
   GraduationCap,
   Layers,
+  Lock,
   Moon,
   Sparkles,
   Sun,
@@ -17,13 +18,21 @@ import {
   UserCog,
 } from 'lucide-react';
 import { NavLink, useInRouterContext } from 'react-router-dom';
-import { apiClient, type Quartile, type RuntimeHealthStatus } from '../lib/api-client.js';
+import {
+  apiClient,
+  type LocalAccessAuthStatus,
+  type Quartile,
+  type RuntimeHealthStatus,
+} from '../lib/api-client.js';
 import { useThemeStore } from '../lib/theme-store.js';
+import { PinUnlockModal } from './PinUnlockModal.js';
 
 export interface AppShellProps {
   children: ReactNode;
   health?: RuntimeHealthStatus;
   activeQuartile?: Quartile | null;
+  authStatus?: LocalAccessAuthStatus;
+  onLockSession?: () => void;
 }
 
 function computeQuartileWeekLabel(quartile: Quartile | null | undefined): string | null {
@@ -39,11 +48,50 @@ function computeQuartileWeekLabel(quartile: Quartile | null | undefined): string
 }
 
 // Keep hooks clean: split into LiveAppShell (when inside QueryClientProvider) and AppShellView.
-function LiveAppShell({ children, health, activeQuartile }: AppShellProps) {
+function LiveAppShell({
+  children,
+  health,
+  activeQuartile,
+  authStatus: propAuthStatus,
+}: AppShellProps) {
+  const queryClient = useQueryClient();
+  const [forcedLock, setForcedLock] = useState(false);
+
+  const authStatusQuery = useQuery({
+    queryKey: ['auth-status'],
+    queryFn: () => apiClient.getAuthStatus(),
+    enabled: propAuthStatus === undefined,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  useEffect(() => {
+    const onAuthRequired = () => {
+      setForcedLock(true);
+      void authStatusQuery.refetch();
+    };
+    window.addEventListener('aristotle:auth-required', onAuthRequired);
+    return () => {
+      window.removeEventListener('aristotle:auth-required', onAuthRequired);
+    };
+  }, [authStatusQuery]);
+
+  const resolvedAuthStatus: LocalAccessAuthStatus =
+    propAuthStatus ??
+    authStatusQuery.data ?? {
+      authRequired: false,
+      authenticated: true,
+      bindHost: '127.0.0.1',
+      authMode: 'none',
+    };
+
+  const isLocked =
+    resolvedAuthStatus.authRequired && (!resolvedAuthStatus.authenticated || forcedLock);
+
   const healthQuery = useQuery({
     queryKey: ['health'],
     queryFn: () => apiClient.getHealth(),
-    enabled: health === undefined,
+    enabled: health === undefined && !isLocked,
     staleTime: 30_000,
     retry: 1,
   });
@@ -51,7 +99,7 @@ function LiveAppShell({ children, health, activeQuartile }: AppShellProps) {
   const quartilesQuery = useQuery({
     queryKey: ['quartiles'],
     queryFn: () => apiClient.listQuartiles(),
-    enabled: activeQuartile === undefined,
+    enabled: activeQuartile === undefined && !isLocked,
     staleTime: 60_000,
   });
 
@@ -70,12 +118,49 @@ function LiveAppShell({ children, health, activeQuartile }: AppShellProps) {
   const resolvedQuartile =
     activeQuartile !== undefined
       ? activeQuartile
-      : (quartilesQuery.data?.find((q) => q.status === 'Active') ?? quartilesQuery.data?.[0] ?? null);
+      : (quartilesQuery.data?.find((q) => q.status === 'Active') ??
+        quartilesQuery.data?.[0] ??
+        null);
+
+  const handleUnlocked = async () => {
+    setForcedLock(false);
+    await authStatusQuery.refetch();
+    await queryClient.invalidateQueries();
+  };
+
+  const handleLockSession = async () => {
+    try {
+      await apiClient.logoutAccess();
+    } finally {
+      setForcedLock(true);
+      await authStatusQuery.refetch();
+    }
+  };
 
   return (
-    <AppShellView health={resolvedHealth} activeQuartile={resolvedQuartile}>
-      {children}
-    </AppShellView>
+    <>
+      <AppShellView
+        health={resolvedHealth}
+        activeQuartile={resolvedQuartile}
+        authStatus={{
+          ...resolvedAuthStatus,
+          authenticated: !isLocked,
+        }}
+        onLockSession={
+          resolvedAuthStatus.authRequired && !isLocked
+            ? () => void handleLockSession()
+            : undefined
+        }
+      >
+        {children}
+      </AppShellView>
+      <PinUnlockModal
+        open={isLocked}
+        bindHost={resolvedAuthStatus.bindHost}
+        authMode={resolvedAuthStatus.authMode}
+        onUnlocked={() => void handleUnlocked()}
+      />
+    </>
   );
 }
 
@@ -89,7 +174,13 @@ const NAV_ITEMS = [
   { to: '/profile', label: 'Profile', icon: UserCog, end: false },
 ] as const;
 
-function AppShellView({ children, health, activeQuartile }: AppShellProps) {
+function AppShellView({
+  children,
+  health,
+  activeQuartile,
+  authStatus,
+  onLockSession,
+}: AppShellProps) {
   const inRouter = useInRouterContext();
   const { theme, toggleTheme } = useThemeStore();
   const [copied, setCopied] = useState(false);
@@ -217,7 +308,11 @@ function AppShellView({ children, health, activeQuartile }: AppShellProps) {
                   backgroundColor: 'var(--accent-emerald-soft)',
                   color: 'var(--accent-emerald)',
                 }}
-                title={health.version ? `Runtime ${health.runtimeKind ?? 'acp'} ${health.version}` : 'Tutor runtime ready'}
+                title={
+                  health.version
+                    ? `Runtime ${health.runtimeKind ?? 'acp'} ${health.version}`
+                    : 'Tutor runtime ready'
+                }
               >
                 <span
                   className="w-1.5 h-1.5 rounded-full"
@@ -227,10 +322,24 @@ function AppShellView({ children, health, activeQuartile }: AppShellProps) {
               </span>
             )}
 
+            {authStatus?.authRequired && authStatus.authenticated && onLockSession && (
+              <button
+                type="button"
+                onClick={onLockSession}
+                aria-label="Lock Session"
+                className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Lock Session</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={toggleTheme}
-              aria-label={theme === 'dark' ? 'Switch to light paper theme' : 'Switch to dark slate theme'}
+              aria-label={
+                theme === 'dark' ? 'Switch to light paper theme' : 'Switch to dark slate theme'
+              }
               className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs cursor-pointer"
             >
               {theme === 'dark' ? (
@@ -272,8 +381,19 @@ function AppShellView({ children, health, activeQuartile }: AppShellProps) {
                 </p>
                 {health.remediationHint && (
                   <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono-code" style={{ backgroundColor: 'var(--bg-canvas)', border: '1px solid var(--border-strong)', color: 'var(--ink-primary)' }}>
-                      <Terminal className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-amber)' }} aria-hidden="true" />
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono-code"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        border: '1px solid var(--border-strong)',
+                        color: 'var(--ink-primary)',
+                      }}
+                    >
+                      <Terminal
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: 'var(--accent-amber)' }}
+                        aria-hidden="true"
+                      />
                       <code>{health.remediationHint}</code>
                     </span>
                     <button
@@ -292,7 +412,18 @@ function AppShellView({ children, health, activeQuartile }: AppShellProps) {
         </div>
       )}
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
+        {authStatus?.authRequired && !authStatus.authenticated ? (
+          <div
+            className="desk-pane p-8 text-center text-xs"
+            style={{ color: 'var(--ink-muted)' }}
+          >
+            Study Desk is locked. Enter your local access PIN or token to continue.
+          </div>
+        ) : (
+          children
+        )}
+      </main>
     </div>
   );
 }

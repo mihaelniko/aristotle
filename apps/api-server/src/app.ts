@@ -11,6 +11,10 @@ import {
 import { createDomainStore, type DomainStore } from '@aristotle/domain-store';
 import type { IcsFetcher } from '@aristotle/tue-connectors';
 import { mapErrorToHttp } from './http-utils.js';
+import {
+  isLoopbackHost,
+  registerLocalAccessAuth,
+} from './plugins/local-access-auth.js';
 import { registerAcademicRoutes } from './routes/academic.js';
 import { registerAnalyticsRoutes } from './routes/analytics.js';
 import { registerArchiveRoutes } from './routes/archive.js';
@@ -45,6 +49,9 @@ export interface ApiServerConfig {
   runtimeAdapter?: AgentRuntimeAdapter;
   bindHost?: string;
   port?: number;
+  accessToken?: string;
+  accessPinHash?: string;
+  allowedOrigins?: string[];
   enableTestHooks?: boolean;
   logger?: boolean;
   icsFetcher?: IcsFetcher;
@@ -55,16 +62,28 @@ export interface ApiServerConfig {
   };
 }
 
-function isLoopbackOrigin(origin: string | undefined): boolean {
+function isAllowedCorsOrigin(
+  origin: string | undefined,
+  bindHost: string,
+  allowedOrigins: ReadonlySet<string>
+): boolean {
   if (!origin) return true;
+  if (allowedOrigins.has(origin)) return true;
   try {
     const parsed = new URL(origin);
-    return (
-      parsed.hostname === '127.0.0.1' ||
-      parsed.hostname === 'localhost' ||
-      parsed.hostname === '::1' ||
-      parsed.hostname === '[::1]'
-    );
+    if (isLoopbackHost(parsed.hostname)) {
+      return true;
+    }
+    const cleanBindHost = bindHost.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !isLoopbackHost(cleanBindHost) &&
+      cleanBindHost !== '0.0.0.0' &&
+      cleanBindHost !== '::' &&
+      parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '') === cleanBindHost
+    ) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -78,6 +97,28 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
   const bindHost = config.bindHost ?? '127.0.0.1';
   const port = config.port ?? 4317;
   const enableTestHooks = config.enableTestHooks ?? process.env.ARISTOTLE_TEST_MODE === '1';
+
+  const accessToken = config.accessToken ?? process.env.ARISTOTLE_ACCESS_TOKEN;
+  const accessPinHash = config.accessPinHash ?? process.env.ARISTOTLE_ACCESS_PIN_HASH;
+  const rawAllowedOrigins =
+    config.allowedOrigins ??
+    (process.env.ARISTOTLE_ALLOWED_ORIGINS
+      ? process.env.ARISTOTLE_ALLOWED_ORIGINS.split(',')
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : []);
+  const allowedOriginSet = new Set(rawAllowedOrigins);
+
+  const app = Fastify({
+    logger: config.logger ?? false,
+  });
+
+  // Register and validate optional LAN/Tailscale access guard first (enforces ERR_UNSAFE_BIND_NO_AUTH before opening DB/subprocesses)
+  await registerLocalAccessAuth(app, {
+    bindHost,
+    accessToken,
+    accessPinHash,
+  });
 
   const runtimeAdapter: AgentRuntimeAdapter =
     config.runtimeAdapter ??
@@ -96,19 +137,18 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
     cacheDir: path.join(resolvedDataRoot, 'cache', 'pdf-pages'),
   });
 
-  const app = Fastify({
-    logger: config.logger ?? false,
-  });
-
   const getApiBaseUrl = (): string => {
     const addresses = app.addresses();
     for (const addr of addresses) {
       if (typeof addr === 'string') continue;
-      const rawHost = addr.address === '0.0.0.0' || addr.address === '::' ? '127.0.0.1' : addr.address;
+      const rawHost =
+        addr.address === '0.0.0.0' || addr.address === '::' || !isLoopbackHost(addr.address)
+          ? '127.0.0.1'
+          : addr.address;
       const host = rawHost.includes(':') ? `[${rawHost}]` : rawHost;
       return `http://${host}:${addr.port}`;
     }
-    return `http://${bindHost}:${port}`;
+    return `http://127.0.0.1:${port}`;
   };
 
   const orchestrator = new SessionOrchestrator({
@@ -149,7 +189,7 @@ export async function buildApiServer(config: ApiServerConfig): Promise<FastifyIn
 
   await app.register(cors, {
     origin: (origin, cb) => {
-      if (isLoopbackOrigin(origin)) {
+      if (isAllowedCorsOrigin(origin, bindHost, allowedOriginSet)) {
         cb(null, true);
         return;
       }

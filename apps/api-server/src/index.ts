@@ -1,5 +1,16 @@
 export { buildApiServer, type ApiServerConfig } from './app.js';
 export {
+  SESSION_COOKIE_NAME,
+  hashAccessPin,
+  isLoopbackHost,
+  isValidScryptPinHash,
+  registerLocalAccessAuth,
+  verifyAccessPin,
+  type LocalAccessAuthMode,
+  type LocalAccessAuthOptions,
+  type LocalAccessAuthStatus,
+} from './plugins/local-access-auth.js';
+export {
   SessionOrchestrator,
   isValidStageTransition,
   extractSlideCitations,

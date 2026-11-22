@@ -1531,6 +1531,36 @@ export interface ArchiveSearchParams {
   limit?: number;
 }
 
+// ── Optional LAN / Tailscale Tablet Access Guard ──────────────────────────────
+
+export type LocalAccessAuthMode = 'none' | 'pin' | 'token' | 'pin_or_token';
+
+export interface LocalAccessAuthStatus {
+  authRequired: boolean;
+  authenticated: boolean;
+  bindHost: string;
+  authMode: LocalAccessAuthMode;
+}
+
+export interface UnlockAccessRequest {
+  pin?: string;
+  token?: string;
+}
+
+export interface UnlockAccessResponse {
+  authenticated: boolean;
+  expiresAt: string;
+}
+
+export interface LogoutAccessResponse {
+  authenticated: boolean;
+}
+
+export interface CreateWsTicketResponse {
+  ticket: string;
+  expiresAt: string;
+}
+
 // ── HTTP Client Helpers ───────────────────────────────────────────────────────
 
 export class ApiError extends Error {
@@ -1567,6 +1597,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
   const response = await fetch(url, {
     ...init,
+    credentials: init?.credentials ?? 'include',
     headers,
   });
 
@@ -1586,6 +1617,13 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       // Non-JSON error body
     }
+    if (
+      response.status === 401 &&
+      code === 'ERR_AUTH_REQUIRED' &&
+      typeof window !== 'undefined'
+    ) {
+      window.dispatchEvent(new CustomEvent('aristotle:auth-required'));
+    }
     throw new ApiError(response.status, code, message, details);
   }
 
@@ -1597,6 +1635,22 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
+  // Local / Tablet Access Auth
+  getAuthStatus: () => requestJson<LocalAccessAuthStatus>('/api/v1/auth/status'),
+  unlockAccess: (input: UnlockAccessRequest) =>
+    requestJson<UnlockAccessResponse>('/api/v1/auth/unlock', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  logoutAccess: () =>
+    requestJson<LogoutAccessResponse>('/api/v1/auth/logout', {
+      method: 'POST',
+    }),
+  createWsTicket: () =>
+    requestJson<CreateWsTicketResponse>('/api/v1/auth/ws-ticket', {
+      method: 'POST',
+    }),
+
   // Health & Backups
   getHealth: () => requestJson<HealthResponse>('/api/v1/health'),
   runBackup: () => requestJson<BackupRunResponse>('/api/v1/backups/run', { method: 'POST' }),
