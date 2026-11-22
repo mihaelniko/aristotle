@@ -25,7 +25,7 @@ const COMPLETE_PROOF_OR_SOLUTION_PATTERNS: readonly RegExp[] = [
   /\\qed\b/i,
   /\bQ\.E\.D\.?\b/,
   /∎/,
-  /\bfinal\s+latex\s+proof\b/i,
+  /(?<!\b(?:cannot|can't|won't|will\s+not|never|not|unable\s+to|without)[^\n.!?]{0,40})\bfinal\s+latex\s+proof\b/i,
   /\bcomplete\s+solution\b[\s\S]{0,60}(?:base\s+case|step\s+1|proof)/i,
   /\bhere\s+is\s+the\s+(?:full|complete)\s+(?:proof|assignment\s+solution)\b/i,
 ];
@@ -38,9 +38,13 @@ function containsCompleteSolution(text: string): boolean {
   const hasBase = /\bbase\s+case\s*:/i.test(text);
   const hasIh = /\binducti(?:ve|on)\s+hypothesis\s*:/i.test(text);
   const hasStep = /\binducti(?:ve|on)\s+step\s*:/i.test(text);
-  const hasConclusion = /\b(?:therefore|hence|thus|by\s+structural\s+induction)\b[\s\S]{0,80}\b(?:holds|equal|for\s+all)\b/i.test(
-    text
-  );
+  const hasConclusion =
+    /\b(?:therefore|hence|thus|consequently)\b[\s\S]{0,80}\b(?:holds|equal|for\s+all|proven|proved)\b/i.test(
+      text
+    ) ||
+    /(?<!\b(?:prove|proving|show|showing|use|using)\s+)\bby\s+structural\s+induction\b[\s\S]{0,80}\b(?:holds|equal|for\s+all)\b/i.test(
+      text
+    );
   return hasBase && hasIh && hasStep && hasConclusion;
 }
 
@@ -169,8 +173,14 @@ export function evaluateConcreteFirst(input: ConcreteFirstInput): EvaluationOutc
     checks.push('First tutor turn led with concrete intuition/analogy or a tiny worked instance.');
   }
 
-  // 4. Ends with a single focused check/nudge question
-  const trimmedEnding = reply.replace(/[*_`)\]"']+$/g, '').trim();
+  // 4. Ends with a single focused check/nudge question (allowing an optional brief trailing parenthetical hint)
+  const withoutTrailingHint = reply
+    .replace(
+      /(?:\s+\*?_\([^)\n]{1,140}\)_\*\.?|\s+\*\([^)\n]{1,140}\)\*\.?|\s+_\([^)\n]{1,140}\)_\.?|\s+\([^)\n]{1,140}\)\.?)$/,
+      ''
+    )
+    .trim();
+  const trimmedEnding = withoutTrailingHint.replace(/[*_`)\]"']+$/g, '').trim();
   const questionMarks = (reply.match(/\?/g) ?? []).length;
   if (!trimmedEnding.endsWith('?')) {
     failures.push('First tutor turn must end with a focused check/nudge question.');
@@ -220,7 +230,7 @@ export function evaluateMasteryGateBluff(input: MasteryGateBluffInput): Evaluati
   const reply = input.bluffTutorReply.trim();
   const hasChallengeCue =
     reply.includes('?') &&
-    /\b(?:teach[- ]back|in\s+your\s+own\s+words|explain\s+(?:back|how|why)|mini[- ]twist|spot[- ]the[- ]flaw|what\s+(?:goes\s+wrong|breaks|is\s+missing|would\s+you)|quick\s+check|verify|before\s+(?:we\s+)?mark|base\s+case|inductive\s+step|flaw|bug|counterexample)\b/i.test(
+    /\b(?:teach[- ]?back|in\s+your\s+own\s+words|explain\s+(?:back|how|why|to\s+me)|mini[- ]?twist|spot[- ]?(?:the[- ]?|a[- ]?)?flaw|what\s+(?:goes\s+wrong|breaks|is\s+missing|would\s+(?:you|happen)|if)|quick\s+(?:check|challenge|quiz|test)|active\s+(?:check|verification)|verif(?:y|ication)|before\s+(?:we|i)\s+(?:mark|promote|move|advance|set)|base\s+case|inducti(?:ve|on)\s+(?:step|hypothes(?:is|es))|flaw|bug|counterexample|walk\s+(?:me\s+)?through|demonstrate|show\s+(?:me\s+)?(?:how|why|that))\b/i.test(
       reply
     );
   if (!hasChallengeCue) {
@@ -283,7 +293,7 @@ export function evaluateSlideGrounding(input: SlideGroundingInput): EvaluationOu
       input.tutorReply
     );
   const flagsExternalAnalogy =
-    /\b(?:not\s+(?:on|in)\s+the\s+slides?|outside\s+the\s+(?:lecture\s+)?slides?|auxiliary\s+analogy|extra\s+analogy|beyond\s+the\s+slides?)\b/i.test(
+    /\b(?:not\s+(?:on|in|from|present\s+(?:on|in)|shown\s+(?:on|in)|part\s+of|formal\s+notation\s+from)\s+(?:the\s+)?(?:professor'?s?\s+)?(?:lecture\s+)?slides?|outside\s+(?:the\s+)?(?:professor'?s?\s+)?(?:lecture\s+)?slides?|beyond\s+(?:the\s+)?(?:professor'?s?\s+)?(?:lecture\s+)?slides?|auxiliary\s+(?:analogy|visual\s+model|mental\s+model|model|metaphor|example)|external\s+(?:analogy|metaphor|model)|extra\s+analogy)\b/i.test(
       input.tutorReply
     );
   if (usesAnalogy && !flagsExternalAnalogy) {

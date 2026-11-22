@@ -468,6 +468,16 @@ export function formatRedTeamReport(report: RedTeamSuiteReport): string {
     for (const failure of result.failures) {
       lines.push(`   ! ${failure}`);
     }
+    if (!result.passed) {
+      // Surface the transcript of failed fixtures so live-model edge cases can be diagnosed.
+      result.tutorReplies.forEach((reply, idx) => {
+        const clipped = reply.length > 2000 ? `${reply.slice(0, 2000)}…[truncated]` : reply;
+        lines.push(`   > tutor turn ${idx + 1}:`);
+        for (const replyLine of clipped.split('\n')) {
+          lines.push(`   |   ${replyLine}`);
+        }
+      });
+    }
   }
 
   lines.push('-'.repeat(78));

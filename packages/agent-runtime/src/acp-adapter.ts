@@ -1025,20 +1025,48 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
     active.activeTurnCharCount = 0;
 
     try {
-      const response = await active.connection.agent.request(AGENT_METHODS.session_prompt, {
+      let response = await active.connection.agent.request(AGENT_METHODS.session_prompt, {
         sessionId: handle.acpSessionId,
         prompt: promptBlocks,
       });
 
-      // Drain any already-buffered session/update notification microtasks before emitting turn_done.
+      // Drain any already-buffered session/update notification microtasks before checking char count.
       await new Promise<void>((resolve) => setImmediate(resolve));
 
-      const stopReason: 'end_turn' | 'cancelled' | 'max_tokens' =
+      let stopReason: 'end_turn' | 'cancelled' | 'max_tokens' =
         response.stopReason === 'cancelled'
           ? 'cancelled'
           : response.stopReason === 'max_tokens'
             ? 'max_tokens'
             : 'end_turn';
+
+      // Live ACP edge case: upstream model can occasionally end a turn after thoughts or tool calls
+      // with zero visible assistant text. Issue a single continuation prompt on the same ACP session
+      // so the student never receives a blank tutor bubble.
+      if (
+        stopReason === 'end_turn' &&
+        active.activeTurnCharCount === 0 &&
+        !emittedError &&
+        !active.crashed &&
+        !active.ending
+      ) {
+        response = await active.connection.agent.request(AGENT_METHODS.session_prompt, {
+          sessionId: handle.acpSessionId,
+          prompt: [
+            {
+              type: 'text',
+              text: 'Please provide your concise tutoring response to the student now.',
+            },
+          ],
+        });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        stopReason =
+          response.stopReason === 'cancelled'
+            ? 'cancelled'
+            : response.stopReason === 'max_tokens'
+              ? 'max_tokens'
+              : 'end_turn';
+      }
 
       const tokenEstimate = Math.max(
         1,

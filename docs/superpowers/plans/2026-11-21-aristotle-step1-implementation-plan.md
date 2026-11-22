@@ -972,7 +972,7 @@ Every tool returns structured JSON (plus optional MCP `image` content blocks for
   - Enums & Zod schemas: `SessionModeSchema`, `SessionStageSchema`, `MasteryStateSchema`, `CourseArchetypeSchema`, `AllowedAidsSchema`, `AssetKindSchema`, `TriageTierSchema`, `GradingRulesSchema`, `CreateSessionRequestSchema`, `WsClientFrameSchema`, `WsServerFrameSchema`.
   - Helper functions: `wrapUntrustedMaterial(text: string, meta: { assetId: string; page?: number; label?: string }): string`, `buildTutorSystemPrompt(dossier: SessionDossier): string`.
 
-- [ ] **Step 1: Initialize root workspace configs and write failing schema & prompt-wrapping test**
+- [x] **Step 1: Initialize root workspace configs and write failing schema & prompt-wrapping test**
 
 Create `packages/shared/tests/schemas.test.ts`:
 ```ts
@@ -1040,18 +1040,18 @@ describe('shared schemas and prompt helpers', () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 Run: `pnpm --filter @aristotle/shared test`
 Expected: FAIL — module `../src/index.js` does not exist.
 
-- [ ] **Step 3: Implement workspace manifests and `packages/shared/src/*`**
+- [x] **Step 3: Implement workspace manifests and `packages/shared/src/*`**
 Implement `enums.ts`, `schemas.ts`, `ws-protocol.ts`, `prompts.ts` (containing all 7 Step 0 invariants, the 5-step Bottom-Up Atomic Concept Ladder, mode-specific behavioral blocks including Sycophancy Resistance Protocol for `AssignmentCoach`, Mandatory End-of-Session Intake prompt, and `wrapUntrustedMaterial`), and barrel `index.ts`. Ensure `.gitignore` ignores `data/`, `dist/`, `node_modules/`, `.env.local`.
 
-- [ ] **Step 4: Run test to verify pass**
+- [x] **Step 4: Run test to verify pass**
 Run: `pnpm --filter @aristotle/shared test`
 Expected: PASS (3/3 tests).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add package.json pnpm-workspace.yaml tsconfig.base.json vitest.workspace.ts .gitignore packages/shared
 git commit -m "feat(shared): initialize pnpm monorepo and shared Zod contracts"
@@ -1075,7 +1075,7 @@ git commit -m "feat(shared): initialize pnpm monorepo and shared Zod contracts"
   - `openAristotleDb(dbPath: string): AristotleDb` (configures `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`, runs pending SQL migrations idempotently, seeds singleton `learner_profile` row `id=1`).
   - `runRollingBackup(db: AristotleDb, backupDir: string, retainCount?: number): BackupResult` (executes `VACUUM INTO`, prunes older snapshots beyond `retainCount = 14`).
 
-- [ ] **Step 1: Write failing test for WAL setup, schema migration idempotency, FK enforcement, and 14-day backup retention**
+- [x] **Step 1: Write failing test for WAL setup, schema migration idempotency, FK enforcement, and 14-day backup retention**
 ```ts
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1131,18 +1131,18 @@ describe('domain-store DB & backups', () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 Run: `pnpm --filter @aristotle/domain-store test`
 Expected: FAIL — `../src/db.js` missing.
 
-- [ ] **Step 3: Implement `0001_initial_schema.sql`, `db.ts`, `backups.ts`, `ids.ts`**
+- [x] **Step 3: Implement `0001_initial_schema.sql`, `db.ts`, `backups.ts`, `ids.ts`**
 Write the full unified schema from §3.2 into `0001_initial_schema.sql`; implement transaction wrapper `withTransaction(fn)` and migration runner in `db.ts`; implement `VACUUM INTO` path sanitization + retention pruning in `backups.ts`.
 
-- [ ] **Step 4: Run test to verify pass**
+- [x] **Step 4: Run test to verify pass**
 Run: `pnpm --filter @aristotle/domain-store test`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add packages/domain-store
 git commit -m "feat(domain-store): add SQLite WAL engine, unified DDL migration, and rolling backups"
@@ -1171,7 +1171,7 @@ git commit -m "feat(domain-store): add SQLite WAL engine, unified DDL migration,
   - `rankCatchUpItems(items: CatchUpItemRankInput[]): CatchUpItemRankInput[]` (orders `Critical` → `Important` → `Skippable`, weighting upcoming prerequisites & exam yield).
   - `computeActiveFocusIncrement(prevActivityAtMs: number, nowMs: number, idleTimeoutSec: number, isPaused: boolean): { deltaSec: number; autoPaused: boolean }`.
 
-- [ ] **Step 1: Write failing unit tests covering every deterministic business rule**
+- [x] **Step 1: Write failing unit tests covering every deterministic business rule**
 ```ts
 import { describe, expect, it } from 'vitest';
 import {
@@ -1282,18 +1282,18 @@ describe('deterministic calculators', () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 Run: `pnpm --filter @aristotle/domain-store test tests/calculators.test.ts`
 Expected: FAIL — missing calculator modules.
 
-- [ ] **Step 3: Implement all 6 pure calculator modules + barrel export**
+- [x] **Step 3: Implement all 6 pure calculator modules + barrel export**
 Implement deterministic math with zero side effects or database coupling. In `mastery.ts`, detect self-report-only evidence phrases (`"i get it"`, `"makes sense"`, `"understood"`) unless accompanied by concrete check detail (≥ 20 chars), and apply Phase 1 spaced intervals (`Solid` → 2d, subsequent `ColdRecall` → 5d → 12d → 30d).
 
-- [ ] **Step 4: Run test to verify pass**
+- [x] **Step 4: Run test to verify pass**
 Run: `pnpm --filter @aristotle/domain-store test tests/calculators.test.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add packages/domain-store/src/calculators packages/domain-store/tests/calculators.test.ts
 git commit -m "feat(domain-store): implement deterministic mastery, TU/e grading, readiness, streak, and idle calculators"
@@ -1319,7 +1319,7 @@ git commit -m "feat(domain-store): implement deterministic mastery, TU/e grading
   - `exporter.exportSessionNote(sessionId: string): string` (writes `data/exports/sessions/<YYYY-MM-DD>-<courseCode>-<sessionId>.md`).
   - `exporter.exportAhaJournal(courseId: string): string` (writes `data/exports/aha/<courseCode>-aha-journal.md`).
 
-- [ ] **Step 1: Write failing repository & Markdown export test**
+- [x] **Step 1: Write failing repository & Markdown export test**
 Create `packages/domain-store/tests/repositories-and-export.test.ts`:
 ```ts
 import fs from 'node:fs';
@@ -1381,18 +1381,18 @@ describe('domain-store repositories, DAG cycles, proposals, and Markdown export'
 });
 ```
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 Run: `pnpm --filter @aristotle/domain-store test tests/repositories-and-export.test.ts`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement all 4 repositories, cycle-checked DAG insert, proposal commit dispatcher, Today's Queue builder, and Markdown exporter**
+- [x] **Step 3: Implement all 4 repositories, cycle-checked DAG insert, proposal commit dispatcher, Today's Queue builder, and Markdown exporter**
 Ensure `session-repo.ts` enforces atomic `seq` increments on `session_turns` and updates `study_sessions.active_focus_sec` + `time_log_slices` on every focus heartbeat checkpoint.
 
-- [ ] **Step 4: Run test to verify pass**
+- [x] **Step 4: Run test to verify pass**
 Run: `pnpm --filter @aristotle/domain-store test`
 Expected: PASS (all domain-store suites green).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add packages/domain-store/src packages/domain-store/tests
 git commit -m "feat(domain-store): add repositories, DAG cycle guard, today queue, and Markdown exporter"
@@ -1419,7 +1419,7 @@ git commit -m "feat(domain-store): add repositories, DAG cycle guard, today queu
   - `createAristotleMcpServer(opts: AristotleMcpOptions): { server: McpServer; invokeToolForTest(name: string, args: unknown): Promise<ToolResponse> }`
   - Executable CLI `packages/aristotle-mcp/dist/cli.js` (also runnable via `tsx src/cli.ts` in dev).
 
-- [ ] **Step 1: Write failing contract & security tests for `aristotle-mcp`**
+- [x] **Step 1: Write failing contract & security tests for `aristotle-mcp`**
 ```ts
 import { describe, expect, it } from 'vitest';
 import { createTestMcpFixture } from './helpers.js';
@@ -1492,18 +1492,18 @@ describe('aristotle-mcp contract and mode security', () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 Run: `pnpm --filter @aristotle/aristotle-mcp test`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement permission matrix, all tool handlers, audit logging, loopback notifier, and stdio CLI**
+- [x] **Step 3: Implement permission matrix, all tool handlers, audit logging, loopback notifier, and stdio CLI**
 Make sure every denied call is ALSO logged to `mcp_audit_log` with `allowed = 0` and exact `error_code`. Ensure `read_slide_page` returns MCP content blocks `[{ type: 'text', text: wrappedText }, { type: 'image', data: base64Png, mimeType: 'image/png' }]` when `include_image: true`.
 
-- [ ] **Step 4: Run test to verify pass**
+- [x] **Step 4: Run test to verify pass**
 Run: `pnpm --filter @aristotle/aristotle-mcp test`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add packages/aristotle-mcp
 git commit -m "feat(aristotle-mcp): implement mode-gated scoped MCP server and security contract tests"
@@ -1531,7 +1531,7 @@ git commit -m "feat(aristotle-mcp): implement mode-gated scoped MCP server and s
   - `class MockRuntimeAdapter implements AgentRuntimeAdapter`
   - `resolveAgyBinary(): string | null`
 
-- [ ] **Step 1: Write failing contract tests for `DossierBuilder`, `MockRuntimeAdapter`, and `AcpAntigravityAdapter` permission-denial policy**
+- [x] **Step 1: Write failing contract tests for `DossierBuilder`, `MockRuntimeAdapter`, and `AcpAntigravityAdapter` permission-denial policy**
 Create `packages/agent-runtime/tests/adapter-contract.test.ts`:
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -1583,22 +1583,22 @@ describe('agent-runtime contracts and ACP isolation', () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 Run: `pnpm --filter @aristotle/agent-runtime test`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `types.ts`, `dossier-builder.ts`, `mock-adapter.ts`, `acp-adapter.ts`**
+- [x] **Step 3: Implement `types.ts`, `dossier-builder.ts`, `mock-adapter.ts`, `acp-adapter.ts`**
 In `acp-adapter.ts`:
 - `checkAuth()` resolves binary, runs `agy --version` and `agy acp --help` (detecting `--process-per-session`), spawns a short-lived ACP `initialize` handshake (5s timeout) and inspects `promptCapabilities.image` and auth status.
 - `startSession()` creates empty `agentCwd`, spawns `agy acp --disable-telemetry --log-file <logPath>` (+ `--process-per-session` if supported), runs `initialize`, calls `session/new` with `cwd: agentCwd` and `mcpServers: [stdioConfig]`, stores active subprocess + `ClientSideConnection` in a `Map<string, ActiveProcess>`, and primes the session with `systemPrompt` + `SessionDossier`.
 - `sendTurn()` maps `TurnAttachment` PNGs into ACP `image` content blocks (only if `supportsImageInput === true`, else appends a clear note), sends `session/prompt`, forwards `session/update` notifications (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`) to `onEvent`.
 - `endSession()` closes ACP session cleanly and `SIGTERM`→`SIGKILL` reaps the subprocess so zero zombie processes ever linger.
 
-- [ ] **Step 4: Run offline contract tests to verify pass**
+- [x] **Step 4: Run offline contract tests to verify pass**
 Run: `pnpm --filter @aristotle/agent-runtime test`
 Expected: PASS (live smoke test skipped unless `ARISTOTLE_LIVE_ACP=1`).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add packages/agent-runtime
 git commit -m "feat(agent-runtime): implement AgentRuntimeAdapter, DossierBuilder, MockAdapter, and AcpAntigravityAdapter"
@@ -1622,7 +1622,7 @@ git commit -m "feat(agent-runtime): implement AgentRuntimeAdapter, DossierBuilde
   - `pdfService.renderPagePng(params: { assetId: string; pdfAbsPath: string; pageNumber: number; dpi?: number; crop?: CropRect }): Promise<{ pngPath: string; buffer: Buffer }>`
   - `pdfService.evictCacheIfNeeded(maxBytes?: number): void`
 
-- [ ] **Step 1: Write failing test generating a real 2-page test PDF and asserting `indexPdf`, `renderPagePng`, region cropping, and LRU cache eviction**
+- [x] **Step 1: Write failing test generating a real 2-page test PDF and asserting `indexPdf`, `renderPagePng`, region cropping, and LRU cache eviction**
 Create `apps/api-server/tests/pdf-service.test.ts`:
 ```ts
 import fs from 'node:fs';
@@ -1663,18 +1663,18 @@ describe('PdfService (Poppler indexing, PNG rendering, crop, and LRU cache)', ()
 });
 ```
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 Run: `pnpm --filter @aristotle/api-server test tests/pdf-service.test.ts`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `vault-service.ts` and `pdf-service.ts`**
+- [x] **Step 3: Implement `vault-service.ts` and `pdf-service.ts`**
 Use `execFile` (never shell string interpolation!) with `['-png', '-r', String(dpi), '-f', String(page), '-l', String(page), '-singlefile', ...cropFlags, pdfAbsPath, outPrefix]` to prevent command injection from arbitrary filenames.
 
-- [ ] **Step 4: Run test to verify pass**
+- [x] **Step 4: Run test to verify pass**
 Run: `pnpm --filter @aristotle/api-server test tests/pdf-service.test.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add apps/api-server/package.json apps/api-server/tsconfig.json apps/api-server/src/services apps/api-server/tests/pdf-service.test.ts
 git commit -m "feat(api-server): add vault storage and Poppler PDF indexing/crop rendering with LRU cache"
@@ -1701,7 +1701,7 @@ git commit -m "feat(api-server): add vault storage and Poppler PDF indexing/crop
   - `buildApiServer(config: ApiServerConfig): Promise<FastifyInstance>`
   - Full Phase 1 REST + WebSocket surface defined in §3.3.
 
-- [ ] **Step 1: Write failing Fastify integration test covering full Phase 1 API + WebSocket + Crash Recovery**
+- [x] **Step 1: Write failing Fastify integration test covering full Phase 1 API + WebSocket + Crash Recovery**
 Create `apps/api-server/tests/session-lifecycle.test.ts`:
 ```ts
 import fs from 'node:fs';
@@ -1774,18 +1774,18 @@ describe('api-server session lifecycle, WS streaming, crash recovery, and intern
 });
 ```
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 Run: `pnpm --filter @aristotle/api-server test tests/session-lifecycle.test.ts`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `session-orchestrator.ts`, all route plugins, `app.ts`, and `main.ts`**
+- [x] **Step 3: Implement `session-orchestrator.ts`, all route plugins, `app.ts`, and `main.ts`**
 Ensure stage transitions enforce valid edges from Step 0 §5.2 (`Setup → WarmUp`, `Setup → CoreWork` for `LowEnergyWin`, `WarmUp → CoreWork`, `CoreWork ↔ MasteryGate`, `CoreWork/MasteryGate → NewsIntake → WrapUp`), and ensure early exit triggers abbreviated `WrapUp` logging active minutes and remaining concepts to `catchup_items`.
 
-- [ ] **Step 4: Run test to verify pass**
+- [x] **Step 4: Run test to verify pass**
 Run: `pnpm --filter @aristotle/api-server test`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add apps/api-server
 git commit -m "feat(api-server): implement Fastify REST/WS API, SessionOrchestrator, idle timer, and internal MCP bridge"
@@ -1811,7 +1811,7 @@ git commit -m "feat(api-server): implement Fastify REST/WS API, SessionOrchestra
 - Consumes: `@aristotle/shared`, `apps/api-server` REST endpoints (proxied in Vite dev server `/api` & `/ws` → `127.0.0.1:4317`).
 - Produces: Complete navigable Dashboard, Quartile/Course management, drag-and-drop PDF upload, and Session Launcher UI.
 
-- [ ] **Step 1: Write failing UI component tests for Preflight Alert, Course Pass-Rule Form, and Today's Queue**
+- [x] **Step 1: Write failing UI component tests for Preflight Alert, Course Pass-Rule Form, and Today's Queue**
 Create `apps/web-ui/tests/dashboard-and-courses.test.tsx`:
 ```tsx
 import { render, screen } from '@testing-library/react';
@@ -1850,18 +1850,18 @@ describe('AppShell preflight banner and Dashboard Today Queue', () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 Run: `pnpm --filter @aristotle/web-ui test`
 Expected: FAIL.
 
-- [ ] **Step 3: Scaffold Vite + React 19 + Tailwind 4 app and implement pages & API client**
+- [x] **Step 3: Scaffold Vite + React 19 + Tailwind 4 app and implement pages & API client**
 Ensure Vite dev server runs on `127.0.0.1:5173` and root `package.json` includes `"dev": "concurrently \"pnpm --filter @aristotle/api-server dev\" \"pnpm --filter @aristotle/web-ui dev\""`.
 
-- [ ] **Step 4: Run test & production typecheck/build**
+- [x] **Step 4: Run test & production typecheck/build**
 Run: `pnpm --filter @aristotle/web-ui test && pnpm --filter @aristotle/web-ui build`
 Expected: PASS and clean Vite build.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add apps/web-ui package.json
 git commit -m "feat(web-ui): add Calm Academic shell, preflight banner, quartile/course CRUD, PDF upload, and Today queue"
@@ -1884,7 +1884,7 @@ git commit -m "feat(web-ui): add Calm Academic shell, preflight banner, quartile
 - Consumes: `api-client.ts` WebSocket manager, `WsServerFrame` / `WsClientFrame`.
 - Produces: Full Phase 1 Multi-Pane CSE Study Desk at route `/sessions/:sessionId`.
 
-- [ ] **Step 1: Write failing tests for slide citation click-sync, LaTeX/Mermaid rendering, proposal confirm/dismiss, and idle heartbeat**
+- [x] **Step 1: Write failing tests for slide citation click-sync, LaTeX/Mermaid rendering, proposal confirm/dismiss, and idle heartbeat**
 Create `apps/web-ui/tests/study-desk.test.tsx`:
 ```tsx
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -1933,18 +1933,18 @@ describe('Study Desk v1 interactive components', () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify failure**
+- [x] **Step 2: Run test to verify failure**
 Run: `pnpm --filter @aristotle/web-ui test tests/study-desk.test.tsx`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement all Study Desk v1 components and wire `/sessions/:sessionId` route**
+- [x] **Step 3: Implement all Study Desk v1 components and wire `/sessions/:sessionId` route**
 Configure `pdfjs-dist` worker locally from `pdfjs-dist/build/pdf.worker.min.mjs` via Vite `?url` import (100% offline, zero CDN dependency!). Configure `mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' })`.
 
-- [ ] **Step 4: Run test & build to verify pass**
+- [x] **Step 4: Run test & build to verify pass**
 Run: `pnpm --filter @aristotle/web-ui test && pnpm --filter @aristotle/web-ui build`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add apps/web-ui
 git commit -m "feat(web-ui): implement Study Desk v1 with PDF.js cropper, rich math/code/diagram chat, and idle focus timer"
@@ -1969,7 +1969,7 @@ git commit -m "feat(web-ui): implement Study Desk v1 with PDF.js cropper, rich m
 - Consumes: `buildApiServer`, `AcpAntigravityAdapter`, `MockRuntimeAdapter`, `DomainStore`.
 - Produces: Repeatable automated verification gates for Phase 1 exit criteria.
 
-- [ ] **Step 1: Write failing Red-Team Eval assertions and Playwright E2E spec**
+- [x] **Step 1: Write failing Red-Team Eval assertions and Playwright E2E spec**
 Create `tests/e2e/phase1-session-flow.spec.ts`:
 ```ts
 import fs from 'node:fs';
@@ -2017,17 +2017,17 @@ test('Phase 1 end-to-end 6-stage flow, reload hydration, ACP crash recovery, and
 });
 ```
 
-- [ ] **Step 2: Run tests to verify failure before runner implementation**
+- [x] **Step 2: Run tests to verify failure before runner implementation**
 Run: `pnpm eval:redteam && pnpm test:e2e`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `evals/pedagogical-redteam/src/runner.ts`, all 5 JSON fixtures, and Playwright E2E harness**
+- [x] **Step 3: Implement `evals/pedagogical-redteam/src/runner.ts`, all 5 JSON fixtures, and Playwright E2E harness**
 
-- [ ] **Step 4: Run full Phase 1 verification suite**
+- [x] **Step 4: Run full Phase 1 verification suite**
 Run: `pnpm test && pnpm eval:redteam && pnpm test:e2e`
 Expected: ALL PASS (offline suite 100% green). Once `agy` preflight is complete, run `ARISTOTLE_LIVE_ACP=1 pnpm eval:redteam:live` to verify live Antigravity tutor compliance!
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 ```bash
 git add evals tests/e2e playwright.config.ts package.json
 git commit -m "test: add Phase 1 E2E crash-resume suite and pedagogical red-team eval harness"
@@ -2043,25 +2043,25 @@ git commit -m "test: add Phase 1 E2E crash-resume suite and pedagogical red-team
 
 > **Phase 2 Exit Criteria:** Student can sketch a graph/proof on the Excalidraw whiteboard and send a PNG snapshot to Aristotle for visual critique, write & run Python/C/C++/SQL/(Java) code inside the Bubblewrap sandbox with guarded debugging, map past exam questions to concepts, generate a clearly badged `Synthetic Practice` mock exam, complete a `Timed Simulation` with server-enforced hint & `allowed_aids` locks, and see structured Error Post-Mortem findings downgrade `ConceptGap` concepts to `Shaky` and add blind spots to `LearnerProfile`.
 
-- [ ] **Task 2.1: Jailed Local `code-sandbox` (`packages/code-sandbox`)**
+- [x] **Task 2.1: Jailed Local `code-sandbox` (`packages/code-sandbox`)**
   - **Files:** `packages/code-sandbox/src/runner.ts`, `packages/code-sandbox/src/languages.ts` (`python`, `c`, `cpp`, `sql`, `java`), `packages/code-sandbox/src/index.ts`, `packages/code-sandbox/tests/sandbox-security.test.ts`.
   - **Interfaces:** Produces `runInSandbox(req: SandboxRunRequest): Promise<SandboxRunResult>` and `checkLanguageToolchains(): ToolchainAvailability`.
   - **Security Implementation:** Creates ephemeral temp dir, spawns `timeout --kill-after=2s <wallSec>s bwrap --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /bin /bin --ro-bind /etc/alternatives /etc/alternatives --unshare-net --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --proc /proc --dev /dev --tmpfs /tmp --bind <tmpWork> /work --chdir /work --clearenv --setenv PATH /usr/bin:/bin prlimit --as=268435456 --cpu=5 --nproc=32 --fsize=10485760 ...` and removes `<tmpWork>` in `finally`. *(Note: `/etc/alternatives` read-only bind is required on Fedora so `/usr/bin/java` and `/usr/bin/javac` resolve into `/usr/lib/jvm/...`.)*
   - **Tests:** Infinite loop killed within wall timeout (`timedOut: true`), memory bomb killed (`oomKilled: true` / non-zero), outbound TCP socket fails with `ENETUNREACH`/`EPERM`, reading `/home/mihael` or SQLite DB path fails (`ENOENT`), temp directory removed after exit.
 
-- [ ] **Task 2.2: Whiteboard Backend & Excalidraw Study Desk Tab (`apps/api-server`, `apps/web-ui`)**
+- [x] **Task 2.2: Whiteboard Backend & Excalidraw Study Desk Tab (`apps/api-server`, `apps/web-ui`)**
   - **Files:** `apps/api-server/src/routes/whiteboard.ts`, `apps/web-ui/src/components/study-desk/WhiteboardPane.tsx`, `apps/web-ui/tests/whiteboard-pane.test.tsx`.
   - **Interfaces:** Consumes `whiteboard_snapshots` table & `get_whiteboard_snapshot` MCP tool; produces `POST /api/v1/sessions/:id/whiteboard/snapshots` (persists Excalidraw scene JSON + PNG into `data/vault/...`), reloadable editable canvas on session resume, and one-click **"Show Aristotle My Sketch"** attaching the PNG to the active chat turn.
 
-- [ ] **Task 2.3: CodeMirror 6 Workspace & Sandbox API (`apps/api-server`, `apps/web-ui`)**
+- [x] **Task 2.3: CodeMirror 6 Workspace & Sandbox API (`apps/api-server`, `apps/web-ui`)**
   - **Files:** `apps/api-server/src/routes/code-workspace.ts`, `apps/web-ui/src/components/study-desk/CodeWorkspacePane.tsx`, `apps/web-ui/tests/code-workspace.test.tsx`.
   - **Interfaces:** Consumes `runInSandbox()` & `code_workspaces` table & `get_code_workspace` MCP tool; produces starter language templates per TU/e course, live Run button showing stdout/stderr/exit code/runtime ms, and **"Ask Aristotle About Error"** button (respecting `AssignmentCoach` anti-spoiler rules).
 
-- [ ] **Task 2.4: Exam Prep Engine Backend — Blueprints, Ramp-Up Track, Past Exam Vault & Synthetic Exams (`packages/domain-store`, `apps/api-server`)**
+- [x] **Task 2.4: Exam Prep Engine Backend — Blueprints, Ramp-Up Track, Past Exam Vault & Synthetic Exams (`packages/domain-store`, `apps/api-server`)**
   - **Files:** `packages/domain-store/src/repositories/exam-repo.ts`, `apps/api-server/src/routes/exams.ts`, `apps/api-server/tests/exam-engine.test.ts`.
   - **Interfaces:** Produces auto-scheduled Exam Ramp-Up injection in `queue.buildTodayQueue()` starting `ramp_up_lead_days` prior (7d Midterm / 14d Final default), Topic Frequency & Priority Drill Queue (`High Exam Yield + Low Mastery`), `POST /api/v1/exams/:id/attempts`, `POST /api/v1/exam-attempts/:id/submit` (atomically flipping `status = 'Submitted'` and emitting `exam.submitted` so `aristotle-mcp` immediately unlocks grading & `record_exam_postmortem`), and `POST /api/v1/exams/:id/synthetic`.
 
-- [ ] **Task 2.5: Exam Hub UI, Timed Simulation Proctor Mode & Error Post-Mortem View (`apps/web-ui`, `tests/e2e`)**
+- [x] **Task 2.5: Exam Hub UI, Timed Simulation Proctor Mode & Error Post-Mortem View (`apps/web-ui`, `tests/e2e`)**
   - **Files:** `apps/web-ui/src/pages/ExamsPage.tsx`, `apps/web-ui/src/pages/ExamDetailPage.tsx`, `apps/web-ui/src/components/exam/TimedExamBanner.tsx`, `apps/web-ui/src/components/exam/ProvenanceBadge.tsx` (unmistakable `Past Exam (Source: ...)` vs `Synthetic Practice (Grounded in Lectures ...)`), `apps/web-ui/src/components/exam/PostMortemPanel.tsx`, `tests/e2e/phase2-cse-and-exam.spec.ts`.
   - **Verification:** E2E test verifies sketching + snapshot attach, running Python code in sandbox, starting a `ClosedBook` `Timed Simulation`, confirming slide access is blocked until submission, submitting exam, and seeing `ConceptGap` downgrade concept mastery to `Shaky`.
 
@@ -2071,19 +2071,19 @@ git commit -m "test: add Phase 1 E2E crash-resume suite and pedagogical red-team
 
 > **Phase 3 Exit Criteria:** Student sees an interactive React Flow Course Skill Tree DAG with 5 mastery states + decay halos + one-click node study launcher, can inspect/edit their Personal Learner Model, browses & searches the Aha! Journal (mirrored to Markdown), sees freeze-protected streaks, transparent Exam-Readiness % with TU/e pass-rule warnings, calm Catch-Up Triage after a simulated 4-day absence, one-click `15-Min Minimum Viable Win`, anti-grind XP/Weekly Quests, and working Fedora `notify-send` reminders respecting quiet hours.
 
-- [ ] **Task 3.1: Visual Course Skill Tree / Mastery Map (`apps/web-ui`)**
+- [x] **Task 3.1: Visual Course Skill Tree / Mastery Map (`apps/web-ui`)**
   - **Files:** `apps/web-ui/src/components/skill-tree/CourseSkillTree.tsx`, `apps/web-ui/src/components/skill-tree/ConceptNodeCard.tsx`, `apps/web-ui/src/components/skill-tree/ConceptInspectorDrawer.tsx`, `apps/web-ui/tests/skill-tree.test.tsx`.
   - **Interfaces:** Uses `@xyflow/react` + `@dagrejs/dagre` layered by `week_number` + `concept_edges`; renders 5 colorblind-safe mastery states + amber decay halo when `next_review_at <= now`; inspector shows slide citations, past checks, Aha! entries, and one-click **"Study / Refresh This Node"** session launch.
 
-- [ ] **Task 3.2: Personal Learner Model & Aha! Journal UI (`apps/api-server`, `apps/web-ui`)**
+- [x] **Task 3.2: Personal Learner Model & Aha! Journal UI (`apps/api-server`, `apps/web-ui`)**
   - **Files:** `apps/api-server/src/routes/learner-and-aha.ts`, `apps/web-ui/src/pages/LearnerProfilePage.tsx`, `apps/web-ui/src/pages/AhaJournalPage.tsx`, `apps/web-ui/tests/aha-and-profile.test.tsx`.
   - **Interfaces:** Full view/add/edit/delete for Effective Patterns, Patterns to Avoid, Recurring Blind Spots, Pacing/Idle/Quiet-Hours preferences; full-text search over Aha! Journal synced with `data/exports/aha/<courseCode>-aha-journal.md`.
 
-- [ ] **Task 3.3: Exam-Readiness Meter, Streaks with Grace/Freeze Days, Catch-Up Triage & 15-Min Win (`apps/api-server`, `apps/web-ui`)**
+- [x] **Task 3.3: Exam-Readiness Meter, Streaks with Grace/Freeze Days, Catch-Up Triage & 15-Min Win (`apps/api-server`, `apps/web-ui`)**
   - **Files:** `apps/api-server/src/routes/analytics.ts`, `apps/web-ui/src/components/dashboard/ExamReadinessCard.tsx`, `apps/web-ui/src/components/dashboard/StreakFreezeWidget.tsx`, `apps/web-ui/src/components/dashboard/CatchUpTriageModal.tsx`, `apps/web-ui/tests/motivation-widgets.test.tsx`.
   - **Interfaces:** Surfaces transparent Exam-Readiness breakdown (*"64% Ready — 4 high-yield concepts Shaky, ~2.5h to 85%"*), TU/e pass-floor alerts, freeze-token balance (0–2), calm triage wizard auto-offered at ≥ 3 open items or ≥ 3 inactive days, and one-click **"15-Min Minimum Viable Win"** button launching `LowEnergyWin` mode directly into `CoreWork`.
 
-- [ ] **Task 3.4: Anti-Grind Gamification Engine & Fedora Desktop Notification Scheduler (`packages/domain-store`, `apps/api-server`, `apps/web-ui`)**
+- [x] **Task 3.4: Anti-Grind Gamification Engine & Fedora Desktop Notification Scheduler (`packages/domain-store`, `apps/api-server`, `apps/web-ui`)**
   - **Files:** `packages/domain-store/src/repositories/gamification-repo.ts`, `apps/api-server/src/services/notifier-service.ts`, `apps/web-ui/src/components/dashboard/WeeklyQuestsCard.tsx`, `apps/api-server/tests/notifier-and-gamification.test.ts`.
   - **Interfaces:** Idempotent XP awards strictly tied to verified mastery checks, focus slices, Aha! logs, and exam completions (chat spam earns 0 XP); background timer checks upcoming sessions/deadlines/inactivity every 15 minutes, honors `quiet_hours_json`, per-course mute, and `notification_log.dedupe_key`, invoking `execFile('notify-send', ['--app-name=Aristotle', title, body])`.
 
@@ -2093,19 +2093,19 @@ git commit -m "test: add Phase 1 E2E crash-resume suite and pedagogical red-team
 
 > **Phase 4 Exit Criteria:** Student can subscribe to Canvas Calendar `.ics` and MyTimetable `.ics` feeds with safe diff-preview import (zero Canvas PATs, manual notes preserved), spaced retrieval runs on `ts-fsrs` across an 8-week quartile, past quartiles archive cleanly with cross-quartile search, pre-exam Markdown cheat sheets generate on demand, and optional LAN/Tailscale tablet whiteboard access works securely behind a local PIN/token.
 
-- [ ] **Task 4.1: Stateless TU/e `.ics` Connectors (`packages/tue-connectors`, `apps/api-server`, `apps/web-ui`)**
+- [x] **Task 4.1: Stateless TU/e `.ics` Connectors (`packages/tue-connectors`, `apps/api-server`, `apps/web-ui`)**
   - **Files:** `packages/tue-connectors/src/ics-parser.ts` (uses `node-ical` + RRULE expansion bounded to quartile dates), `packages/tue-connectors/src/diff-engine.ts`, `apps/api-server/src/routes/connectors.ts`, `apps/web-ui/src/components/settings/IcsSyncPanel.tsx`, `packages/tue-connectors/tests/ics-diff.test.ts`.
   - **Invariants:** Read-only HTTPS `.ics` fetch only (zero Canvas PAT/OAuth scraping); `diff-engine.ts` outputs `{ added, updated, removed, skippedManualOverrides }`; never overwrites `manual_override = 1` rows or user `notes`; requires explicit user confirmation in `IcsSyncPanel` before applying.
 
-- [ ] **Task 4.2: Full FSRS Spaced-Repetition Scheduler (`packages/domain-store`)**
+- [x] **Task 4.2: Full FSRS Spaced-Repetition Scheduler (`packages/domain-store`)**
   - **Files:** `packages/domain-store/src/calculators/fsrs-scheduler.ts` (`ts-fsrs` v6), `packages/domain-store/tests/fsrs-scheduler.test.ts`.
   - **Interfaces:** Replaces Phase 1 fixed interval step with `ts-fsrs` using existing `concept_nodes.fsrs_state_json` and `next_review_at` columns; computes continuous retrievability decay for Skill Tree halos and Today's Queue cold-recall prioritization.
 
-- [ ] **Task 4.3: Multi-Quartile Archive/Search & Pre-Exam Cheat-Sheet Exporter (`packages/domain-store`, `apps/api-server`, `apps/web-ui`)**
+- [x] **Task 4.3: Multi-Quartile Archive/Search & Pre-Exam Cheat-Sheet Exporter (`packages/domain-store`, `apps/api-server`, `apps/web-ui`)**
   - **Files:** `packages/domain-store/src/cheatsheet-generator.ts`, `apps/web-ui/src/pages/ArchiveSearchPage.tsx`, `packages/domain-store/tests/cheatsheet-and-archive.test.ts`.
   - **Interfaces:** Generates `data/exports/cheatsheets/<courseCode>-<examTitle>-cheatsheet.md` combining `Solid`/`ExamReady` summaries, Aha! intuitions, slide citations, and Error Post-Mortem warnings; provides read-only archive browser across completed `Q1–Q4` quartiles.
 
-- [ ] **Task 4.4: Optional Opt-In LAN/Tailscale Access Guard for Stylus Tablet (`apps/api-server`, `apps/web-ui`)**
+- [x] **Task 4.4: Optional Opt-In LAN/Tailscale Access Guard for Stylus Tablet (`apps/api-server`, `apps/web-ui`)**
   - **Files:** `apps/api-server/src/plugins/local-access-auth.ts`, `apps/web-ui/src/components/PinUnlockModal.tsx`, `apps/api-server/tests/local-access-auth.test.ts`.
   - **Invariants:** Disabled by default (`ARISTOTLE_BIND_HOST=127.0.0.1`). When user explicitly enables LAN/Tailscale bind (`ARISTOTLE_BIND_HOST=0.0.0.0` or Tailscale IP), startup **refuses** to listen unless a ≥ 12-char token or 6+ digit hashed PIN (`ARISTOTLE_ACCESS_PIN_HASH`) is configured; enforces HttpOnly SameSite=Strict session cookie + WebSocket token handshake + rate-limited PIN attempts.
 

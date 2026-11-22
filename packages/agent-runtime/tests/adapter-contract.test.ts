@@ -475,6 +475,22 @@ const app = agent({ name: noSystemPromptCap ? 'generic-acp' : 'fake-antigravity'
       await new Promise(() => {});
     }
 
+    if (combinedText.includes('EMPTY_ONCE')) {
+      await client.notify(CLIENT_METHODS.session_update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Thinking quietly' } },
+      });
+      return { stopReason: 'end_turn' };
+    }
+
+    if (combinedText.includes('Please provide your concise tutoring response to the student now.')) {
+      await client.notify(CLIENT_METHODS.session_update, {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Recovered tutor response.' } },
+      });
+      return { stopReason: 'end_turn' };
+    }
+
     // Request permission for a valid aristotle tool (should be allowed)
     const allowRes = await client.request(CLIENT_METHODS.session_request_permission, {
       sessionId: params.sessionId,
@@ -630,6 +646,16 @@ await conn.closed;
       };
       expect(permEntry.allowRes.outcome).toEqual({ outcome: 'selected', optionId: 'allow_1' });
       expect(permEntry.denyRes.outcome).toEqual({ outcome: 'selected', optionId: 'reject_2' });
+
+      // Verify empty end_turn (thoughts-only) triggers single continuation recovery nudge
+      const emptyRecoveryEvents: RuntimeEvent[] = [];
+      await adapter.sendTurn(handle, 'EMPTY_ONCE', [], (ev) => emptyRecoveryEvents.push(ev));
+      expect(emptyRecoveryEvents).toContainEqual(
+        expect.objectContaining({ type: 'text_delta', text: 'Recovered tutor response.' })
+      );
+      expect(emptyRecoveryEvents).toContainEqual(
+        expect.objectContaining({ type: 'turn_done', stopReason: 'end_turn' })
+      );
 
       // Simulate unexpected subprocess crash mid-turn -> emits SUBPROCESS_CRASHED
       const crashEvents: RuntimeEvent[] = [];
