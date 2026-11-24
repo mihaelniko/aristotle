@@ -1,7 +1,16 @@
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import mermaid from 'mermaid';
-import { RichTutorMessage } from '../src/components/study-desk/RichTutorMessage.js';
+import {
+  RichTutorMessage,
+  preprocessTutorMarkdown,
+} from '../src/components/study-desk/RichTutorMessage.js';
+import {
+  PdfSlideViewer,
+  computePdfFitScale,
+} from '../src/components/study-desk/PdfSlideViewer.js';
 import { AcademicProposalCard } from '../src/components/study-desk/AcademicProposalCard.js';
 import { SessionTopBar } from '../src/components/study-desk/SessionTopBar.js';
 import {
@@ -184,5 +193,179 @@ describe('Study Desk v1 interactive components', () => {
       vi.advanceTimersByTime(30_000);
     });
     expect(onHeartbeat).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps rehype-katex HTML classes aligned with imported katex.min.css (overline, sizing, accents, roots)', () => {
+    const md =
+      'Complement $\\overline{L} = \\Sigma^* \\setminus L$, states $q_0, q_1$, accent $\\bar{L}$, underline $\\underline{x}$, root $\\sqrt[3]{x}$.';
+    const { container } = render(<RichTutorMessage markdown={md} />);
+
+    expect(container.querySelector('.katex-error')).toBeNull();
+    expect(container.querySelector('.katex .overline .overline-line')).not.toBeNull();
+    expect(container.querySelector('.katex .sizing')).not.toBeNull();
+    expect(container.querySelector('.katex .underline .underline-line')).not.toBeNull();
+    expect(container.querySelector('.katex .accent')).not.toBeNull();
+    expect(container.querySelector('.katex .root')).not.toBeNull();
+
+    const req = createRequire(import.meta.url);
+    const cssPath = req.resolve('katex/dist/katex.min.css');
+    const css = fs.readFileSync(cssPath, 'utf8');
+    expect(css).toContain('.overline .overline-line');
+    expect(css).toContain('.sizing.');
+    expect(css).toContain('.underline .underline-line');
+    expect(css).toContain('.accent>');
+    expect(css).toContain('.root{');
+  });
+
+  it('normalizes \\(...\\), \\[...\\], and combining overline inside math without touching code', () => {
+    const md = [
+      'Inline \\( \\overline{L} \\) and combining $(L\u0305) = \\Sigma^* \\setminus L$.',
+      '',
+      '\\[ D\' = (Q, \\Sigma, \\delta, q_0, Q \\setminus F) \\]',
+      '',
+      'Inline code `\\(not math\\)` stays literal.',
+      '',
+      '```tex',
+      '\\[not rendered\\]',
+      '```',
+    ].join('\n');
+
+    const processed = preprocessTutorMarkdown(md);
+    expect(processed).toContain('$\\overline{L}$');
+    expect(processed).toContain('$(\\overline{L}) = \\Sigma^* \\setminus L$');
+    expect(processed).toContain("$$\nD' = (Q, \\Sigma, \\delta, q_0, Q \\setminus F)\n$$");
+    expect(processed).toContain('`\\(not math\\)`');
+    expect(processed).toContain('\\[not rendered\\]');
+
+    const { container } = render(<RichTutorMessage markdown={md} />);
+    expect(container.querySelector('.katex-error')).toBeNull();
+    expect(container.querySelectorAll('.katex').length).toBe(3);
+    expect(container.querySelector('.katex-display')).not.toBeNull();
+    expect(screen.getByText('\\(not math\\)')).toBeInTheDocument();
+  });
+
+  it('renders page-range and backtick-wrapped slide citations as non-wrapping jump buttons', () => {
+    const onJump = vi.fn();
+    const md =
+      'See `[p.16]`, proof (`[p.24-25]`), range [Lecture 2, pp. 4–6], and code `≥ 2 b\'s`.';
+
+    render(<RichTutorMessage markdown={md} onJumpToSlide={onJump} />);
+
+    const p16Btn = screen.getByRole('button', { name: /p\.16/i });
+    const p24Btn = screen.getByRole('button', { name: /p\.24-25/i });
+    const lecBtn = screen.getByRole('button', { name: /Lecture 2, pp\. 4–6/i });
+
+    expect(p16Btn.className).toContain('whitespace-nowrap');
+    expect(p24Btn.className).toContain('whitespace-nowrap');
+
+    fireEvent.click(p16Btn);
+    fireEvent.click(p24Btn);
+    fireEvent.click(lecBtn);
+
+    expect(onJump).toHaveBeenNthCalledWith(1, 16);
+    expect(onJump).toHaveBeenNthCalledWith(2, 24);
+    expect(onJump).toHaveBeenNthCalledWith(3, 4);
+    expect(screen.getByText("≥ 2 b's").tagName).toBe('CODE');
+  });
+
+  it('computes responsive container-fit PDF scale for Beamer slides and portrait documents', () => {
+    // 16:9 Beamer slide (453.54 x 255.12 pt) inside 1109 x 787 px pane
+    const beamerScale = computePdfFitScale({
+      pageWidth: 453.54,
+      pageHeight: 255.12,
+      containerWidth: 1109,
+      containerHeight: 787,
+      fitMode: 'auto',
+    });
+    expect(beamerScale).toBeCloseTo((1109 - 26) / 453.54, 3);
+    expect(beamerScale * 453.54).toBeGreaterThan(1050);
+
+    // 4:3 Beamer slide inside short wide pane fits height without vertical clipping
+    const shortPaneScale = computePdfFitScale({
+      pageWidth: 362.83,
+      pageHeight: 272.13,
+      containerWidth: 1000,
+      containerHeight: 500,
+      fitMode: 'auto',
+    });
+    expect(shortPaneScale * 272.13).toBeLessThanOrEqual(500 - 26 + 0.01);
+
+    // A4 portrait exam paper fits width by default ('auto') and height in 'page' mode
+    const a4Auto = computePdfFitScale({
+      pageWidth: 595.28,
+      pageHeight: 841.89,
+      containerWidth: 720,
+      containerHeight: 780,
+      fitMode: 'auto',
+    });
+    expect(a4Auto).toBeCloseTo((720 - 26) / 595.28, 3);
+
+    const a4Page = computePdfFitScale({
+      pageWidth: 595.28,
+      pageHeight: 841.89,
+      containerWidth: 720,
+      containerHeight: 780,
+      fitMode: 'page',
+    });
+    expect(a4Page).toBeCloseTo((780 - 26) / 841.89, 3);
+
+    // Unmeasured container falls back cleanly
+    expect(
+      computePdfFitScale({
+        pageWidth: 453.54,
+        pageHeight: 255.12,
+        containerWidth: 0,
+        containerHeight: 0,
+        fitMode: 'auto',
+      })
+    ).toBe(1.25);
+  });
+
+  it('renders unobstructed PdfSlideViewer page input, fit toggle, and zoom reset controls', () => {
+    const onPageChange = vi.fn();
+    render(
+      <PdfSlideViewer
+        assets={[
+          {
+            id: 'asset-1',
+            courseId: 'c1',
+            lectureId: null,
+            examId: null,
+            kind: 'Slides',
+            originalFilename: 'handout1.pdf',
+            vaultRelPath: 'courses/c1/handout1.pdf',
+            mimeType: 'application/pdf',
+            byteSize: 1024,
+            pageCount: 31,
+            sha256: 'deadbeef',
+            outline: [],
+            textIndexStatus: 'Indexed',
+            createdAt: '2026-11-24T00:00:00Z',
+          },
+        ]}
+        activeAssetId="asset-1"
+        pageNumber={24}
+        onPageChange={onPageChange}
+      />
+    );
+
+    const pageInput = screen.getByLabelText('Slide page number') as HTMLInputElement;
+    expect(pageInput.value).toBe('24');
+    expect(pageInput.className).toContain('no-spinner');
+    expect(pageInput.className).toContain('w-12');
+    expect(screen.getByText('/ 31')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(onPageChange).toHaveBeenCalledWith(25);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(screen.getByRole('button', { name: 'Reset zoom to fit' })).toHaveTextContent('125%');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset zoom to fit' }));
+    expect(screen.getByRole('button', { name: 'Reset zoom to fit' })).toHaveTextContent('100%');
+
+    const fitToggle = screen.getByRole('button', { name: /Fit page to width/i });
+    fireEvent.click(fitToggle);
+    expect(screen.getByRole('button', { name: /Fit entire page/i })).toBeInTheDocument();
   });
 });
