@@ -10,6 +10,8 @@ export interface AuthCheckResult {
   supportsProcessPerSession: boolean;
   supportsImageInput: boolean;
   authState: 'authenticated' | 'auth_required' | 'binary_missing' | 'error';
+  model?: string;
+  thoughtLevel?: string;
   remediationHint?: string;
 }
 
@@ -47,6 +49,8 @@ export interface RuntimeSessionHandle {
   sessionId: string;
   acpSessionId: string;
   agentCwd: string;
+  model?: string;
+  thoughtLevel?: string;
 }
 
 export interface StartSessionParams {

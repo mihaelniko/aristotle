@@ -19,6 +19,9 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type ResumeSessionRequest,
+  type SessionConfigOption,
+  type SessionConfigSelectOption,
+  type SessionConfigSelectOptions,
   type SessionNotification,
   type ToolCallUpdate,
 } from '@agentclientprotocol/sdk';
@@ -68,15 +71,62 @@ export interface AcpPermissionOptionLike {
   name?: string;
 }
 
+export const DEFAULT_AGY_MODEL = 'gemini-4-neon';
+export const DEFAULT_AGY_THOUGHT_LEVEL = 'high';
+
+const THOUGHT_LEVEL_SUFFIX_RE = /^(.*)-(low|medium|high|xhigh|max)$/i;
+
 export interface AcpAntigravityAdapterOptions {
   dataRoot?: string;
   env?: NodeJS.ProcessEnv;
+  model?: string;
+  thoughtLevel?: string;
   probeTimeoutMs?: number;
   killGraceMs?: number;
   onUnexpectedCrash?: (
     sessionId: string,
     event: Extract<RuntimeEvent, { type: 'error' }>
   ) => void;
+}
+
+export function resolveAgyModelConfig(
+  options: Pick<AcpAntigravityAdapterOptions, 'model' | 'thoughtLevel'> = {},
+  env: NodeJS.ProcessEnv = process.env
+): { model: string; thoughtLevel: string; explicitThoughtLevel: boolean } {
+  const model =
+    options.model?.trim() || env.ARISTOTLE_AGY_MODEL?.trim() || DEFAULT_AGY_MODEL;
+  const rawThoughtLevel =
+    options.thoughtLevel?.trim() || env.ARISTOTLE_AGY_THOUGHT_LEVEL?.trim();
+  return {
+    model,
+    thoughtLevel: rawThoughtLevel || DEFAULT_AGY_THOUGHT_LEVEL,
+    explicitThoughtLevel: Boolean(rawThoughtLevel),
+  };
+}
+
+function flattenSelectOptions(
+  options: SessionConfigSelectOptions
+): SessionConfigSelectOption[] {
+  const flat: SessionConfigSelectOption[] = [];
+  for (const entry of options) {
+    if ('group' in entry) {
+      flat.push(...entry.options);
+    } else {
+      flat.push(entry);
+    }
+  }
+  return flat;
+}
+
+function findSelectConfigOption(
+  configOptions: ReadonlyArray<SessionConfigOption> | null | undefined,
+  idOrCategory: 'model' | 'thought_level'
+): Extract<SessionConfigOption, { type: 'select' }> | undefined {
+  if (!configOptions) return undefined;
+  return configOptions.find(
+    (opt): opt is Extract<SessionConfigOption, { type: 'select' }> =>
+      opt.type === 'select' && (opt.category === idOrCategory || opt.id === idOrCategory)
+  );
 }
 
 function isExecutableFile(candidate: string): boolean {
@@ -476,6 +526,9 @@ interface ActiveAcpProcess {
 export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
   private readonly dataRoot?: string;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly targetModel: string;
+  private readonly targetThoughtLevel: string;
+  private readonly explicitThoughtLevel: boolean;
   private readonly probeTimeoutMs: number;
   private readonly killGraceMs: number;
   private readonly onUnexpectedCrash?: (
@@ -488,6 +541,10 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
   constructor(options: AcpAntigravityAdapterOptions = {}) {
     this.dataRoot = options.dataRoot;
     this.env = options.env ?? process.env;
+    const resolvedModel = resolveAgyModelConfig(options, this.env);
+    this.targetModel = resolvedModel.model;
+    this.targetThoughtLevel = resolvedModel.thoughtLevel;
+    this.explicitThoughtLevel = resolvedModel.explicitThoughtLevel;
     this.probeTimeoutMs = options.probeTimeoutMs ?? 5_000;
     this.killGraceMs = options.killGraceMs ?? 2_000;
     this.onUnexpectedCrash = options.onUnexpectedCrash;
@@ -678,6 +735,8 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
         supportsProcessPerSession,
         supportsImageInput,
         authState,
+        model: this.targetModel,
+        thoughtLevel: this.targetThoughtLevel,
         ...(remediationHint ? { remediationHint } : {}),
       };
     } catch (err) {
@@ -701,6 +760,112 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
         await reapChildProcess(child, this.killGraceMs);
       }
     }
+  }
+
+  private async applySessionModelSelection(
+    connection: ClientConnection,
+    acpSessionId: string,
+    initialConfigOptions: ReadonlyArray<SessionConfigOption> | null | undefined
+  ): Promise<{ model: string; thoughtLevel: string }> {
+    let currentOptions: ReadonlyArray<SessionConfigOption> | null =
+      initialConfigOptions ?? null;
+    let resolvedModel = this.targetModel;
+    let resolvedThoughtLevel = this.targetThoughtLevel;
+
+    const initialModelOption = findSelectConfigOption(currentOptions, 'model');
+    if (initialModelOption) {
+      const availableValues = flattenSelectOptions(initialModelOption.options).map(
+        (opt) => opt.value
+      );
+      if (availableValues.length > 0 && !availableValues.includes(resolvedModel)) {
+        const suffixMatch = THOUGHT_LEVEL_SUFFIX_RE.exec(resolvedModel);
+        if (suffixMatch?.[1] && suffixMatch[2] && availableValues.includes(suffixMatch[1])) {
+          resolvedModel = suffixMatch[1];
+          if (!this.explicitThoughtLevel) {
+            resolvedThoughtLevel = suffixMatch[2].toLowerCase();
+          }
+        } else {
+          throw new Error(
+            `ERR_AGY_MODEL_UNAVAILABLE: Requested Antigravity model '${this.targetModel}' is not available on the active agy login (available: ${availableValues.join(', ')}). Run \`agy acp --login\` with an account that has access to '${this.targetModel}', or override ARISTOTLE_AGY_MODEL.`
+          );
+        }
+      }
+
+      if (initialModelOption.currentValue !== resolvedModel) {
+        const setModelRes = await connection.agent.request(
+          AGENT_METHODS.session_set_config_option,
+          {
+            sessionId: acpSessionId,
+            configId: initialModelOption.id,
+            value: resolvedModel,
+          }
+        );
+        currentOptions = setModelRes.configOptions;
+      }
+    } else {
+      try {
+        const setModelRes = await connection.agent.request(
+          AGENT_METHODS.session_set_config_option,
+          {
+            sessionId: acpSessionId,
+            configId: 'model',
+            value: resolvedModel,
+          }
+        );
+        currentOptions = setModelRes.configOptions;
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        throw new Error(
+          `ERR_AGY_MODEL_UNAVAILABLE: Failed to select Antigravity model '${resolvedModel}': ${detail}`
+        );
+      }
+    }
+
+    const thoughtOption = findSelectConfigOption(currentOptions, 'thought_level');
+    if (thoughtOption && resolvedThoughtLevel.length > 0) {
+      const availableLevels = flattenSelectOptions(thoughtOption.options).map(
+        (opt) => opt.value
+      );
+      if (availableLevels.length > 0 && !availableLevels.includes(resolvedThoughtLevel)) {
+        throw new Error(
+          `ERR_AGY_MODEL_UNAVAILABLE: Requested thinking level '${resolvedThoughtLevel}' is not available for model '${resolvedModel}' (available: ${availableLevels.join(', ')}).`
+        );
+      }
+      if (thoughtOption.currentValue !== resolvedThoughtLevel) {
+        const setThoughtRes = await connection.agent.request(
+          AGENT_METHODS.session_set_config_option,
+          {
+            sessionId: acpSessionId,
+            configId: thoughtOption.id,
+            value: resolvedThoughtLevel,
+          }
+        );
+        currentOptions = setThoughtRes.configOptions;
+      }
+    }
+
+    const finalModelOption = findSelectConfigOption(currentOptions, 'model');
+    if (finalModelOption && finalModelOption.currentValue !== resolvedModel) {
+      throw new Error(
+        `ERR_AGY_MODEL_UNAVAILABLE: Antigravity ACP session kept model '${finalModelOption.currentValue}' instead of requested '${resolvedModel}'.`
+      );
+    }
+
+    const finalThoughtOption = findSelectConfigOption(currentOptions, 'thought_level');
+    if (
+      finalThoughtOption &&
+      resolvedThoughtLevel.length > 0 &&
+      finalThoughtOption.currentValue !== resolvedThoughtLevel
+    ) {
+      throw new Error(
+        `ERR_AGY_MODEL_UNAVAILABLE: Antigravity ACP session kept thought_level '${finalThoughtOption.currentValue}' instead of requested '${resolvedThoughtLevel}'.`
+      );
+    }
+
+    return {
+      model: finalModelOption?.currentValue ?? resolvedModel,
+      thoughtLevel: finalThoughtOption?.currentValue ?? resolvedThoughtLevel,
+    };
   }
 
   private async launchSessionProcess(
@@ -777,6 +942,8 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
     }
 
     let acpSessionId: string | null = null;
+    let initialConfigOptions: ReadonlyArray<SessionConfigOption> | null = null;
+    let appliedModel: { model: string; thoughtLevel: string };
     try {
       if (resumeAcpSessionId && supportsSessionResume) {
         try {
@@ -786,12 +953,17 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
             mcpServers,
             ...systemPromptFields,
           };
-          await connection.agent.request(AGENT_METHODS.session_resume, resumeReq);
+          const resumeRes = await connection.agent.request(
+            AGENT_METHODS.session_resume,
+            resumeReq
+          );
           acpSessionId = resumeAcpSessionId;
+          initialConfigOptions = resumeRes.configOptions ?? null;
           // Resumed session already received prior context; still refresh framing on fallback only
         } catch {
           // Fall through cleanly to fresh session/new
           acpSessionId = null;
+          initialConfigOptions = null;
         }
       }
 
@@ -806,7 +978,14 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
           newSessionReq
         );
         acpSessionId = newSessionRes.sessionId;
+        initialConfigOptions = newSessionRes.configOptions ?? null;
       }
+
+      appliedModel = await this.applySessionModelSelection(
+        connection,
+        acpSessionId,
+        initialConfigOptions
+      );
     } catch (err) {
       connection.close();
       await reapChildProcess(child, this.killGraceMs);
@@ -860,6 +1039,8 @@ export class AcpAntigravityAdapter implements AgentRuntimeAdapter {
       sessionId: params.sessionId,
       acpSessionId: resolvedAcpSessionId,
       agentCwd: resolvedCwd,
+      model: appliedModel.model,
+      thoughtLevel: appliedModel.thoughtLevel,
     };
   }
 

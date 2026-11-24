@@ -118,6 +118,8 @@ Aristotle runs out of the box with zero configuration on `127.0.0.1`. You can cu
 | `ARISTOTLE_BIND_HOST` | `127.0.0.1` | Host interface for `api-server`. Binding to any non-loopback address (e.g. `0.0.0.0` or a Tailscale IP) strictly requires `ARISTOTLE_ACCESS_PIN_HASH` or `ARISTOTLE_ACCESS_TOKEN` |
 | `ARISTOTLE_PORT` | `4317` | TCP port for `api-server` |
 | `ARISTOTLE_AGY_BIN` | Auto-resolved (`$PATH`, then `~/.local/bin/agy`) | Explicit absolute path to the `agy` executable |
+| `ARISTOTLE_AGY_MODEL` | `gemini-4-neon` | Antigravity ACP model ID enforced on every new and resumed tutoring session (fails loudly with `ERR_AGY_MODEL_UNAVAILABLE` if the signed-in `agy` account does not offer the model) |
+| `ARISTOTLE_AGY_THOUGHT_LEVEL` | `high` | Antigravity ACP `thought_level` config option enforced on every tutoring session (`low`, `medium`, `high`, `xhigh`) |
 | `ARISTOTLE_AGY_KEEP_ENV` | *(unset)* | Set to `1` to keep inherited `GEMINI_HOME`, `SSH_*`, and `AGY_ACP_FORCE_FILE_STORAGE` variables when spawning `agy acp` (by default they are stripped so native KDE Secret Service `oauth-personal` auth works cleanly) |
 | `ARISTOTLE_ACCESS_PIN_HASH` | *(unset)* | Scrypt hash (`scrypt$<saltHex>$<keyHex>`) of a 6-32 digit numeric PIN for opt-in LAN/Tailscale tablet unlock |
 | `ARISTOTLE_ACCESS_TOKEN` | *(unset)* | High-entropy secret token (`>= 12` characters) for opt-in LAN/Tailscale access via `Authorization: Bearer <token>` or unlock modal |

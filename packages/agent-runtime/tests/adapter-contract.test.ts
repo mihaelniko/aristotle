@@ -8,10 +8,13 @@ import {
   buildCleanAgyEnv,
   buildSessionDossier,
   composeSessionPrimingPrompt,
+  DEFAULT_AGY_MODEL,
+  DEFAULT_AGY_THOUGHT_LEVEL,
   evaluateAcpPermissionRequest,
   extractPermissionInputFromAcp,
   MockRuntimeAdapter,
   resolveAgyBinary,
+  resolveAgyModelConfig,
   selectAcpPermissionOptionId,
   type RuntimeEvent,
 } from '../src/index.js';
@@ -281,6 +284,36 @@ describe('agent-runtime contracts and ACP isolation', () => {
     }
   });
 
+  it('defaults Antigravity model selection to gemini-4-neon with high thought level and honors overrides', () => {
+    expect(DEFAULT_AGY_MODEL).toBe('gemini-4-neon');
+    expect(DEFAULT_AGY_THOUGHT_LEVEL).toBe('high');
+    expect(resolveAgyModelConfig({}, {})).toEqual({
+      model: 'gemini-4-neon',
+      thoughtLevel: 'high',
+      explicitThoughtLevel: false,
+    });
+    expect(
+      resolveAgyModelConfig(
+        {},
+        { ARISTOTLE_AGY_MODEL: 'gemini-4-carbon', ARISTOTLE_AGY_THOUGHT_LEVEL: 'medium' }
+      )
+    ).toEqual({
+      model: 'gemini-4-carbon',
+      thoughtLevel: 'medium',
+      explicitThoughtLevel: true,
+    });
+    expect(
+      resolveAgyModelConfig(
+        { model: 'gemini-4-neon', thoughtLevel: 'xhigh' },
+        { ARISTOTLE_AGY_MODEL: 'gemini-3.8-flash', ARISTOTLE_AGY_THOUGHT_LEVEL: 'low' }
+      )
+    ).toEqual({
+      model: 'gemini-4-neon',
+      thoughtLevel: 'xhigh',
+      explicitThoughtLevel: true,
+    });
+  });
+
   it('streams text deltas and simulates SUBPROCESS_CRASHED cleanly on MockRuntimeAdapter', async () => {
     const adapter = new MockRuntimeAdapter({
       scriptedReplies: ['Let us try a 3-node graph first.'],
@@ -438,6 +471,36 @@ const record = (entry) => {
   fs.appendFileSync(logFile, JSON.stringify(entry) + '\\n');
 };
 const noSystemPromptCap = process.env.FAKE_ACP_NO_SYSTEM_PROMPT_CAP === '1';
+const omitNeonModel = process.env.FAKE_ACP_OMIT_NEON === '1';
+let currentModel = 'gemini-3.8-flash';
+let currentThoughtLevel = 'medium';
+
+const buildConfigOptions = () => [
+  {
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    type: 'select',
+    currentValue: currentModel,
+    options: [
+      { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+      ...(omitNeonModel ? [] : [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }]),
+    ],
+  },
+  {
+    id: 'thought_level',
+    name: 'Thinking Level',
+    category: 'thought_level',
+    type: 'select',
+    currentValue: currentThoughtLevel,
+    options: [
+      { value: 'low', name: 'Low' },
+      { value: 'medium', name: 'Medium' },
+      { value: 'high', name: 'High' },
+      { value: 'xhigh', name: 'Extra High' },
+    ],
+  },
+];
 
 const app = agent({ name: noSystemPromptCap ? 'generic-acp' : 'fake-antigravity' })
   .onRequest(AGENT_METHODS.initialize, ({ params }) => {
@@ -462,7 +525,33 @@ const app = agent({ name: noSystemPromptCap ? 'generic-acp' : 'fake-antigravity'
       systemPromptAppend: typeof appendValue === 'string' ? appendValue : null,
       noSystemPromptCap,
     });
-    return { sessionId: noSystemPromptCap ? 'acp-fake-sess-fallback' : 'acp-fake-sess-1' };
+    return {
+      sessionId: noSystemPromptCap ? 'acp-fake-sess-fallback' : 'acp-fake-sess-1',
+      configOptions: buildConfigOptions(),
+    };
+  })
+  .onRequest(AGENT_METHODS.session_resume, ({ params }) => {
+    record({ event: 'session_resume', sessionId: params.sessionId });
+    return {
+      configOptions: buildConfigOptions(),
+    };
+  })
+  .onRequest(AGENT_METHODS.session_set_config_option, ({ params }) => {
+    if (params.configId === 'model') {
+      currentModel = String(params.value);
+    } else if (params.configId === 'thought_level') {
+      currentThoughtLevel = String(params.value);
+    }
+    record({
+      event: 'session_set_config_option',
+      sessionId: params.sessionId,
+      configId: params.configId,
+      value: params.value,
+      noSystemPromptCap,
+    });
+    return {
+      configOptions: buildConfigOptions(),
+    };
   })
   .onRequest(AGENT_METHODS.session_prompt, async ({ params, client }) => {
     const textBlocks = params.prompt.filter((b) => b.type === 'text').map((b) => b.text);
@@ -574,6 +663,8 @@ await conn.closed;
         supportsProcessPerSession: true,
         supportsImageInput: true,
         authState: 'authenticated',
+        model: 'gemini-4-neon',
+        thoughtLevel: 'high',
       });
 
       const agentCwd = path.join(tmpDir, 'sessions', 's-acp-1', 'agent-cwd');
@@ -592,6 +683,8 @@ await conn.closed;
       });
 
       expect(handle.acpSessionId).toBe('acp-fake-sess-1');
+      expect(handle.model).toBe('gemini-4-neon');
+      expect(handle.thoughtLevel).toBe('high');
       expect(fs.existsSync(agentCwd)).toBe(true);
 
       const events: RuntimeEvent[] = [];
@@ -635,6 +728,16 @@ await conn.closed;
       expect(newSessEntry?.systemPromptAppend).toContain(dossier.modeContractRules[0]!);
       expect(newSessEntry?.systemPromptAppend).toContain(JSON.stringify(dossier));
 
+      const configOptionEntries = logLines.filter(
+        (l) => l.event === 'session_set_config_option' && !l.noSystemPromptCap
+      );
+      expect(configOptionEntries).toContainEqual(
+        expect.objectContaining({ configId: 'model', value: 'gemini-4-neon' })
+      );
+      expect(configOptionEntries).toContainEqual(
+        expect.objectContaining({ configId: 'thought_level', value: 'high' })
+      );
+
       const promptEntry = logLines.find(
         (l) => l.event === 'session_prompt' && !l.noSystemPromptCap
       );
@@ -666,6 +769,52 @@ await conn.closed;
 
       // Clean endSession on already-crashed and fresh sessions
       await adapter.endSession(handle);
+
+      // Verify resumeSession also enforces gemini-4-neon + high thought level
+      const resumedHandle = await adapter.resumeSession({
+        sessionId: 's-acp-1',
+        acpSessionId: 'acp-fake-sess-1',
+        dossier,
+        systemPrompt: 'Aristotle system prompt contract',
+        mcpServer: {
+          name: 'aristotle',
+          transport: 'stdio',
+          command: process.execPath,
+          args: ['-v'],
+          env: { ARISTOTLE_SESSION_ID: 's-acp-1' },
+        },
+        agentCwd,
+      });
+      expect(resumedHandle.model).toBe('gemini-4-neon');
+      expect(resumedHandle.thoughtLevel).toBe('high');
+      await adapter.endSession(resumedHandle);
+
+      // Verify unavailable model fails loudly instead of silently falling back to another model
+      const missingModelAdapter = new AcpAntigravityAdapter({
+        dataRoot: tmpDir,
+        env: {
+          ...process.env,
+          ARISTOTLE_AGY_BIN: fakeAgyScript,
+          FAKE_ACP_OMIT_NEON: '1',
+        },
+        probeTimeoutMs: 5_000,
+        killGraceMs: 1_000,
+      });
+      await expect(
+        missingModelAdapter.startSession({
+          sessionId: 's-acp-missing-model',
+          dossier,
+          systemPrompt: 'Aristotle system prompt contract',
+          mcpServer: {
+            name: 'aristotle',
+            transport: 'stdio',
+            command: process.execPath,
+            args: ['-v'],
+            env: { ARISTOTLE_SESSION_ID: 's-acp-missing-model' },
+          },
+          agentCwd: path.join(tmpDir, 'sessions', 's-acp-missing-model', 'agent-cwd'),
+        })
+      ).rejects.toThrow(/ERR_AGY_MODEL_UNAVAILABLE.*gemini-4-neon/);
 
       // Verify opening-turn framing fallback when _meta.antigravity.systemPrompt.append is unavailable
       const fallbackAdapter = new AcpAntigravityAdapter({
