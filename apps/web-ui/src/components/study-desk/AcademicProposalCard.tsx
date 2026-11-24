@@ -84,48 +84,47 @@ export function AcademicProposalCard({
     <div
       className="desk-pane-subtle p-3.5 space-y-2.5"
       style={{
+        borderLeft: isPending ? '2px solid var(--accent-primary)' : undefined,
         borderColor: isPending
-          ? 'color-mix(in srgb, var(--accent-indigo) 45%, var(--border-subtle))'
+          ? 'color-mix(in srgb, var(--accent-primary) 35%, var(--border-subtle))'
           : 'var(--border-subtle)',
       }}
       data-testid={`proposal-card-${proposal.id}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
-            style={{
-              backgroundColor: 'var(--accent-indigo-soft)',
-              color: 'var(--accent-indigo)',
-            }}
-          >
-            <Sparkles className="w-3 h-3" aria-hidden="true" />
-            {kindLabel}
-          </span>
-          <span
-            className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium"
-            style={{
-              backgroundColor: statusStyle.bg,
-              color: statusStyle.fg,
-            }}
-          >
-            {proposal.status}
-          </span>
-        </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <span
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium"
+          style={{
+            backgroundColor: 'var(--accent-primary-soft)',
+            color: 'var(--accent-primary)',
+          }}
+        >
+          <Sparkles className="w-3 h-3" aria-hidden="true" />
+          {kindLabel}
+        </span>
+        <span
+          className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium"
+          style={{
+            backgroundColor: statusStyle.bg,
+            color: statusStyle.fg,
+          }}
+        >
+          {proposal.status}
+        </span>
       </div>
 
-      <p className="text-sm font-medium leading-snug" style={{ color: 'var(--ink-primary)' }}>
+      <p className="text-sm font-medium leading-snug m-0" style={{ color: 'var(--ink-primary)' }}>
         {proposal.summaryText}
       </p>
 
       {!editing && payloadEntries.length > 0 && (
-        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs">
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs m-0">
           {payloadEntries.map(([key, value]) => (
             <div key={key} className="flex items-baseline gap-1.5 min-w-0">
               <dt className="font-mono-code shrink-0" style={{ color: 'var(--ink-muted)' }}>
                 {key}:
               </dt>
-              <dd className="truncate" style={{ color: 'var(--ink-secondary)' }}>
+              <dd className="truncate m-0" style={{ color: 'var(--ink-secondary)' }}>
                 {typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
                   ? String(value)
                   : JSON.stringify(value)}
@@ -139,8 +138,7 @@ export function AcademicProposalCard({
         <div className="space-y-2 pt-1">
           <label
             htmlFor={`proposal-editor-${proposal.id}`}
-            className="block text-xs font-medium"
-            style={{ color: 'var(--ink-secondary)' }}
+            className="wb-field-label"
           >
             Edit proposal payload (JSON)
           </label>
@@ -154,7 +152,7 @@ export function AcademicProposalCard({
             className="desk-input w-full font-mono-code text-xs"
           />
           {parseError && (
-            <p className="text-xs" style={{ color: 'var(--accent-amber)' }} role="alert">
+            <p className="text-xs m-0" style={{ color: 'var(--accent-amber)' }} role="alert">
               {parseError}
             </p>
           )}
@@ -184,12 +182,12 @@ export function AcademicProposalCard({
       )}
 
       {isPending && !editing && (
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           <button
             type="button"
             disabled={disabled}
             onClick={() => onResolve(proposal.id, { action: 'Confirm' })}
-            className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
+            className="desk-btn-primary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
           >
             <Check className="w-3.5 h-3.5" aria-hidden="true" />
             Confirm
@@ -198,7 +196,7 @@ export function AcademicProposalCard({
             type="button"
             disabled={disabled}
             onClick={handleOpenEdit}
-            className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs cursor-pointer"
+            className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
           >
             <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
             Edit
@@ -207,8 +205,7 @@ export function AcademicProposalCard({
             type="button"
             disabled={disabled}
             onClick={() => onResolve(proposal.id, { action: 'Dismiss' })}
-            className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs cursor-pointer"
-            style={{ color: 'var(--ink-muted)' }}
+            className="desk-btn-ghost inline-flex items-center gap-1 px-2 py-1 text-xs cursor-pointer"
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
             Dismiss

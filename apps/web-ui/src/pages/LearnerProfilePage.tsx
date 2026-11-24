@@ -160,31 +160,64 @@ function LearnerProfileView({
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      {/* Header + Sticky Section Jump Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p
-            className="text-xs font-medium uppercase tracking-wider"
-            style={{ color: 'var(--accent-indigo)' }}
-          >
-            Inspectable Personal Learner Model
-          </p>
-          <h1 className="text-2xl font-semibold tracking-tight mt-0.5">Learner Profile</h1>
-          <p className="text-sm mt-1 max-w-2xl" style={{ color: 'var(--ink-muted)' }}>
-            Aristotle injects this profile into every tutoring session dossier and updates it as you
-            study. You own every line — edit, refine, or remove anything anytime.
+          <h1 className="text-xl font-semibold tracking-tight m-0">Learner Profile</h1>
+          <p className="text-xs mt-1 mb-0 max-w-2xl" style={{ color: 'var(--ink-muted)' }}>
+            Aristotle injects this inspectable learner model into every session dossier. You own every line — edit or remove anything anytime.
           </p>
         </div>
 
         {profile?.updatedAt && (
-          <div className="desk-pane px-3.5 py-2 text-xs" style={{ color: 'var(--ink-muted)' }}>
-            Last updated{' '}
+          <div
+            className="px-3 py-1.5 rounded-md border text-xs tabular-nums"
+            style={{
+              backgroundColor: 'var(--bg-pane)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--ink-muted)',
+            }}
+          >
+            Updated{' '}
             <span className="font-mono-code" style={{ color: 'var(--ink-primary)' }}>
               {formatDateShort(profile.updatedAt)}
             </span>
           </div>
         )}
       </div>
+
+      {profile && (
+        <div
+          aria-label="Profile sections"
+          className="sticky top-0 z-10 -mx-1 px-1 py-1.5 backdrop-blur-sm"
+          style={{ backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 88%, transparent)' }}
+        >
+          <div
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-md border text-xs"
+            style={{
+              backgroundColor: 'var(--bg-pane)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            {(
+              [
+                { href: '#patterns', label: 'Explanation Patterns' },
+                { href: '#blind-spots', label: 'Blind Spots' },
+                { href: '#preferences', label: 'Pacing & Notifications' },
+                { href: '#calendar-sync', label: 'Calendar Sync (.ics)' },
+              ] as const
+            ).map((sec) => (
+              <a
+                key={sec.href}
+                href={sec.href}
+                className="desk-btn-ghost px-2.5 py-1 text-xs no-underline"
+              >
+                {sec.label}
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
 
       {isLoading ? (
         <div className="desk-pane p-8 text-sm" style={{ color: 'var(--ink-muted)' }}>
@@ -273,7 +306,7 @@ function LearnerProfileView({
           )}
 
           {/* Explanation Patterns (2-column grid) */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div id="patterns" className="scroll-mt-14 grid grid-cols-1 lg:grid-cols-2 gap-5">
             <EditablePatternListSection
               title="Effective Explanation Patterns"
               description="Approaches and analogies that consistently make concepts click for you."
@@ -323,64 +356,70 @@ function LearnerProfileView({
             />
           </div>
 
-          <BlindSpotsSection
-            blindSpots={profile.blindSpots}
-            courses={courses}
-            saving={saving}
-            onSaveBlindSpots={(next: LearnerBlindSpot[], action) =>
-              commitPatch({ blindSpots: next }, BLIND_SPOT_NOTICES[action])
-            }
-          />
+          <div id="blind-spots" className="scroll-mt-14">
+            <BlindSpotsSection
+              blindSpots={profile.blindSpots}
+              courses={courses}
+              saving={saving}
+              onSaveBlindSpots={(next: LearnerBlindSpot[], action) =>
+                commitPatch({ blindSpots: next }, BLIND_SPOT_NOTICES[action])
+              }
+            />
+          </div>
 
-          <PreferencesSection
-            pacingProfile={profile.pacingProfile}
-            dailyGoalMin={profile.dailyGoalMin}
-            idleTimeoutSec={profile.idleTimeoutSec}
-            quietHours={profile.quietHours}
-            notificationPrefs={profile.notificationPrefs}
-            notificationStatus={notificationStatus}
-            courses={courses}
-            saving={saving}
-            snoozing={snoozing}
-            onSavePreferences={(patch) => commitPatch(patch, 'Preferences saved.')}
-            onValidationError={(message) => {
-              setSavedBanner(null);
-              setLocalError(message);
-            }}
-            onToggleCourseMute={handleToggleCourseMute}
-            onSnoozeNotifications={onSnoozeNotifications ? handleSnoozeNotifications : undefined}
-          />
+          <div id="preferences" className="scroll-mt-14">
+            <PreferencesSection
+              pacingProfile={profile.pacingProfile}
+              dailyGoalMin={profile.dailyGoalMin}
+              idleTimeoutSec={profile.idleTimeoutSec}
+              quietHours={profile.quietHours}
+              notificationPrefs={profile.notificationPrefs}
+              notificationStatus={notificationStatus}
+              courses={courses}
+              saving={saving}
+              snoozing={snoozing}
+              onSavePreferences={(patch) => commitPatch(patch, 'Preferences saved.')}
+              onValidationError={(message) => {
+                setSavedBanner(null);
+                setLocalError(message);
+              }}
+              onToggleCourseMute={handleToggleCourseMute}
+              onSnoozeNotifications={onSnoozeNotifications ? handleSnoozeNotifications : undefined}
+            />
+          </div>
 
-          <IcsSyncPanel
-            subscriptions={icsSubscriptions}
-            courses={courses}
-            isLoading={icsLoading}
-            loadError={icsErrorMessage}
-            onAddSubscription={
-              onAddIcsSubscription ??
-              (async () => {
-                // Controlled view mode without wired ICS handlers
-              })
-            }
-            onDeleteSubscription={
-              onDeleteIcsSubscription ??
-              (async () => {
-                // Controlled view mode without wired ICS handlers
-              })
-            }
-            onPreviewSync={
-              onPreviewIcsSync ??
-              (async () => {
-                throw new Error('ICS sync preview handler is not configured.');
-              })
-            }
-            onApplySync={
-              onApplyIcsSync ??
-              (async () => {
-                throw new Error('ICS sync apply handler is not configured.');
-              })
-            }
-          />
+          <div id="calendar-sync" className="scroll-mt-14">
+            <IcsSyncPanel
+              subscriptions={icsSubscriptions}
+              courses={courses}
+              isLoading={icsLoading}
+              loadError={icsErrorMessage}
+              onAddSubscription={
+                onAddIcsSubscription ??
+                (async () => {
+                  // Controlled view mode without wired ICS handlers
+                })
+              }
+              onDeleteSubscription={
+                onDeleteIcsSubscription ??
+                (async () => {
+                  // Controlled view mode without wired ICS handlers
+                })
+              }
+              onPreviewSync={
+                onPreviewIcsSync ??
+                (async () => {
+                  throw new Error('ICS sync preview handler is not configured.');
+                })
+              }
+              onApplySync={
+                onApplyIcsSync ??
+                (async () => {
+                  throw new Error('ICS sync apply handler is not configured.');
+                })
+              }
+            />
+          </div>
         </>
       )}
     </div>

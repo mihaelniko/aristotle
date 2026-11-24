@@ -103,7 +103,7 @@ export function EditablePatternListSection({
           </p>
         </div>
         <span
-          className="font-mono-code text-xs px-2 py-0.5 rounded-full"
+          className="font-mono-code text-xs px-1.5 py-0.5 rounded tabular-nums"
           style={{
             backgroundColor: badgeBackground,
             color: badgeColor,
@@ -114,15 +114,19 @@ export function EditablePatternListSection({
       </div>
 
       {items.length === 0 ? (
-        <p className="text-xs py-2" style={{ color: 'var(--ink-muted)' }}>
+        <p className="text-xs py-2 m-0" style={{ color: 'var(--ink-muted)' }}>
           {emptyMessage}
         </p>
       ) : (
-        <ul className="space-y-2">
+        <ul
+          className="border rounded-md divide-y list-none p-0 m-0"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
           {items.map((pattern, idx) => (
             <li
               key={`${idx}-${pattern}`}
-              className="desk-pane-subtle px-3 py-2.5 flex items-start justify-between gap-2"
+              className="wb-row px-3 py-2.5 flex items-start justify-between gap-2"
+              style={{ borderColor: 'var(--border-subtle)' }}
             >
               {editingIdx === idx ? (
                 <div className="flex-1 flex flex-col sm:flex-row gap-2">

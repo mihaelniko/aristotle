@@ -387,7 +387,7 @@ export function ConceptInspectorDrawer({
                 return (
                   <span
                     key={prereq.id}
-                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px]"
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px]"
                     style={{
                       backgroundColor: 'var(--bg-pane)',
                       border: `1px solid ${pMeta.colorVar}`,
@@ -466,7 +466,7 @@ export function ConceptInspectorDrawer({
                     key={dep.id}
                     type="button"
                     onClick={() => onSelectConcept(dep.id)}
-                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] cursor-pointer hover:underline"
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] cursor-pointer hover:underline"
                     style={{
                       backgroundColor: 'var(--bg-pane)',
                       border: `1px solid ${dMeta.colorVar}`,

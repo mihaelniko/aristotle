@@ -72,14 +72,14 @@ export function ProvenanceBadge({
       <span
         data-provenance="PastExam"
         title={fullTitle}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold leading-tight max-w-full ${className}`}
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium leading-tight max-w-full ${className}`}
         style={{
           backgroundColor: 'var(--accent-emerald-soft)',
           color: 'var(--accent-emerald)',
-          border: '1px solid color-mix(in srgb, var(--accent-emerald) 45%, transparent)',
+          border: '1px solid color-mix(in srgb, var(--accent-emerald) 38%, transparent)',
         }}
       >
-        <FileCheck2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <FileCheck2 className="w-3 h-3 shrink-0" aria-hidden="true" />
         <span className="truncate">{label}</span>
       </span>
     );
@@ -89,14 +89,14 @@ export function ProvenanceBadge({
     <span
       data-provenance="Synthetic"
       title={fullTitle}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold leading-tight max-w-full ${className}`}
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium leading-tight max-w-full ${className}`}
       style={{
         backgroundColor: 'var(--accent-violet-soft)',
         color: 'var(--accent-violet)',
-        border: '1px dashed color-mix(in srgb, var(--accent-violet) 55%, transparent)',
+        border: '1px dashed color-mix(in srgb, var(--accent-violet) 50%, transparent)',
       }}
     >
-      <FlaskConical className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      <FlaskConical className="w-3 h-3 shrink-0" aria-hidden="true" />
       <span className="truncate">{label}</span>
     </span>
   );

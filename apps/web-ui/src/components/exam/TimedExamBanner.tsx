@@ -122,10 +122,10 @@ export function TimedExamBanner({
       <section
         aria-label="Exam submission confirmation"
         data-testid="timed-exam-banner"
-        className="desk-pane px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+        className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
         style={{
           backgroundColor: 'var(--accent-emerald-soft)',
-          borderColor: 'color-mix(in srgb, var(--accent-emerald) 40%, transparent)',
+          borderColor: 'color-mix(in srgb, var(--accent-emerald) 35%, transparent)',
         }}
       >
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
@@ -148,7 +148,7 @@ export function TimedExamBanner({
               />
             </div>
             <div
-              className="flex flex-wrap items-center gap-2 text-[11px] mt-0.5"
+              className="flex flex-wrap items-center gap-2 text-[11px] mt-0.5 tabular-nums"
               style={{ color: 'var(--ink-secondary)' }}
             >
               <span>{exam.title}</span>
@@ -177,7 +177,7 @@ export function TimedExamBanner({
           {inRouter ? (
             <Link
               to={`/exams/${exam.id}`}
-              className="desk-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs no-underline"
+              className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs no-underline"
             >
               Exam Hub
               <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -185,7 +185,7 @@ export function TimedExamBanner({
           ) : (
             <a
               href={`/exams/${exam.id}`}
-              className="desk-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs no-underline"
+              className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-xs no-underline"
             >
               Exam Hub
               <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -200,12 +200,12 @@ export function TimedExamBanner({
     <section
       aria-label="Timed exam proctor banner"
       data-testid="timed-exam-banner"
-      className="desk-pane px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+      className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
       style={{
         backgroundColor: isLowTime ? 'var(--accent-amber-soft)' : 'var(--bg-pane-elevated)',
         borderColor: isLowTime
-          ? 'color-mix(in srgb, var(--accent-amber) 50%, transparent)'
-          : 'color-mix(in srgb, var(--accent-indigo) 45%, var(--border-strong))',
+          ? 'color-mix(in srgb, var(--accent-amber) 45%, transparent)'
+          : 'var(--border-subtle)',
       }}
     >
       <div className="flex flex-wrap items-center gap-3 min-w-0">
@@ -213,24 +213,24 @@ export function TimedExamBanner({
         <div
           aria-label="Exam countdown timer"
           data-testid="timed-exam-countdown"
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg font-mono-code text-sm font-bold shrink-0"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded font-mono-code text-sm font-semibold tabular-nums shrink-0"
           style={{
             backgroundColor: 'var(--bg-canvas)',
             border: isLowTime
               ? '1px solid var(--accent-amber)'
-              : '1px solid color-mix(in srgb, var(--accent-indigo) 45%, var(--border-strong))',
+              : '1px solid var(--border-strong)',
             color: isLowTime ? 'var(--accent-amber)' : 'var(--ink-primary)',
           }}
         >
           <Clock
-            className="w-4 h-4"
-            style={{ color: isLowTime ? 'var(--accent-amber)' : 'var(--accent-indigo)' }}
+            className="w-3.5 h-3.5"
+            style={{ color: isLowTime ? 'var(--accent-amber)' : 'var(--accent-primary)' }}
             aria-hidden="true"
           />
           <span>{formatCountdown(remainingSec)}</span>
         </div>
 
-        <div className="min-w-0 space-y-1">
+        <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold" style={{ color: 'var(--ink-primary)' }}>
               {exam.title}
@@ -242,7 +242,7 @@ export function TimedExamBanner({
               sourceSummary={sourceSummary}
             />
             <span
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium"
               style={{
                 backgroundColor: 'var(--accent-amber-soft)',
                 color: 'var(--accent-amber)',
@@ -271,7 +271,7 @@ export function TimedExamBanner({
         type="button"
         disabled={submitting}
         onClick={() => onSubmitExam(Math.min(attempt.durationLimitSec, elapsedSec))}
-        className="desk-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs cursor-pointer shrink-0"
+        className="desk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs cursor-pointer shrink-0"
       >
         <Send className="w-3.5 h-3.5" aria-hidden="true" />
         {submitting ? 'Submitting Exam…' : 'Submit Exam & Unlock Grading'}

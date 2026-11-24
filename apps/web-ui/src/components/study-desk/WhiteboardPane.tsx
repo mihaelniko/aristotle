@@ -425,9 +425,9 @@ export function WhiteboardPane({
     <div className="flex-1 flex flex-col min-h-0">
       {/* Top Toolbar */}
       <div
-        className="px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
+        className="px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
         style={{
-          backgroundColor: 'var(--bg-pane-elevated)',
+          backgroundColor: 'var(--bg-pane)',
           borderColor: 'var(--border-subtle)',
         }}
       >
@@ -440,10 +440,10 @@ export function WhiteboardPane({
             disabled={disabled}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Sketch title…"
-            className="desk-input py-1 px-2 text-xs w-40 sm:w-48"
+            className="desk-input py-0.5 px-2 text-xs w-40 sm:w-48"
           />
           <span
-            className="px-2 py-0.5 rounded-full text-[11px] font-mono-code shrink-0"
+            className="px-1.5 py-0.5 rounded text-[11px] font-mono-code shrink-0 tabular-nums"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               border: '1px solid var(--border-subtle)',
@@ -454,7 +454,7 @@ export function WhiteboardPane({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             disabled={disabled || busyAction !== null}
@@ -473,7 +473,7 @@ export function WhiteboardPane({
             type="button"
             disabled={disabled || busyAction !== null}
             onClick={() => void handlePersistSnapshot(true)}
-            className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1 text-xs cursor-pointer"
+            className="desk-btn-primary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
           >
             {busyAction === 'attach' ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -488,9 +488,9 @@ export function WhiteboardPane({
       {/* Snapshot History Strip */}
       {(snapshots.length > 0 || loadingHistory) && (
         <div
-          className="px-3 py-1.5 border-b flex items-center gap-2 overflow-x-auto text-xs"
+          className="px-3 py-1.5 border-b flex items-center gap-1.5 overflow-x-auto text-xs shrink-0"
           style={{
-            backgroundColor: 'var(--bg-pane)',
+            backgroundColor: 'var(--bg-pane-elevated)',
             borderColor: 'var(--border-subtle)',
           }}
         >
@@ -516,15 +516,15 @@ export function WhiteboardPane({
                   type="button"
                   disabled={loadingSnapshotId !== null}
                   onClick={() => void handleLoadSnapshot(snap)}
-                  className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-md text-[11px] shrink-0 cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded text-[11px] shrink-0 cursor-pointer transition-colors"
                   style={{
                     backgroundColor: isActive
-                      ? 'var(--accent-indigo-soft)'
-                      : 'var(--bg-pane-elevated)',
+                      ? 'var(--accent-primary-soft)'
+                      : 'var(--bg-pane)',
                     border: isActive
-                      ? '1px solid var(--accent-indigo)'
+                      ? '1px solid var(--accent-primary)'
                       : '1px solid var(--border-subtle)',
-                    color: isActive ? 'var(--accent-indigo)' : 'var(--ink-secondary)',
+                    color: isActive ? 'var(--accent-primary)' : 'var(--ink-secondary)',
                   }}
                   title={`Load "${snap.title}" (${snap.createdAt})`}
                 >
@@ -532,14 +532,14 @@ export function WhiteboardPane({
                     src={snap.pngUrl}
                     alt=""
                     aria-hidden="true"
-                    className="w-5 h-5 object-cover rounded-sm shrink-0"
+                    className="w-4 h-4 object-cover rounded-sm shrink-0"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       border: '1px solid var(--border-subtle)',
                     }}
                   />
                   <span className="max-w-[120px] truncate font-medium">{snap.title}</span>
-                  <span className="font-mono-code text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                  <span className="font-mono-code text-[10px] tabular-nums" style={{ color: 'var(--ink-muted)' }}>
                     {isLoading ? '…' : formatSnapshotTime(snap.createdAt)}
                   </span>
                 </button>

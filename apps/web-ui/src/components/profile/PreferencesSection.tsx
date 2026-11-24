@@ -216,12 +216,12 @@ export function PreferencesSection({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Pacing Profile */}
         <div className="desk-pane-subtle p-4 space-y-3">
           <h3
-            className="text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-1.5"
-            style={{ color: 'var(--ink-secondary)' }}
+            className="text-xs font-semibold inline-flex items-center gap-1.5 m-0"
+            style={{ color: 'var(--ink-primary)' }}
           >
             <Clock
               className="w-3.5 h-3.5"
@@ -273,8 +273,8 @@ export function PreferencesSection({
         {/* Focus & Consistency */}
         <div className="desk-pane-subtle p-4 space-y-3">
           <h3
-            className="text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-1.5"
-            style={{ color: 'var(--ink-secondary)' }}
+            className="text-xs font-semibold inline-flex items-center gap-1.5 m-0"
+            style={{ color: 'var(--ink-primary)' }}
           >
             <Sparkles
               className="w-3.5 h-3.5"
@@ -318,12 +318,12 @@ export function PreferencesSection({
         <div className="desk-pane-subtle p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3
-              className="text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-1.5"
-              style={{ color: 'var(--ink-secondary)' }}
+              className="text-xs font-semibold inline-flex items-center gap-1.5 m-0"
+              style={{ color: 'var(--ink-primary)' }}
             >
               <Moon
                 className="w-3.5 h-3.5"
-                style={{ color: 'var(--accent-indigo)' }}
+                style={{ color: 'var(--accent-primary)' }}
                 aria-hidden="true"
               />
               Quiet Hours
@@ -368,8 +368,8 @@ export function PreferencesSection({
         <div className="desk-pane-subtle p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3
-              className="text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-1.5"
-              style={{ color: 'var(--ink-secondary)' }}
+              className="text-xs font-semibold inline-flex items-center gap-1.5 m-0"
+              style={{ color: 'var(--ink-primary)' }}
             >
               <Bell
                 className="w-3.5 h-3.5"
@@ -471,8 +471,8 @@ export function PreferencesSection({
       {courses.length > 0 && (
         <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
           <h3
-            className="text-xs font-semibold uppercase tracking-wider inline-flex items-center gap-1.5"
-            style={{ color: 'var(--ink-secondary)' }}
+            className="text-xs font-semibold inline-flex items-center gap-1.5 m-0"
+            style={{ color: 'var(--ink-primary)' }}
           >
             <BellOff className="w-3.5 h-3.5" aria-hidden="true" />
             Per-Course Notification Controls

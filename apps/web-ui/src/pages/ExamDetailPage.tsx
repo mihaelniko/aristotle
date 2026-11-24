@@ -322,17 +322,17 @@ export function ExamDetailPage() {
 
             <div className="flex flex-wrap items-center gap-2.5">
               <span
-                className="font-mono-code text-xs font-semibold px-2 py-0.5 rounded"
+                className="font-mono-code text-xs font-semibold px-1.5 py-0.5 rounded"
                 style={{
-                  backgroundColor: 'var(--accent-indigo-soft)',
-                  color: 'var(--accent-indigo)',
+                  backgroundColor: 'var(--accent-primary-soft)',
+                  color: 'var(--accent-primary)',
                 }}
               >
                 {bp.course.code}
               </span>
-              <h1 className="text-2xl font-semibold tracking-tight m-0">{bp.exam.title}</h1>
+              <h1 className="text-xl font-semibold tracking-tight m-0">{bp.exam.title}</h1>
               <span
-                className="text-xs px-2 py-0.5 rounded-full font-medium"
+                className="text-xs px-1.5 py-0.5 rounded font-medium"
                 style={{
                   backgroundColor: 'var(--bg-pane-elevated)',
                   color: 'var(--ink-secondary)',
@@ -344,7 +344,7 @@ export function ExamDetailPage() {
             </div>
 
             <div
-              className="flex flex-wrap items-center gap-3 text-xs"
+              className="flex flex-wrap items-center gap-3 text-xs tabular-nums"
               style={{ color: 'var(--ink-muted)' }}
             >
               <span className="inline-flex items-center gap-1">
@@ -366,16 +366,16 @@ export function ExamDetailPage() {
           </div>
 
           <div
-            className="desk-pane-subtle px-4 py-3 min-w-[220px] space-y-1.5"
+            className="desk-pane-subtle px-4 py-3 min-w-[230px] space-y-1.5"
           >
             <div className="flex items-center justify-between text-xs">
               <span style={{ color: 'var(--ink-secondary)' }}>Exam Readiness</span>
-              <span className="font-mono-code font-semibold" style={{ color: 'var(--accent-indigo)' }}>
+              <span className="font-mono-code font-semibold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
                 {readinessPct}%
               </span>
             </div>
             <div
-              className="w-full h-2 rounded-full overflow-hidden"
+              className="w-full h-1.5 rounded-full overflow-hidden"
               style={{ backgroundColor: 'var(--bg-subtle)' }}
             >
               <div
@@ -386,7 +386,7 @@ export function ExamDetailPage() {
                     readinessPct >= 80
                       ? 'var(--accent-emerald)'
                       : readinessPct >= 55
-                        ? 'var(--accent-indigo)'
+                        ? 'var(--accent-primary)'
                         : 'var(--accent-amber)',
                 }}
               />
@@ -861,74 +861,96 @@ export function ExamDetailPage() {
 
           {allConcepts.length > 0 && (
             <form onSubmit={handleMapSubmit} className="desk-pane-subtle p-3 space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                <input
-                  aria-label="Past exam question ref"
-                  type="text"
-                  value={mapQuestionRef}
-                  onChange={(e) => setMapQuestionRef(e.target.value)}
-                  placeholder="Q1a"
-                  className="desk-input sm:col-span-3 text-xs font-mono-code py-1"
-                />
-                <select
-                  aria-label="Concept to map"
-                  value={mapConceptId || allConcepts[0]?.id || ''}
-                  onChange={(e) => setMapConceptId(e.target.value)}
-                  className="desk-input sm:col-span-6 text-xs py-1"
-                >
-                  {allConcepts.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  aria-label="Question points"
-                  type="number"
-                  min={1}
-                  value={mapPoints}
-                  onChange={(e) => setMapPoints(Math.max(1, Number.parseFloat(e.target.value) || 10))}
-                  className="desk-input sm:col-span-3 text-xs font-mono-code py-1"
-                  title="Points"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div className="sm:col-span-3">
+                  <label htmlFor="exam-map-ref" className="wb-field-label">Question</label>
+                  <input
+                    id="exam-map-ref"
+                    aria-label="Past exam question ref"
+                    type="text"
+                    value={mapQuestionRef}
+                    onChange={(e) => setMapQuestionRef(e.target.value)}
+                    placeholder="Q1a"
+                    className="desk-input w-full text-xs font-mono-code py-1"
+                  />
+                </div>
+                <div className="sm:col-span-6">
+                  <label htmlFor="exam-map-concept" className="wb-field-label">Concept</label>
+                  <select
+                    id="exam-map-concept"
+                    aria-label="Concept to map"
+                    value={mapConceptId || allConcepts[0]?.id || ''}
+                    onChange={(e) => setMapConceptId(e.target.value)}
+                    className="desk-input w-full text-xs py-1"
+                  >
+                    {allConcepts.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-3">
+                  <label htmlFor="exam-map-points" className="wb-field-label">Points</label>
+                  <input
+                    id="exam-map-points"
+                    aria-label="Question points"
+                    type="number"
+                    min={1}
+                    value={mapPoints}
+                    onChange={(e) => setMapPoints(Math.max(1, Number.parseFloat(e.target.value) || 10))}
+                    className="desk-input w-full text-xs font-mono-code py-1 tabular-nums"
+                    title="Points"
+                  />
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                <select
-                  aria-label="Question format"
-                  value={mapFormat}
-                  onChange={(e) => setMapFormat(e.target.value)}
-                  className="desk-input sm:col-span-4 text-xs py-1"
-                >
-                  {EXAM_FORMAT_TAGS.map((fmt) => (
-                    <option key={fmt} value={fmt}>
-                      {fmt}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div className="sm:col-span-4">
+                  <label htmlFor="exam-map-format" className="wb-field-label">Format</label>
+                  <select
+                    id="exam-map-format"
+                    aria-label="Question format"
+                    value={mapFormat}
+                    onChange={(e) => setMapFormat(e.target.value)}
+                    className="desk-input w-full text-xs py-1"
+                  >
+                    {EXAM_FORMAT_TAGS.map((fmt) => (
+                      <option key={fmt} value={fmt}>
+                        {fmt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                <select
-                  aria-label="Source past exam PDF"
-                  value={mapSourceAssetId}
-                  onChange={(e) => setMapSourceAssetId(e.target.value)}
-                  className="desk-input sm:col-span-5 text-xs py-1"
-                >
-                  <option value="">Blueprint (no PDF)</option>
-                  {pastExamPdfs.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.originalFilename}
-                    </option>
-                  ))}
-                </select>
+                <div className="sm:col-span-5">
+                  <label htmlFor="exam-map-source" className="wb-field-label">Source PDF</label>
+                  <select
+                    id="exam-map-source"
+                    aria-label="Source past exam PDF"
+                    value={mapSourceAssetId}
+                    onChange={(e) => setMapSourceAssetId(e.target.value)}
+                    className="desk-input w-full text-xs py-1"
+                  >
+                    <option value="">Blueprint (no PDF)</option>
+                    {pastExamPdfs.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.originalFilename}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                <button
-                  type="submit"
-                  disabled={mapQuestionMutation.isPending}
-                  className="desk-btn-secondary sm:col-span-3 inline-flex items-center justify-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" aria-hidden="true" />
-                  Map
-                </button>
+                <div className="sm:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={mapQuestionMutation.isPending}
+                    className="desk-btn-secondary w-full inline-flex items-center justify-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" aria-hidden="true" />
+                    Map
+                  </button>
+                </div>
               </div>
             </form>
           )}

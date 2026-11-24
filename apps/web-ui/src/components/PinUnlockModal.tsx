@@ -1,9 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { AlertTriangle, KeyRound, Lock, ShieldCheck } from 'lucide-react';
-import {
-  apiClient,
-  type LocalAccessAuthMode,
-} from '../lib/api-client.js';
+import { apiClient, type LocalAccessAuthMode } from '../lib/api-client.js';
+import { BrandMark } from './BrandMark.js';
+import { ModalShell } from './ModalShell.js';
 
 export interface PinUnlockModalProps {
   open: boolean;
@@ -21,8 +20,6 @@ export function PinUnlockModal({
   const [credential, setCredential] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  if (!open) return null;
 
   const isPinOnly = authMode === 'pin';
   const isTokenOnly = authMode === 'token';
@@ -61,29 +58,27 @@ export function PinUnlockModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 backdrop-blur-sm"
-      style={{
-        backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 78%, transparent)',
-      }}
+    <ModalShell
+      open={open}
+      titleId="pin-unlock-modal-title"
+      maxWidthClass="max-w-md"
+      zIndexClass="z-[60]"
+      closeOnEscape={false}
+      closeOnBackdrop={false}
+      showCloseButton={false}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="pin-unlock-modal-title"
-        className="desk-pane w-full max-w-md p-6 space-y-5 shadow-xl"
-      >
+      <div className="space-y-5">
         <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div
-              className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full"
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded"
               style={{
-                backgroundColor: 'var(--accent-indigo-soft)',
-                color: 'var(--accent-indigo)',
+                backgroundColor: 'var(--accent-primary-soft)',
+                color: 'var(--accent-primary)',
               }}
             >
               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Opt-In Tablet / LAN Access Guard ({bindHost})</span>
+              <span>Access Guard ({bindHost})</span>
             </div>
             <h2
               id="pin-unlock-modal-title"
@@ -96,22 +91,13 @@ export function PinUnlockModal({
               {promptText}
             </p>
           </div>
-          <span
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
-            style={{
-              backgroundColor: 'var(--bg-pane-elevated)',
-              color: 'var(--accent-indigo)',
-              border: '1px solid var(--border-subtle)',
-            }}
-          >
-            <Lock className="w-4 h-4" aria-hidden="true" />
-          </span>
+          <BrandMark size={34} />
         </div>
 
         {errorMessage && (
           <div
             role="alert"
-            className="rounded-lg px-3.5 py-2.5 text-xs flex items-start gap-2"
+            className="rounded-md px-3 py-2.5 text-xs flex items-start gap-2"
             style={{
               backgroundColor: 'var(--accent-amber-soft)',
               color: 'var(--ink-primary)',
@@ -156,13 +142,13 @@ export function PinUnlockModal({
           <button
             type="submit"
             disabled={submitting}
-            className="desk-btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium cursor-pointer"
+            className="desk-btn-primary w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium cursor-pointer"
           >
             <Lock className="w-3.5 h-3.5" aria-hidden="true" />
             {submitting ? 'Unlocking…' : 'Unlock Study Desk'}
           </button>
         </form>
       </div>
-    </div>
+    </ModalShell>
   );
 }

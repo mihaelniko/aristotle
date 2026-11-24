@@ -65,8 +65,8 @@ const ROOT_CAUSE_META: Record<
   },
   MisreadQuestion: {
     label: 'MisreadQuestion',
-    bg: 'var(--accent-indigo-soft)',
-    color: 'var(--accent-indigo)',
+    bg: 'var(--accent-primary-soft)',
+    color: 'var(--accent-primary)',
   },
   TimePressure: {
     label: 'TimePressure',
@@ -350,10 +350,10 @@ export function PostMortemPanel({
           </div>
 
           <div
-            className="px-3 py-1.5 rounded-lg font-mono-code text-sm font-semibold"
+            className="px-2.5 py-1 rounded font-mono-code text-sm font-semibold tabular-nums"
             style={{
-              backgroundColor: 'var(--accent-indigo-soft)',
-              color: 'var(--accent-indigo)',
+              backgroundColor: 'var(--accent-primary-soft)',
+              color: 'var(--accent-primary)',
             }}
           >
             {obtained} / {max} ({pct}%)
@@ -363,13 +363,13 @@ export function PostMortemPanel({
         {(downgradedFromSave.length > 0 || conceptGapConceptIds.size > 0) && (
           <div
             role="status"
-            className="rounded-xl p-3 space-y-1.5 text-xs"
+            className="rounded-md p-3 space-y-1.5 text-xs"
             style={{
               backgroundColor: 'var(--accent-amber-soft)',
               border: '1px solid color-mix(in srgb, var(--accent-amber) 35%, transparent)',
             }}
           >
-            <div className="flex items-center gap-1.5 font-semibold" style={{ color: 'var(--ink-primary)' }}>
+            <div className="flex items-center gap-1.5 font-medium" style={{ color: 'var(--ink-primary)' }}>
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-amber)' }} />
               <span>Concepts downgraded to Shaky for targeted review</span>
             </div>
@@ -383,11 +383,11 @@ export function PostMortemPanel({
               ).map((item) => (
                 <span
                   key={item.id}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium"
                   style={{
                     backgroundColor: 'var(--bg-pane)',
                     color: 'var(--mastery-shaky)',
-                    border: '1px solid color-mix(in srgb, var(--mastery-shaky) 40%, transparent)',
+                    border: '1px solid color-mix(in srgb, var(--mastery-shaky) 35%, transparent)',
                   }}
                 >
                   {item.title} · Shaky
@@ -399,17 +399,18 @@ export function PostMortemPanel({
 
         {effectiveAttempt.gradedItems.length > 0 && (
           <div className="space-y-1.5">
-            <h4
-              className="text-[11px] font-semibold uppercase tracking-wider m-0"
-              style={{ color: 'var(--ink-muted)' }}
-            >
+            <h4 className="text-xs font-medium m-0" style={{ color: 'var(--ink-secondary)' }}>
               Question Breakdown
             </h4>
-            <ul className="space-y-1.5 list-none p-0 m-0">
+            <ul
+              className="divide-y rounded-md border list-none p-0 m-0"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)' }}
+            >
               {effectiveAttempt.gradedItems.map((item, idx) => (
                 <li
                   key={`${item.questionRef}-${idx}`}
-                  className="desk-pane-subtle px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  style={{ borderColor: 'var(--border-subtle)' }}
                 >
                   <div className="min-w-0">
                     <span className="font-mono-code font-semibold">{item.questionRef}</span>
@@ -419,7 +420,7 @@ export function PostMortemPanel({
                       </span>
                     )}
                   </div>
-                  <span className="font-mono-code font-medium shrink-0" style={{ color: 'var(--ink-primary)' }}>
+                  <span className="font-mono-code font-medium shrink-0 tabular-nums" style={{ color: 'var(--ink-primary)' }}>
                     {item.pointsAwarded} / {item.pointsPossible} pts
                   </span>
                 </li>
@@ -430,25 +431,26 @@ export function PostMortemPanel({
 
         {effectiveAttempt.errorTags.length > 0 && (
           <div className="space-y-1.5">
-            <h4
-              className="text-[11px] font-semibold uppercase tracking-wider m-0"
-              style={{ color: 'var(--ink-muted)' }}
-            >
+            <h4 className="text-xs font-medium m-0" style={{ color: 'var(--ink-secondary)' }}>
               Error Root-Cause Tags ({effectiveAttempt.errorTags.length})
             </h4>
-            <ul className="space-y-1.5 list-none p-0 m-0">
+            <ul
+              className="divide-y rounded-md border list-none p-0 m-0"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-canvas)' }}
+            >
               {effectiveAttempt.errorTags.map((tag, idx) => {
                 const meta = ROOT_CAUSE_META[tag.rootCause];
                 const concept = tag.conceptId ? conceptMap.get(tag.conceptId) : undefined;
                 return (
                   <li
                     key={`${tag.questionRef}-${tag.rootCause}-${idx}`}
-                    className="desk-pane-subtle px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    style={{ borderColor: 'var(--border-subtle)' }}
                   >
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="font-mono-code font-semibold">{tag.questionRef}</span>
                       <span
-                        className="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                        className="px-1.5 py-0.5 rounded text-[11px] font-medium"
                         style={{ backgroundColor: meta.bg, color: meta.color }}
                       >
                         {meta.label}
@@ -504,36 +506,34 @@ export function PostMortemPanel({
       data-testid="postmortem-panel"
       className="desk-pane p-4 space-y-4"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <ClipboardCheck
-              className="w-4 h-4 shrink-0"
-              style={{ color: 'var(--accent-indigo)' }}
-              aria-hidden="true"
-            />
-            <h3 className="text-sm font-semibold m-0">
-              Structured Error Post-Mortem{examTitle ? ` · ${examTitle}` : ''}
-            </h3>
-            <ProvenanceBadge
-              provenance={attempt.provenance}
-              sourceFilename={sourceFilename}
-              sourceLectures={sourceLectures}
-              sourceSummary={sourceSummary}
-              compact
-            />
-          </div>
-          <p className="text-xs m-0" style={{ color: 'var(--ink-muted)' }}>
-            Score your attempt and tag root causes. Tagging a <strong>ConceptGap</strong> downgrades
-            the linked concept to <strong>Shaky</strong> and schedules targeted review.
-          </p>
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <ClipboardCheck
+            className="w-4 h-4 shrink-0"
+            style={{ color: 'var(--accent-primary)' }}
+            aria-hidden="true"
+          />
+          <h3 className="text-sm font-semibold m-0">
+            Structured Error Post-Mortem{examTitle ? ` · ${examTitle}` : ''}
+          </h3>
+          <ProvenanceBadge
+            provenance={attempt.provenance}
+            sourceFilename={sourceFilename}
+            sourceLectures={sourceLectures}
+            sourceSummary={sourceSummary}
+            compact
+          />
         </div>
+        <p className="text-xs m-0" style={{ color: 'var(--ink-muted)' }}>
+          Score your attempt and tag root causes. Tagging a <strong>ConceptGap</strong> downgrades
+          the linked concept to <strong>Shaky</strong> and schedules targeted review.
+        </p>
       </div>
 
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-lg px-3 py-2 text-xs"
+          className="rounded-md px-3 py-2 text-xs"
           style={{
             backgroundColor: 'var(--accent-amber-soft)',
             color: 'var(--accent-amber)',
@@ -546,10 +546,8 @@ export function PostMortemPanel({
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         {/* Overall Score Row */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="space-y-1 text-xs">
-            <span className="font-medium block" style={{ color: 'var(--ink-secondary)' }}>
-              Score Obtained
-            </span>
+          <label className="block">
+            <span className="wb-field-label">Score Obtained</span>
             <input
               aria-label="Score Obtained"
               type="number"
@@ -557,13 +555,11 @@ export function PostMortemPanel({
               step="0.5"
               value={scoreObtained}
               onChange={(e) => setScoreObtained(Number.parseFloat(e.target.value) || 0)}
-              className="desk-input w-full font-mono-code"
+              className="desk-input w-full font-mono-code tabular-nums"
             />
           </label>
-          <label className="space-y-1 text-xs">
-            <span className="font-medium block" style={{ color: 'var(--ink-secondary)' }}>
-              Score Max
-            </span>
+          <label className="block">
+            <span className="wb-field-label">Score Max</span>
             <input
               aria-label="Score Max"
               type="number"
@@ -571,7 +567,7 @@ export function PostMortemPanel({
               step="0.5"
               value={scoreMax}
               onChange={(e) => setScoreMax(Math.max(1, Number.parseFloat(e.target.value) || 1))}
-              className="desk-input w-full font-mono-code"
+              className="desk-input w-full font-mono-code tabular-nums"
             />
           </label>
         </div>
@@ -579,10 +575,7 @@ export function PostMortemPanel({
         {/* Per-question graded items */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span
-              className="text-[11px] font-semibold uppercase tracking-wider"
-              style={{ color: 'var(--ink-muted)' }}
-            >
+            <span className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
               Per-Question Grading
             </span>
             <button
@@ -595,11 +588,22 @@ export function PostMortemPanel({
             </button>
           </div>
 
-          <div className="space-y-2">
+          <div
+            className="hidden sm:grid sm:grid-cols-12 gap-2 px-2.5 text-[11px] font-medium"
+            style={{ color: 'var(--ink-muted)' }}
+          >
+            <span className="sm:col-span-2">Question</span>
+            <span className="sm:col-span-2">Awarded</span>
+            <span className="sm:col-span-2">Possible</span>
+            <span className="sm:col-span-5">Grading notes</span>
+            <span className="sm:col-span-1" />
+          </div>
+
+          <div className="space-y-1.5">
             {gradedItems.map((item, idx) => (
               <div
                 key={`grade-row-${idx}`}
-                className="desk-pane-subtle p-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                className="desk-pane-subtle p-2 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
               >
                 <input
                   aria-label={`Question ref ${idx + 1}`}
@@ -620,7 +624,7 @@ export function PostMortemPanel({
                       pointsAwarded: Number.parseFloat(e.target.value) || 0,
                     })
                   }
-                  className="desk-input sm:col-span-2 text-xs font-mono-code py-1"
+                  className="desk-input sm:col-span-2 text-xs font-mono-code py-1 tabular-nums"
                   title="Points awarded"
                 />
                 <input
@@ -634,7 +638,7 @@ export function PostMortemPanel({
                       pointsPossible: Math.max(1, Number.parseFloat(e.target.value) || 1),
                     })
                   }
-                  className="desk-input sm:col-span-2 text-xs font-mono-code py-1"
+                  className="desk-input sm:col-span-2 text-xs font-mono-code py-1 tabular-nums"
                   title="Points possible"
                 />
                 <input
@@ -651,9 +655,9 @@ export function PostMortemPanel({
                     disabled={gradedItems.length <= 1}
                     onClick={() => handleRemoveGradedItem(idx)}
                     aria-label={`Remove question ${item.questionRef}`}
-                    className="desk-btn-secondary p-1.5 cursor-pointer"
+                    className="desk-btn-ghost p-1.5 cursor-pointer"
                   >
-                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -664,10 +668,7 @@ export function PostMortemPanel({
         {/* Structured Error Root-Cause Tags */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span
-              className="text-[11px] font-semibold uppercase tracking-wider"
-              style={{ color: 'var(--ink-muted)' }}
-            >
+            <span className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
               Error Root-Cause Tags
             </span>
             <button
@@ -680,18 +681,29 @@ export function PostMortemPanel({
             </button>
           </div>
 
-          <div className="space-y-2.5">
+          <div
+            className="hidden sm:grid sm:grid-cols-12 gap-2 px-2.5 text-[11px] font-medium"
+            style={{ color: 'var(--ink-muted)' }}
+          >
+            <span className="sm:col-span-2">Question</span>
+            <span className="sm:col-span-3">Root cause</span>
+            <span className="sm:col-span-3">Linked concept</span>
+            <span className="sm:col-span-3">What happened</span>
+            <span className="sm:col-span-1" />
+          </div>
+
+          <div className="space-y-2">
             {errorTagRows.map((row, idx) => {
               const isConceptGap = row.rootCause === 'ConceptGap';
               return (
                 <div
                   key={row.id}
-                  className="desk-pane-subtle p-3 space-y-2"
+                  className="desk-pane-subtle p-2.5 space-y-2"
                   style={
                     isConceptGap
                       ? {
                           borderColor:
-                            'color-mix(in srgb, var(--accent-amber) 45%, var(--border-subtle))',
+                            'color-mix(in srgb, var(--accent-amber) 40%, var(--border-subtle))',
                         }
                       : undefined
                   }
@@ -755,9 +767,9 @@ export function PostMortemPanel({
                         type="button"
                         onClick={() => handleRemoveErrorTag(row.id)}
                         aria-label={`Remove error tag ${idx + 1}`}
-                        className="desk-btn-secondary p-1.5 cursor-pointer"
+                        className="desk-btn-ghost p-1.5 cursor-pointer"
                       >
-                        <Trash2 className="w-3 h-3" aria-hidden="true" />
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -783,7 +795,7 @@ export function PostMortemPanel({
           <button
             type="submit"
             disabled={submitting}
-            className="desk-btn-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs cursor-pointer"
+            className="desk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
           >
             <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
             {submitting ? 'Saving Post-Mortem…' : 'Save Error Post-Mortem'}
