@@ -139,6 +139,31 @@ export const SESSION_STAGES = [
 export const SessionStageSchema = z.enum(SESSION_STAGES);
 export type SessionStage = z.infer<typeof SessionStageSchema>;
 
+/**
+ * Valid stage edges per Step 0 §5.2:
+ * Setup -> WarmUp | CoreWork | NewsIntake
+ * WarmUp -> CoreWork | NewsIntake
+ * CoreWork <-> MasteryGate
+ * CoreWork -> NewsIntake
+ * MasteryGate -> NewsIntake
+ * NewsIntake -> WrapUp
+ */
+export const ALLOWED_STAGE_TRANSITIONS: Record<SessionStage, readonly SessionStage[]> = {
+  Setup: ['WarmUp', 'CoreWork', 'NewsIntake'],
+  WarmUp: ['CoreWork', 'NewsIntake'],
+  CoreWork: ['MasteryGate', 'NewsIntake'],
+  MasteryGate: ['CoreWork', 'NewsIntake'],
+  NewsIntake: ['WrapUp'],
+  WrapUp: [],
+};
+
+export function isValidStageTransition(from: SessionStage, to: SessionStage): boolean {
+  if (from === to) {
+    return true;
+  }
+  return ALLOWED_STAGE_TRANSITIONS[from].includes(to);
+}
+
 export const ENERGY_LEVELS = ['Low', 'Normal', 'High'] as const;
 export const EnergyLevelSchema = z.enum(ENERGY_LEVELS);
 export type EnergyLevel = z.infer<typeof EnergyLevelSchema>;
@@ -337,6 +362,7 @@ export const ARISTOTLE_TOOL_NAMES = [
   'save_synthetic_exam',
   'record_exam_postmortem',
   'update_learner_profile',
+  'transition_session_stage',
   'finalize_session_wrapup',
 ] as const;
 export const AristotleToolNameSchema = z.enum(ARISTOTLE_TOOL_NAMES);

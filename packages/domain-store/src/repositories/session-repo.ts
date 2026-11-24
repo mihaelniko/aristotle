@@ -619,6 +619,11 @@ export interface SessionRepo {
   getSession(id: string): StudySession | null;
   listSessions(courseId?: string): StudySession[];
   updateSession(id: string, patch: UpdateSessionPatch): StudySession | null;
+  syncAgendaConcepts(
+    sessionId: string,
+    items: SessionAgendaItemDto[],
+    options?: { updateOnly?: boolean }
+  ): StudySession | null;
 
   appendTurn(input: AppendTurnInput): SessionTurn;
   listTurns(sessionId: string): SessionTurn[];
@@ -783,6 +788,58 @@ export function createSessionRepo(db: AristotleDb, deps: SessionRepoDeps): Sessi
         id
       );
     return getSession(id);
+  }
+
+  function syncAgendaConcepts(
+    sessionId: string,
+    items: SessionAgendaItemDto[],
+    options?: { updateOnly?: boolean }
+  ): StudySession | null {
+    if (items.length === 0) {
+      return getSession(sessionId);
+    }
+    return db.withTransaction(() => {
+      const existing = getSession(sessionId);
+      if (!existing) {
+        return null;
+      }
+
+      const nextAgenda = existing.agenda.map((entry) => ({ ...entry }));
+      const indexByConceptId = new Map<string, number>();
+      for (let i = 0; i < nextAgenda.length; i++) {
+        indexByConceptId.set(nextAgenda[i].conceptId, i);
+      }
+
+      let changed = false;
+      for (const incoming of items) {
+        const idx = indexByConceptId.get(incoming.conceptId);
+        if (idx !== undefined) {
+          const prev = nextAgenda[idx];
+          if (prev.title !== incoming.title || prev.status !== incoming.status) {
+            nextAgenda[idx] = {
+              conceptId: incoming.conceptId,
+              title: incoming.title,
+              status: incoming.status,
+            };
+            changed = true;
+          }
+        } else if (!options?.updateOnly) {
+          indexByConceptId.set(incoming.conceptId, nextAgenda.length);
+          nextAgenda.push({
+            conceptId: incoming.conceptId,
+            title: incoming.title,
+            status: incoming.status,
+          });
+          changed = true;
+        }
+      }
+
+      if (!changed) {
+        return existing;
+      }
+
+      return updateSession(sessionId, { agenda: nextAgenda });
+    });
   }
 
   // ── Session Turns (Atomic Seq) ────────────────────────────────────────────
@@ -1748,6 +1805,7 @@ export function createSessionRepo(db: AristotleDb, deps: SessionRepoDeps): Sessi
     getSession,
     listSessions,
     updateSession,
+    syncAgendaConcepts,
     appendTurn,
     listTurns,
     recordFocusHeartbeat,

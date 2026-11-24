@@ -305,6 +305,11 @@ export interface ConceptRepo {
   updateConcept(id: string, patch: UpdateConceptPatch): ConceptNode | null;
   deleteConcept(id: string): boolean;
   upsertLectureConcepts(lectureId: string, concepts: UpsertConceptInput[]): ConceptNode[];
+  upsertCourseConcepts(
+    courseId: string,
+    lectureId: string | null,
+    concepts: UpsertConceptInput[]
+  ): ConceptNode[];
   addConceptEdge(courseId: string, prerequisiteId: string, dependentId: string): ConceptEdge;
   removeConceptEdge(courseId: string, prerequisiteId: string, dependentId: string): boolean;
   getConcept(id: string): ConceptNode | null;
@@ -607,30 +612,39 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
     return Number(res.changes) > 0;
   }
 
-  function upsertLectureConcepts(
-    lectureId: string,
+  function upsertCourseConcepts(
+    courseId: string,
+    lectureId: string | null,
     concepts: UpsertConceptInput[]
   ): ConceptNode[] {
     return db.withTransaction(() => {
-      const lectureRow = db.raw
-        .prepare('SELECT id, course_id FROM lectures WHERE id = ?')
-        .get(lectureId) as unknown as { id: string; course_id: string } | undefined;
-
-      if (!lectureRow) {
-        throw new ConceptError('ERR_LECTURE_NOT_FOUND', `Lecture ${lectureId} not found.`);
+      const courseRow = db.raw
+        .prepare('SELECT id FROM courses WHERE id = ?')
+        .get(courseId) as unknown as { id: string } | undefined;
+      if (!courseRow) {
+        throw new ConceptError('ERR_COURSE_NOT_FOUND', `Course ${courseId} not found.`);
       }
 
-      const courseId = lectureRow.course_id;
+      if (lectureId !== null) {
+        assertLectureInCourse(lectureId, courseId);
+      }
+
       const now = nowIso();
       const resultIds: string[] = [];
       const pendingEdges: Array<{ prereqId: string; dependentId: string }> = [];
 
-      const findByTitleStmt = db.raw.prepare(
+      const findByLectureTitleStmt = db.raw.prepare(
         'SELECT id FROM concept_nodes WHERE lecture_id = ? AND LOWER(title) = LOWER(?)'
+      );
+      const findUnlinkedByCourseTitleStmt = db.raw.prepare(
+        'SELECT id FROM concept_nodes WHERE course_id = ? AND lecture_id IS NULL AND LOWER(title) = LOWER(?)'
+      );
+      const findByCourseTitleStmt = db.raw.prepare(
+        'SELECT id FROM concept_nodes WHERE course_id = ? AND LOWER(title) = LOWER(?)'
       );
       const updateStmt = db.raw.prepare(
         `UPDATE concept_nodes SET
-          lecture_id = ?, title = ?,
+          lecture_id = COALESCE(?, lecture_id), title = ?,
           summary = COALESCE(?, summary),
           source_asset_id = COALESCE(?, source_asset_id),
           source_page_start = COALESCE(?, source_page_start),
@@ -649,20 +663,39 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
 
       for (let idx = 0; idx < concepts.length; idx++) {
         const item = concepts[idx];
+        const trimmedTitle = item.title.trim();
         const sortOrder = item.sortOrder ?? idx;
         let resolvedId: string | null = null;
+
+        if (item.sourceAssetId) {
+          assertAssetInCourse(item.sourceAssetId, courseId);
+        }
 
         if (item.id) {
           const existing = getConcept(item.id);
           if (existing && existing.courseId === courseId) {
             resolvedId = existing.id;
           }
-        } else {
-          const byTitle = findByTitleStmt.get(lectureId, item.title.trim()) as
+        } else if (lectureId !== null) {
+          const byLectureTitle = findByLectureTitleStmt.get(lectureId, trimmedTitle) as
             | { id: string }
             | undefined;
-          if (byTitle) {
-            resolvedId = byTitle.id;
+          if (byLectureTitle) {
+            resolvedId = byLectureTitle.id;
+          } else {
+            const byUnlinkedTitle = findUnlinkedByCourseTitleStmt.get(courseId, trimmedTitle) as
+              | { id: string }
+              | undefined;
+            if (byUnlinkedTitle) {
+              resolvedId = byUnlinkedTitle.id;
+            }
+          }
+        } else {
+          const byCourseTitle = findByCourseTitleStmt.get(courseId, trimmedTitle) as
+            | { id: string }
+            | undefined;
+          if (byCourseTitle) {
+            resolvedId = byCourseTitle.id;
           }
         }
 
@@ -674,7 +707,7 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
           );
           updateStmt.run(
             lectureId,
-            item.title,
+            trimmedTitle,
             item.summary ?? null,
             item.sourceAssetId ?? null,
             item.sourcePageStart ?? null,
@@ -691,7 +724,7 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
             resolvedId,
             courseId,
             lectureId,
-            item.title,
+            trimmedTitle,
             item.summary ?? '',
             item.sourceAssetId ?? null,
             item.sourcePageStart ?? null,
@@ -718,6 +751,21 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
 
       return resultIds.map((id) => getConcept(id)!);
     });
+  }
+
+  function upsertLectureConcepts(
+    lectureId: string,
+    concepts: UpsertConceptInput[]
+  ): ConceptNode[] {
+    const lectureRow = db.raw
+      .prepare('SELECT id, course_id FROM lectures WHERE id = ?')
+      .get(lectureId) as unknown as { id: string; course_id: string } | undefined;
+
+    if (!lectureRow) {
+      throw new ConceptError('ERR_LECTURE_NOT_FOUND', `Lecture ${lectureId} not found.`);
+    }
+
+    return upsertCourseConcepts(lectureRow.course_id, lectureId, concepts);
   }
 
   function getConceptGraph(courseId: string): ConceptGraph {
@@ -1082,6 +1130,7 @@ export function createConceptRepo(db: AristotleDb): ConceptRepo {
     updateConcept,
     deleteConcept,
     upsertLectureConcepts,
+    upsertCourseConcepts,
     addConceptEdge,
     removeConceptEdge,
     getConcept,

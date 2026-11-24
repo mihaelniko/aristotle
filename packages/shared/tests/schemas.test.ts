@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_AIDS,
+  ALLOWED_STAGE_TRANSITIONS,
   AllowedAidsSchema,
   ARISTOTLE_TOOL_NAMES,
   AristotleToolNameSchema,
@@ -35,6 +36,7 @@ import {
   ExamKindSchema,
   ExamStatusSchema,
   GradingRulesSchema,
+  isValidStageTransition,
   LECTURE_STATUSES,
   LectureStatusSchema,
   MASTERY_CHECK_METHODS,
@@ -204,7 +206,15 @@ describe('shared schemas and prompt helpers', () => {
     expect(ErrorRootCauseSchema.options).toEqual(ERROR_ROOT_CAUSES);
     expect(AssessmentCategorySchema.options).toEqual(ASSESSMENT_CATEGORIES);
     expect(AristotleToolNameSchema.options).toEqual(ARISTOTLE_TOOL_NAMES);
-    expect(ARISTOTLE_TOOL_NAMES).toHaveLength(18);
+    expect(ARISTOTLE_TOOL_NAMES).toHaveLength(19);
+    expect(ARISTOTLE_TOOL_NAMES).toContain('transition_session_stage');
+    expect(ALLOWED_STAGE_TRANSITIONS.Setup).toEqual(['WarmUp', 'CoreWork', 'NewsIntake']);
+    expect(isValidStageTransition('Setup', 'CoreWork')).toBe(true);
+    expect(isValidStageTransition('Setup', 'WrapUp')).toBe(false);
+    expect(isValidStageTransition('CoreWork', 'MasteryGate')).toBe(true);
+    expect(isValidStageTransition('MasteryGate', 'CoreWork')).toBe(true);
+    expect(isValidStageTransition('NewsIntake', 'WrapUp')).toBe(true);
+    expect(isValidStageTransition('WrapUp', 'CoreWork')).toBe(false);
   });
 
   it('validates GradingRulesSchema, CreateSessionRequestSchema, and SessionDossierSchema', () => {
@@ -545,6 +555,10 @@ describe('shared schemas and prompt helpers', () => {
     expect(lecturePrompt).toContain('Direct, Honest Correction');
     expect(lecturePrompt).toContain('Zero Charitable Mind-Reading');
     expect(lecturePrompt).toContain('Do not advance past an open question or unverified concept');
+    expect(lecturePrompt).toContain('transition_session_stage');
+    expect(lecturePrompt).toContain('upsert_lecture_concepts');
+    expect(lecturePrompt).toContain('update_steps');
+    expect(lecturePrompt).toContain('omit `lecture_id`');
     expect(timedPreSubmitPrompt).toContain('Proctor Lock strictly overrides all feedback and hints');
   });
 });

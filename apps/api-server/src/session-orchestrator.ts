@@ -24,6 +24,7 @@ import {
 } from '@aristotle/domain-store';
 import {
   buildTutorSystemPrompt,
+  isValidStageTransition,
   wrapUntrustedMaterial,
   type AllowedAids,
   type CreateSessionRequest,
@@ -69,32 +70,28 @@ export interface SessionOrchestratorOptions {
   getApiBaseUrl: () => string;
 }
 
-/**
- * Valid stage edges per Step 0 §5.2:
- * Setup -> WarmUp
- * Setup -> CoreWork (LowEnergyWin or direct core start)
- * Setup -> NewsIntake (early exit)
- * WarmUp -> CoreWork
- * WarmUp -> NewsIntake (early exit)
- * CoreWork <-> MasteryGate
- * CoreWork -> NewsIntake
- * MasteryGate -> NewsIntake
- * NewsIntake -> WrapUp
- */
-const ALLOWED_STAGE_TRANSITIONS: Record<SessionStage, ReadonlySet<SessionStage>> = {
-  Setup: new Set<SessionStage>(['WarmUp', 'CoreWork', 'NewsIntake']),
-  WarmUp: new Set<SessionStage>(['CoreWork', 'NewsIntake']),
-  CoreWork: new Set<SessionStage>(['MasteryGate', 'NewsIntake']),
-  MasteryGate: new Set<SessionStage>(['CoreWork', 'NewsIntake']),
-  NewsIntake: new Set<SessionStage>(['WrapUp']),
-  WrapUp: new Set<SessionStage>([]),
-};
+export { isValidStageTransition };
 
-export function isValidStageTransition(from: SessionStage, to: SessionStage): boolean {
-  if (from === to) {
-    return true;
+function normalizeToolBaseName(rawName: unknown): string {
+  if (typeof rawName !== 'string') {
+    return '';
   }
-  return ALLOWED_STAGE_TRANSITIONS[from].has(to);
+  const trimmed = rawName.trim();
+  const scopedMatch =
+    /^(?:mcp__aristotle__|mcp_aristotle_|aristotle[/:.])([a-z0-9_]+)$/i.exec(trimmed);
+  return (scopedMatch?.[1] ?? trimmed).toLowerCase();
+}
+
+function detectNewsIntakeCue(text: string): boolean {
+  return /\bbefore we wrap up\b[\s\S]{0,160}\b(?:lecturer|canvas|mention anything new|shifted deadlines|exam scope|anything we didn't finish)\b/i.test(
+    text
+  );
+}
+
+function detectMasteryGateCue(text: string): boolean {
+  return /\b(?:teach[- ]?back|minitwist|mini[- ]?twist|spot[- ]?flaw|mastery (?:check|verification|gate))\b/i.test(
+    text
+  );
 }
 
 export function extractSlideCitations(
@@ -330,6 +327,10 @@ export class SessionOrchestrator {
     return matchedSessionId;
   }
 
+  isTurnActive(sessionId: string): boolean {
+    return this.activeTurnSessions.has(sessionId);
+  }
+
   registerWsClient(sessionId: string, socket: WsLikeSocket): void {
     let clients = this.wsClients.get(sessionId);
     if (!clients) {
@@ -513,7 +514,23 @@ export class SessionOrchestrator {
       throw new HttpError(404, 'ERR_COURSE_NOT_FOUND', `Course '${req.courseId}' not found.`);
     }
 
-    const linkedLectureIds = req.linkedLectureIds ?? [];
+    let sanitizedActiveAssetId: string | null = req.activeAssetId ?? null;
+    let activeAssetLectureId: string | null = null;
+    if (sanitizedActiveAssetId) {
+      const asset = this.store.academic.getMaterialAsset(sanitizedActiveAssetId);
+      if (!asset || asset.courseId !== req.courseId) {
+        sanitizedActiveAssetId = null;
+      } else if (asset.lectureId) {
+        activeAssetLectureId = asset.lectureId;
+      }
+    }
+
+    const linkedLectureIds =
+      req.linkedLectureIds && req.linkedLectureIds.length > 0
+        ? req.linkedLectureIds
+        : activeAssetLectureId
+          ? [activeAssetLectureId]
+          : [];
     const targetConceptIds = req.targetConceptIds ?? [];
     const agenda = this.buildInitialAgenda(req.courseId, linkedLectureIds, targetConceptIds);
     const learnerProfile = this.store.queue.getLearnerProfile();
@@ -521,14 +538,6 @@ export class SessionOrchestrator {
       ? Math.max(5, Math.min(240, Math.floor(learnerProfile.pacingProfile.comfortableSessionMinutes)))
       : 45;
     const defaultDuration = req.mode === 'LowEnergyWin' ? 15 : comfortableMin;
-
-    let sanitizedActiveAssetId: string | null = req.activeAssetId ?? null;
-    if (sanitizedActiveAssetId) {
-      const asset = this.store.academic.getMaterialAsset(sanitizedActiveAssetId);
-      if (!asset || asset.courseId !== req.courseId) {
-        sanitizedActiveAssetId = null;
-      }
-    }
     if (req.mode === 'ExamPrepTimedSimulation' && sanitizedActiveAssetId !== null) {
       const lock = this.resolveTimedExamLockContext({
         courseId: req.courseId,
@@ -984,7 +993,14 @@ export class SessionOrchestrator {
   ): void {
     const now = nowIso();
     const current = this.store.sessions.getSession(sessionId);
-    if (current && current.status === 'Active') {
+    if (!current || current.status === 'Completed' || current.status === 'Abandoned') {
+      if (code === 'SUBPROCESS_CRASHED' || code === 'INTERNAL') {
+        this.handles.delete(sessionId);
+      }
+      return;
+    }
+
+    if (current.status === 'Active') {
       this.store.sessions.recordFocusHeartbeat(sessionId, now, true);
     }
 
@@ -1103,6 +1119,7 @@ export class SessionOrchestrator {
         frame.attachments
       );
 
+      const stageBeforeTurn = session.stage;
       const turnId = newId();
       const nextSeq = studentTurn.seq + 1;
       this.broadcast(sessionId, {
@@ -1230,6 +1247,83 @@ export class SessionOrchestrator {
         tokenEstimate: cumulativeTokens,
         recommendHandoff,
       });
+
+      const postTurnSession = this.store.sessions.getSession(sessionId) ?? refreshedSession;
+      if (postTurnSession.status === 'Completed' || postTurnSession.status === 'Abandoned') {
+        this.broadcast(sessionId, {
+          type: 'session.snapshot',
+          session: this.toHydratedDto(postTurnSession),
+        });
+        const liveHandle = this.handles.get(sessionId);
+        if (liveHandle) {
+          this.handles.delete(sessionId);
+          this.internalTokens.delete(sessionId);
+          try {
+            await this.runtimeAdapter.endSession(liveHandle);
+          } catch {
+            // Best-effort cleanup after MCP-triggered finalize_session_wrapup
+          }
+        }
+      } else if (
+        postTurnSession.status === 'Active' &&
+        postTurnSession.stage === stageBeforeTurn
+      ) {
+        const calledTools = new Set(
+          toolCalls.map((tc) => normalizeToolBaseName(tc.toolName)).filter(Boolean)
+        );
+        if (!calledTools.has('transition_session_stage')) {
+          const tutorTurnCount = allTurns.filter((t) => t.role === 'tutor').length;
+          let fallbackStage: SessionStage | null = null;
+
+          if (
+            detectNewsIntakeCue(contentMd) &&
+            isValidStageTransition(postTurnSession.stage, 'NewsIntake')
+          ) {
+            fallbackStage = 'NewsIntake';
+          } else if (postTurnSession.stage === 'Setup') {
+            const hasDueRecalls =
+              postTurnSession.mode !== 'LowEnergyWin' &&
+              postTurnSession.mode !== 'ExamPrepTimedSimulation' &&
+              this.store.concepts.listDueColdRecalls(postTurnSession.courseId, nowIso()).length > 0;
+            const startedTeachingMaterial =
+              calledTools.has('read_slide_page') || calledTools.has('upsert_lecture_concepts');
+            fallbackStage = hasDueRecalls && !startedTeachingMaterial ? 'WarmUp' : 'CoreWork';
+          } else if (postTurnSession.stage === 'WarmUp') {
+            if (
+              calledTools.has('read_slide_page') ||
+              calledTools.has('upsert_lecture_concepts') ||
+              tutorTurnCount >= 2
+            ) {
+              fallbackStage = 'CoreWork';
+            }
+          } else if (postTurnSession.stage === 'CoreWork') {
+            if (detectMasteryGateCue(contentMd)) {
+              fallbackStage = 'MasteryGate';
+            }
+          } else if (postTurnSession.stage === 'MasteryGate') {
+            if (
+              (calledTools.has('read_slide_page') ||
+                calledTools.has('upsert_lecture_concepts')) &&
+              !detectMasteryGateCue(contentMd) &&
+              !calledTools.has('record_mastery_check')
+            ) {
+              fallbackStage = 'CoreWork';
+            }
+          }
+
+          if (
+            fallbackStage !== null &&
+            fallbackStage !== postTurnSession.stage &&
+            isValidStageTransition(postTurnSession.stage, fallbackStage)
+          ) {
+            this.store.sessions.updateSession(sessionId, { stage: fallbackStage });
+            this.broadcast(sessionId, {
+              type: 'stage.changed',
+              stage: fallbackStage,
+            });
+          }
+        }
+      }
     } finally {
       this.activeTurnSessions.delete(sessionId);
     }

@@ -8,7 +8,12 @@ import {
   Square,
 } from 'lucide-react';
 import { Link, useInRouterContext } from 'react-router-dom';
-import type { SessionMode, SessionStage, SessionStatus } from '@aristotle/shared';
+import {
+  ALLOWED_STAGE_TRANSITIONS,
+  type SessionMode,
+  type SessionStage,
+  type SessionStatus,
+} from '@aristotle/shared';
 import type { WsConnectionState } from '../../lib/api-client.js';
 
 export interface SessionTopBarProps {
@@ -26,6 +31,8 @@ export interface SessionTopBarProps {
   onStageChange?: (nextStage: SessionStage) => void;
   onToggleAgenda?: () => void;
   agendaOpen?: boolean;
+  agendaCount?: number;
+  agendaSolidCount?: number;
   connectionState?: WsConnectionState;
   endingSession?: boolean;
 }
@@ -46,14 +53,6 @@ const STAGE_LABELS: Record<string, string> = {
   MasteryGate: 'Mastery Gate',
   NewsIntake: 'News Intake',
   WrapUp: 'Wrap-Up',
-};
-
-const NEXT_STAGE_MAP: Partial<Record<SessionStage, SessionStage[]>> = {
-  Setup: ['WarmUp', 'CoreWork', 'NewsIntake'],
-  WarmUp: ['CoreWork', 'NewsIntake'],
-  CoreWork: ['MasteryGate', 'NewsIntake'],
-  MasteryGate: ['CoreWork', 'NewsIntake'],
-  NewsIntake: ['WrapUp'],
 };
 
 export function formatFocusDuration(totalSeconds: number): string {
@@ -78,6 +77,8 @@ export function SessionTopBar({
   onStageChange,
   onToggleAgenda,
   agendaOpen = false,
+  agendaCount = 0,
+  agendaSolidCount = 0,
   connectionState,
   endingSession = false,
 }: SessionTopBarProps) {
@@ -89,7 +90,7 @@ export function SessionTopBar({
     ? `Assignment Coach • Hint Tier ${hintTier}/4`
     : (MODE_LABELS[mode] ?? mode);
   const stageDisplay = STAGE_LABELS[stage] ?? stage;
-  const availableNextStages = NEXT_STAGE_MAP[stage as SessionStage] ?? [];
+  const availableNextStages = ALLOWED_STAGE_TRANSITIONS[stage as SessionStage] ?? [];
 
   return (
     <div
@@ -284,7 +285,20 @@ export function SessionTopBar({
             }
           >
             <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />
-            Agenda
+            <span>Agenda</span>
+            {agendaCount > 0 && (
+              <span
+                className="font-mono-code text-[10px] tabular-nums px-1 py-0.2 rounded"
+                style={{
+                  backgroundColor: agendaOpen
+                    ? 'color-mix(in srgb, var(--accent-primary) 18%, transparent)'
+                    : 'var(--bg-canvas)',
+                  color: agendaOpen ? 'var(--accent-primary)' : 'var(--ink-secondary)',
+                }}
+              >
+                {agendaSolidCount}/{agendaCount}
+              </span>
+            )}
           </button>
         )}
 

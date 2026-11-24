@@ -164,11 +164,13 @@ export function StudyDeskPage() {
   const isDraggingDividerRef = useRef(false);
   const hydratedAttemptIdRef = useRef<string | null>(null);
   const defaultExamTabAppliedRef = useRef<string | null>(null);
+  const hasAutoOpenedAgendaRef = useRef(false);
 
   const sessionQuery = useQuery({
     queryKey: ['session', sessionId],
     queryFn: () => apiClient.getSession(sessionId),
     enabled: Boolean(sessionId),
+    refetchOnWindowFocus: false,
   });
 
   const courseId = session?.courseId ?? sessionQuery.data?.courseId ?? '';
@@ -256,13 +258,17 @@ export function StudyDeskPage() {
     setTurns(hydrated.turns ?? []);
     setProposals(hydrated.proposals ?? []);
     setActiveFocusSec(hydrated.activeFocusSec ?? 0);
-    setActiveAssetId(hydrated.activeAssetId ?? null);
-    setCurrentPage(
+    setActiveAssetId((prev) => hydrated.activeAssetId ?? prev ?? null);
+    setCurrentPage((prev) =>
       hydrated.activePageNumber && hydrated.activePageNumber >= 1
         ? hydrated.activePageNumber
-        : 1
+        : prev || 1
     );
-    if (hydrated.status === 'Active') {
+    if (
+      hydrated.status === 'Active' ||
+      hydrated.status === 'Completed' ||
+      hydrated.status === 'Abandoned'
+    ) {
       setAutoPausedIdle(false);
       setRuntimeError(null);
     }
@@ -335,6 +341,7 @@ export function StudyDeskPage() {
   useEffect(() => {
     hydratedAttemptIdRef.current = null;
     defaultExamTabAppliedRef.current = null;
+    hasAutoOpenedAgendaRef.current = false;
     setSession(null);
     setAttemptDetail(null);
     setExamDraftAnswers({});
@@ -474,6 +481,10 @@ export function StudyDeskPage() {
           );
           break;
         case 'concept.updated':
+          if (!hasAutoOpenedAgendaRef.current) {
+            hasAutoOpenedAgendaRef.current = true;
+            setAgendaOpen(true);
+          }
           setConcepts((prev) => {
             const exists = prev.some((c) => c.id === frame.concept.id);
             return exists
@@ -526,6 +537,12 @@ export function StudyDeskPage() {
           break;
         case 'stage.changed':
           setSession((prev) => (prev ? { ...prev, stage: frame.stage } : prev));
+          if (frame.stage === 'WrapUp') {
+            void queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+            void queryClient.invalidateQueries({ queryKey: ['analytics-overview'] });
+            void queryClient.invalidateQueries({ queryKey: ['gamification'] });
+            void queryClient.invalidateQueries({ queryKey: ['catchup'] });
+          }
           break;
         case 'timer.tick':
           setActiveFocusSec(frame.activeFocusSec);
@@ -626,6 +643,14 @@ export function StudyDeskPage() {
       sourceAssetId: node.sourceAssetId ?? null,
     }));
   }, [concepts, session?.agenda]);
+
+  const agendaSolidCount = useMemo(
+    () =>
+      agendaConcepts.filter(
+        (c) => c.masteryState === 'Solid' || c.masteryState === 'ExamReady'
+      ).length,
+    [agendaConcepts]
+  );
 
   const handlePageChange = useCallback(
     (nextPage: number) => {
@@ -1086,6 +1111,8 @@ export function StudyDeskPage() {
         onStageChange={handleStageChange}
         onToggleAgenda={() => setAgendaOpen((o) => !o)}
         agendaOpen={agendaOpen}
+        agendaCount={agendaConcepts.length}
+        agendaSolidCount={agendaSolidCount}
         connectionState={connectionState}
         endingSession={endingSession}
       />

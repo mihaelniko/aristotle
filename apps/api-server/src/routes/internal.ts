@@ -45,6 +45,19 @@ export async function registerInternalRoutes(
 
       const frame = parseBody(WsServerFrameSchema, request.body);
       deps.orchestrator.broadcast(sessionId, frame);
+      if (
+        frame.type === 'stage.changed' &&
+        frame.stage === 'WrapUp' &&
+        !deps.orchestrator.isTurnActive(sessionId)
+      ) {
+        const hydrated = deps.orchestrator.getHydratedSession(sessionId);
+        if (hydrated && (hydrated.status === 'Completed' || hydrated.status === 'Abandoned')) {
+          deps.orchestrator.broadcast(sessionId, {
+            type: 'session.snapshot',
+            session: hydrated,
+          });
+        }
+      }
       return { ok: true };
     }
   );

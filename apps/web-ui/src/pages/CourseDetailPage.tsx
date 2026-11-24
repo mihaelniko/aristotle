@@ -411,6 +411,7 @@ export function CourseDetailPage() {
               onClick={() =>
                 startSessionMutation.mutate({
                   mode: 'LectureLearning',
+                  lectureId: newestPdfAsset?.lectureId ?? undefined,
                   activeAssetId: newestPdfAsset?.id ?? null,
                 })
               }

@@ -967,4 +967,162 @@ describe('api-server session lifecycle, WS streaming, crash recovery, and intern
     expect(recoveredRes.json().pausedAt).toBeNull();
     expect(app.aristotleStore.sessions.getSession(created.id)?.status).toBe('Active');
   });
+
+  it('auto-advances stages across turns as fallback, syncs Completed snapshot after MCP wrap-up, and ignores crashes on Completed sessions', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aristotle-api-stage-'));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    let activeSessionIdForMock = '';
+    let storeRef: ReturnType<typeof createDomainStore> | null = null;
+    const mock = new MockRuntimeAdapter({
+      replyGenerator: async ({ turnIndex, handle }) => {
+        activeSessionIdForMock = handle.sessionId;
+        if (turnIndex === 0) {
+          return {
+            text: 'Let us walk through alphabets and words from [p.2]. What is the difference between {epsilon} and the empty set?',
+            toolCalls: [
+              {
+                toolName: 'mcp_aristotle_read_slide_page',
+                argsPreview: '{"page_number":2}',
+                ok: true,
+                summary: 'Read p.2',
+              },
+            ],
+          };
+        }
+        if (turnIndex === 1) {
+          return {
+            text: 'Final MiniTwist check for Lecture 1 ([p.29]): how would you adjust the accepting set F for union instead of intersection?',
+          };
+        }
+        if (turnIndex === 2) {
+          return {
+            text: 'That wraps up Lecture 1! Before we wrap up: did the lecturer or Canvas mention anything new for this course — shifted deadlines, exam scope hints, newly posted exercises, or anything we didn\'t finish today?',
+          };
+        }
+        // Turn 3: simulate MCP finalize_session_wrapup mutating SQLite during the turn
+        if (storeRef) {
+          storeRef.sessions.finalizeWrapUp(handle.sessionId, {
+            summaryMd: '# Wrap-Up Summary\nCovered Lecture 1 cleanly.',
+            completedConceptIds: [],
+          });
+        }
+        return {
+          text: 'All wrapped up! Summary exported.',
+          toolCalls: [
+            {
+              toolName: 'mcp_aristotle_finalize_session_wrapup',
+              argsPreview: '{}',
+              ok: true,
+              summary: 'Finalized wrap-up',
+            },
+          ],
+        };
+      },
+    });
+
+    const app = await buildApiServer({
+      dataRoot: dir,
+      runtimeAdapter: mock,
+      enableTestHooks: true,
+    });
+    cleanups.push(() => app.close());
+    storeRef = app.aristotleStore;
+    const addr = await app.listen({ host: '127.0.0.1', port: 0 });
+
+    const q = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/quartiles',
+        payload: {
+          academicYearLabel: '2026-2027',
+          number: 2,
+          startDate: '2026-11-09',
+          endDate: '2027-01-24',
+          examStartDate: '2027-01-11',
+          examEndDate: '2027-01-24',
+        },
+      })
+    ).json();
+    const c = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/courses',
+        payload: { quartileId: q.id, code: '2IRR90', name: 'Automata', archetype: 'MathTheory' },
+      })
+    ).json();
+
+    const created = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/sessions',
+        payload: { courseId: c.id, mode: 'LectureLearning' },
+      })
+    ).json();
+    expect(created.stage).toBe('Setup');
+
+    const ws = new WebSocket(`${addr.replace('http', 'ws')}/ws/sessions/${created.id}`);
+    const frames: Array<Record<string, unknown>> = [];
+    const waitForFrame = (predicate: (f: Record<string, unknown>) => boolean, timeoutMs = 4000) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const existing = frames.find(predicate);
+        if (existing) {
+          resolve(existing);
+          return;
+        }
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for WS frame')), timeoutMs);
+        const onMsg = (raw: WebSocket.RawData) => {
+          const parsed = JSON.parse(raw.toString()) as Record<string, unknown>;
+          if (predicate(parsed)) {
+            clearTimeout(timer);
+            ws.off('message', onMsg);
+            resolve(parsed);
+          }
+        };
+        ws.on('message', onMsg);
+      });
+    ws.on('message', (raw) => {
+      frames.push(JSON.parse(raw.toString()) as Record<string, unknown>);
+    });
+
+    await waitForFrame((f) => f.type === 'session.snapshot');
+
+    // Turn 1: Setup -> CoreWork automatically
+    ws.send(JSON.stringify({ type: 'turn.send', clientMessageId: 'm1', text: 'Teach me Lecture 1' }));
+    await waitForFrame((f) => f.type === 'stage.changed' && f.stage === 'CoreWork');
+    expect(app.aristotleStore.sessions.getSession(created.id)?.stage).toBe('CoreWork');
+
+    // Turn 2: CoreWork -> MasteryGate on MiniTwist verification cue
+    ws.send(JSON.stringify({ type: 'turn.send', clientMessageId: 'm2', text: 'One word vs zero words' }));
+    await waitForFrame((f) => f.type === 'stage.changed' && f.stage === 'MasteryGate');
+    expect(app.aristotleStore.sessions.getSession(created.id)?.stage).toBe('MasteryGate');
+
+    // Turn 3: MasteryGate -> NewsIntake on mandatory intake ritual cue
+    ws.send(JSON.stringify({ type: 'turn.send', clientMessageId: 'm3', text: '(FA x Q) U (P x FB)' }));
+    await waitForFrame((f) => f.type === 'stage.changed' && f.stage === 'NewsIntake');
+    expect(app.aristotleStore.sessions.getSession(created.id)?.stage).toBe('NewsIntake');
+
+    // Turn 4: MCP finalize_session_wrapup -> broadcasts Completed session.snapshot and ignores trailing crash
+    ws.send(JSON.stringify({ type: 'turn.send', clientMessageId: 'm4', text: 'nope' }));
+    const completedSnapshot = await waitForFrame(
+      (f) =>
+        f.type === 'session.snapshot' &&
+        typeof f.session === 'object' &&
+        f.session !== null &&
+        (f.session as { status?: string }).status === 'Completed'
+    );
+    expect((completedSnapshot.session as { stage: string; summaryMd: string }).stage).toBe('WrapUp');
+    expect((completedSnapshot.session as { summaryMd: string }).summaryMd).toContain('Wrap-Up Summary');
+
+    // Trailing unexpected subprocess crash on a Completed session must NOT overwrite status back to Paused
+    expect(activeSessionIdForMock).toBe(created.id);
+    app.aristotleOrchestrator.handleUnexpectedCrash(
+      created.id,
+      'SUBPROCESS_CRASHED',
+      'Process exited after wrap-up'
+    );
+    expect(app.aristotleStore.sessions.getSession(created.id)?.status).toBe('Completed');
+    expect(frames.some((f) => f.type === 'turn.error' && f.code === 'SUBPROCESS_CRASHED')).toBe(false);
+
+    ws.close();
+  });
 });

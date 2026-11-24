@@ -182,6 +182,15 @@ const PERMISSION_MATRIX: Record<AristotleToolName, ModeToolRules> = {
     LowEnergyWin: true,
     CatchUpTriage: true,
   },
+  transition_session_stage: {
+    LectureLearning: true,
+    AssignmentCoach: true,
+    ExamPrepCoached: true,
+    TimedSimPre: 'deny',
+    TimedSimPost: true,
+    LowEnergyWin: true,
+    CatchUpTriage: true,
+  },
   finalize_session_wrapup: {
     LectureLearning: true,
     AssignmentCoach: true,

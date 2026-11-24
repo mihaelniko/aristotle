@@ -8,14 +8,17 @@ import {
   type StudySession,
 } from '@aristotle/domain-store';
 import {
+  ALLOWED_STAGE_TRANSITIONS,
   ARISTOTLE_TOOL_NAMES,
   CatchUpKindSchema,
   ErrorRootCauseSchema,
+  isValidStageTransition,
   LearnerProfileAdditionTypeSchema,
   MasteryCheckMethodSchema,
   MasteryCheckOutcomeSchema,
   ProposalKindSchema,
   SessionDossierSchema,
+  SessionStageSchema,
   SyntheticExamDifficultySchema,
   TriageTierSchema,
   wrapUntrustedMaterial,
@@ -438,7 +441,7 @@ const GetExamBlueprintSchema = z.object({
 });
 
 const UpsertLectureConceptsSchema = z.object({
-  lecture_id: z.string().uuid(),
+  lecture_id: z.string().uuid().nullable().optional(),
   concepts: z
     .array(
       z.object({
@@ -559,6 +562,11 @@ const UpdateLearnerProfileSchema = z.object({
   addition_type: LearnerProfileAdditionTypeSchema,
   observation: z.string().min(8).max(400),
   domain: z.string().optional(),
+});
+
+const TransitionSessionStageSchema = z.object({
+  next_stage: SessionStageSchema,
+  reason: z.string().max(300).optional(),
 });
 
 const FinalizeSessionWrapUpSchema = z.object({
@@ -939,20 +947,39 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
   upsert_lecture_concepts: {
     name: 'upsert_lecture_concepts',
     description:
-      'Upsert atomic lecture concepts and acyclic prerequisite edges (rejects DAG cycles) and emit concept.updated.',
+      'Upsert atomic concepts for the active lecture or course (lecture_id is optional and defaults to the session\'s linked lecture or course-level agenda), enforce acyclic prerequisite edges, sync the live session agenda, and emit concept.updated.',
     inputSchema: UpsertLectureConceptsSchema,
     async handler(args, ctx) {
       const parsed = UpsertLectureConceptsSchema.parse(args);
-      const lecture = ctx.runtime.store.academic.getLecture(parsed.lecture_id);
-      if (!lecture) {
-        throw new McpToolError('ERR_LECTURE_NOT_FOUND', `Lecture ${parsed.lecture_id} not found.`);
+      let resolvedLectureId: string | null = null;
+      let lectureTitle: string | null = null;
+
+      if (parsed.lecture_id) {
+        const lecture = ctx.runtime.store.academic.getLecture(parsed.lecture_id);
+        if (!lecture) {
+          throw new McpToolError('ERR_LECTURE_NOT_FOUND', `Lecture ${parsed.lecture_id} not found.`);
+        }
+        if (lecture.courseId !== ctx.session.courseId) {
+          throw new McpToolError(
+            'ERR_CROSS_COURSE_DENIED',
+            `Lecture ${parsed.lecture_id} does not belong to the active session course.`
+          );
+        }
+        resolvedLectureId = lecture.id;
+        lectureTitle = lecture.title;
+      } else if (ctx.session.linkedLectureIds.length > 0) {
+        const linked = ctx.runtime.store.academic.getLecture(ctx.session.linkedLectureIds[0]);
+        if (linked && linked.courseId === ctx.session.courseId) {
+          resolvedLectureId = linked.id;
+          lectureTitle = linked.title;
+        }
       }
-      if (lecture.courseId !== ctx.session.courseId) {
-        throw new McpToolError(
-          'ERR_CROSS_COURSE_DENIED',
-          `Lecture ${parsed.lecture_id} does not belong to the active session course.`
-        );
-      }
+
+      const activeAsset = ctx.session.activeAssetId
+        ? ctx.runtime.store.academic.getMaterialAsset(ctx.session.activeAssetId)
+        : null;
+      const defaultSourceAssetId =
+        activeAsset && activeAsset.courseId === ctx.session.courseId ? activeAsset.id : null;
 
       for (const item of parsed.concepts) {
         if (item.source_asset_id) {
@@ -968,6 +995,13 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
               'ERR_CROSS_COURSE_DENIED',
               `Source asset ${item.source_asset_id} belongs to a different course.`
             );
+          }
+          if (!resolvedLectureId && asset.lectureId) {
+            const assetLecture = ctx.runtime.store.academic.getLecture(asset.lectureId);
+            if (assetLecture && assetLecture.courseId === ctx.session.courseId) {
+              resolvedLectureId = assetLecture.id;
+              lectureTitle = assetLecture.title;
+            }
           }
         }
         if (item.id) {
@@ -992,13 +1026,23 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
         }
       }
 
-      const upserted = ctx.runtime.store.concepts.upsertLectureConcepts(
-        parsed.lecture_id,
+      if (!resolvedLectureId && activeAsset && activeAsset.courseId === ctx.session.courseId && activeAsset.lectureId) {
+        const assetLecture = ctx.runtime.store.academic.getLecture(activeAsset.lectureId);
+        if (assetLecture && assetLecture.courseId === ctx.session.courseId) {
+          resolvedLectureId = assetLecture.id;
+          lectureTitle = assetLecture.title;
+        }
+      }
+
+      const upserted = ctx.runtime.store.concepts.upsertCourseConcepts(
+        ctx.session.courseId,
+        resolvedLectureId,
         parsed.concepts.map((c) => ({
           id: c.id,
           title: c.title,
           summary: c.summary,
-          sourceAssetId: c.source_asset_id ?? null,
+          sourceAssetId:
+            c.source_asset_id ?? (c.source_page_start !== undefined ? defaultSourceAssetId : null),
           sourcePageStart: c.source_page_start ?? null,
           sourcePageEnd: c.source_page_end ?? null,
           prerequisiteIds: c.prerequisite_ids,
@@ -1006,13 +1050,23 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
         }))
       );
 
+      ctx.runtime.store.sessions.syncAgendaConcepts(
+        ctx.session.id,
+        upserted.map((c) => ({
+          conceptId: c.id,
+          title: c.title,
+          status: c.masteryState,
+        }))
+      );
+
       for (const concept of upserted) {
         await ctx.emitEventSafe({ type: 'concept.updated', concept });
       }
 
+      const targetDesc = lectureTitle ? `lecture ${lectureTitle}` : `course ${ctx.session.courseId}`;
       return jsonOutput(
-        { concepts: upserted },
-        `Upserted ${upserted.length} concept(s) for lecture ${lecture.title}`
+        { lectureId: resolvedLectureId, concepts: upserted },
+        `Upserted ${upserted.length} concept(s) for ${targetDesc}`
       );
     },
   },
@@ -1055,11 +1109,47 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
         throw new McpToolError(result.code, result.reason);
       }
 
+      ctx.runtime.store.sessions.syncAgendaConcepts(ctx.session.id, [
+        {
+          conceptId: result.concept.id,
+          title: result.concept.title,
+          status: result.concept.masteryState,
+        },
+      ]);
+
       await ctx.emitEventSafe({
         type: 'concept.updated',
         concept: result.concept,
         checkEvent: result.event,
       });
+
+      // Keep the live session stage aligned when active verification checks run
+      const liveSession = ctx.runtime.store.sessions.getSession(ctx.session.id);
+      if (liveSession && liveSession.status === 'Active') {
+        const isVerificationGateEvent =
+          parsed.new_state === 'Solid' ||
+          parsed.new_state === 'ExamReady' ||
+          (parsed.outcome === 'Fail' && parsed.method !== 'ColdRecall');
+
+        let autoNextStage = liveSession.stage;
+        if (liveSession.stage === 'Setup') {
+          autoNextStage = parsed.method === 'ColdRecall' ? 'WarmUp' : 'CoreWork';
+        } else if (
+          liveSession.stage === 'CoreWork' &&
+          isVerificationGateEvent &&
+          parsed.method !== 'ColdRecall'
+        ) {
+          autoNextStage = 'MasteryGate';
+        }
+
+        if (
+          autoNextStage !== liveSession.stage &&
+          isValidStageTransition(liveSession.stage, autoNextStage)
+        ) {
+          ctx.runtime.store.sessions.updateSession(ctx.session.id, { stage: autoNextStage });
+          await ctx.emitEventSafe({ type: 'stage.changed', stage: autoNextStage });
+        }
+      }
 
       return jsonOutput(
         {
@@ -1526,6 +1616,18 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
         })),
       });
 
+      if (downgradedConcepts.length > 0) {
+        ctx.runtime.store.sessions.syncAgendaConcepts(
+          ctx.session.id,
+          downgradedConcepts.map((c) => ({
+            conceptId: c.id,
+            title: c.title,
+            status: c.masteryState,
+          })),
+          { updateOnly: true }
+        );
+      }
+
       for (const concept of downgradedConcepts) {
         await ctx.emitEventSafe({ type: 'concept.updated', concept });
       }
@@ -1559,6 +1661,57 @@ export const TOOL_DEFINITIONS: Record<AristotleToolName, ToolDefinition<z.ZodObj
       return jsonOutput(
         { profile },
         `Updated learner_profile (${parsed.addition_type})`
+      );
+    },
+  },
+
+  transition_session_stage: {
+    name: 'transition_session_stage',
+    description:
+      'Advance the active study session through the 6-stage lifecycle (Setup -> WarmUp -> CoreWork <-> MasteryGate -> NewsIntake -> WrapUp), persist to SQLite, and emit stage.changed live to the UI.',
+    inputSchema: TransitionSessionStageSchema,
+    async handler(args, ctx) {
+      const parsed = TransitionSessionStageSchema.parse(args);
+      const liveSession = ctx.runtime.store.sessions.getSession(ctx.session.id);
+      if (!liveSession) {
+        throw new McpToolError('ERR_SESSION_NOT_FOUND', `Session ${ctx.session.id} not found.`);
+      }
+      if (liveSession.status === 'Completed' || liveSession.status === 'Abandoned') {
+        throw new McpToolError(
+          'ERR_SESSION_ENDED',
+          `Session ${ctx.session.id} is already '${liveSession.status}' and cannot change stages.`
+        );
+      }
+
+      const previousStage = liveSession.stage;
+      if (!isValidStageTransition(previousStage, parsed.next_stage)) {
+        const allowed = ALLOWED_STAGE_TRANSITIONS[previousStage];
+        throw new McpToolError(
+          'ERR_INVALID_STAGE_TRANSITION',
+          `Invalid session stage transition from '${previousStage}' to '${parsed.next_stage}'. Allowed next stages: ${allowed.length > 0 ? allowed.join(', ') : 'none'}.`
+        );
+      }
+
+      const updated =
+        previousStage === parsed.next_stage
+          ? liveSession
+          : (ctx.runtime.store.sessions.updateSession(ctx.session.id, {
+              stage: parsed.next_stage,
+            }) ?? liveSession);
+
+      await ctx.emitEventSafe({
+        type: 'stage.changed',
+        stage: updated.stage,
+      });
+
+      const reasonSuffix = parsed.reason?.trim() ? ` (${parsed.reason.trim()})` : '';
+      return jsonOutput(
+        {
+          previousStage,
+          stage: updated.stage,
+          allowedNextStages: ALLOWED_STAGE_TRANSITIONS[updated.stage],
+        },
+        `Transitioned session stage ${previousStage} -> ${updated.stage}${reasonSuffix}`
       );
     },
   },

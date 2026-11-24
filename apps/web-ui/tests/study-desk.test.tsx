@@ -12,6 +12,7 @@ import {
   computePdfFitScale,
 } from '../src/components/study-desk/PdfSlideViewer.js';
 import { AcademicProposalCard } from '../src/components/study-desk/AcademicProposalCard.js';
+import { ConceptAgendaDrawer } from '../src/components/study-desk/ConceptAgendaDrawer.js';
 import { SessionTopBar } from '../src/components/study-desk/SessionTopBar.js';
 import {
   IDLE_HEARTBEAT_INTERVAL_MS,
@@ -367,5 +368,66 @@ describe('Study Desk v1 interactive components', () => {
     const fitToggle = screen.getByRole('button', { name: /Fit page to width/i });
     fireEvent.click(fitToggle);
     expect(screen.getByRole('button', { name: /Fit entire page/i })).toBeInTheDocument();
+  });
+
+  it('displays live agenda progress pill in SessionTopBar and renders interactive ConceptAgendaDrawer items', () => {
+    const onToggleAgenda = vi.fn();
+    const onStageChange = vi.fn();
+    const onJumpToPage = vi.fn();
+
+    render(
+      <>
+        <SessionTopBar
+          courseCode="2IRR90"
+          mode="LectureLearning"
+          stage="CoreWork"
+          activeFocusSec={320}
+          status="Active"
+          onTogglePause={vi.fn()}
+          onEndSession={vi.fn()}
+          onStageChange={onStageChange}
+          onToggleAgenda={onToggleAgenda}
+          agendaOpen={true}
+          agendaCount={2}
+          agendaSolidCount={1}
+        />
+        <ConceptAgendaDrawer
+          open={true}
+          onToggle={onToggleAgenda}
+          onJumpToPage={onJumpToPage}
+          concepts={[
+            {
+              id: 'c1',
+              title: 'Alphabets & Words',
+              masteryState: 'Solid',
+              sourcePageStart: 2,
+              sourcePageEnd: 5,
+              sourceAssetId: 'asset-handout1',
+            },
+            {
+              id: 'c2',
+              title: 'Product Construction for DFAs',
+              masteryState: 'Exposed',
+              sourcePageStart: 27,
+              sourcePageEnd: 30,
+              sourceAssetId: 'asset-handout1',
+            },
+          ]}
+        />
+      </>
+    );
+
+    expect(screen.getByRole('button', { name: /Agenda 1\/2/i })).toBeInTheDocument();
+    expect(screen.getByText('1/2 Solid+')).toBeInTheDocument();
+    expect(screen.getByText('Alphabets & Words')).toBeInTheDocument();
+    expect(screen.getByText('Product Construction for DFAs')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /p\.2-5/i }));
+    expect(onJumpToPage).toHaveBeenCalledWith(2, 'asset-handout1');
+
+    fireEvent.change(screen.getByLabelText('Session stage'), {
+      target: { value: 'MasteryGate' },
+    });
+    expect(onStageChange).toHaveBeenCalledWith('MasteryGate');
   });
 });

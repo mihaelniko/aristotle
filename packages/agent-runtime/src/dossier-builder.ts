@@ -63,8 +63,9 @@ function defaultModeContractRules(
     case 'LectureLearning':
       return [
         'Use the 5-Step Bottom-Up Atomic Concept Ladder: concrete intuition before formal definitions.',
+        'Populate the live Session Agenda on turn 1 via upsert_lecture_concepts (lecture_id optional) and update stages via transition_session_stage.',
         'Pace to one atomic step per turn and cite exact slide pages ([p.N]).',
-        'Require active mastery verification (TeachBack/MiniTwist/SpotFlaw) before advancing concepts or marking Solid.',
+        'Require active mastery verification (TeachBack/MiniTwist/SpotFlaw) before calling record_mastery_check to mark Solid.',
         'Never drop an unanswered question after a side remark or earlier revelation; address the aside and return to the open task.',
         'Never agree with or charitably rewrite wrong/vague answers: explain why errors fail, probe vague wording, and hold the step.',
       ];

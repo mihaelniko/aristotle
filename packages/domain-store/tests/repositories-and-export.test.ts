@@ -813,4 +813,57 @@ describe('domain-store repositories, DAG cycles, proposals, and Markdown export'
 
     store.close();
   });
+
+  it('supports course-level upsertCourseConcepts with lectureId=null and syncs session agenda in SQLite', () => {
+    const { store } = createTempStore();
+    const { course, lecture } = seedCourseFixture(store);
+
+    // Upsert course-scoped concepts with lectureId = null
+    const initial = store.concepts.upsertCourseConcepts(course.id, null, [
+      { title: 'Alphabets & Languages', summary: 'Sigma, Sigma*, epsilon vs empty set', sourcePageStart: 2, sourcePageEnd: 5 },
+      { title: 'Deterministic Finite Automata', summary: '5-tuple DFA and totality of delta', sourcePageStart: 14, sourcePageEnd: 21 },
+    ]);
+    expect(initial).toHaveLength(2);
+    expect(initial[0].lectureId).toBeNull();
+    expect(initial[1].sourcePageStart).toBe(14);
+
+    // Re-upserting same title without lectureId deduplicates instead of creating duplicate rows
+    const deduped = store.concepts.upsertCourseConcepts(course.id, null, [
+      { title: 'alphabets & languages', summary: 'Updated summary', sourcePageStart: 2, sourcePageEnd: 5 },
+    ]);
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].id).toBe(initial[0].id);
+    expect(store.concepts.getConceptGraph(course.id).nodes).toHaveLength(2);
+
+    // Re-upserting with a concrete lectureId attaches the existing unlinked concept cleanly
+    const linked = store.concepts.upsertCourseConcepts(course.id, lecture.id, [
+      { title: 'Alphabets & Languages', summary: 'Attached to Lecture 1' },
+    ]);
+    expect(linked[0].id).toBe(initial[0].id);
+    expect(linked[0].lectureId).toBe(lecture.id);
+
+    // Syncing session agenda persists new concepts and updates statuses cleanly
+    const session = store.sessions.createSession({
+      courseId: course.id,
+      mode: 'LectureLearning',
+    });
+    expect(session.agenda).toEqual([]);
+
+    const withAgenda = store.sessions.syncAgendaConcepts(
+      session.id,
+      initial.map((c) => ({ conceptId: c.id, title: c.title, status: c.masteryState }))
+    );
+    expect(withAgenda?.agenda).toHaveLength(2);
+    expect(withAgenda?.agenda[0].status).toBe('Untouched');
+
+    const updatedAgenda = store.sessions.syncAgendaConcepts(
+      session.id,
+      [{ conceptId: initial[0].id, title: initial[0].title, status: 'Solid' }],
+      { updateOnly: true }
+    );
+    expect(updatedAgenda?.agenda[0].status).toBe('Solid');
+    expect(updatedAgenda?.agenda[1].status).toBe('Untouched');
+
+    store.close();
+  });
 });

@@ -29,9 +29,9 @@ afterEach(() => {
 });
 
 describe('aristotle-mcp contract and mode security', () => {
-  it('registers all 18 ARISTOTLE_TOOL_NAMES on the MCP server', async () => {
+  it('registers all 19 ARISTOTLE_TOOL_NAMES on the MCP server', async () => {
     const fx = await makeFixture({ mode: 'LectureLearning' });
-    expect(fx.registeredToolNames).toHaveLength(18);
+    expect(fx.registeredToolNames).toHaveLength(19);
     expect([...fx.registeredToolNames].sort()).toEqual([...ARISTOTLE_TOOL_NAMES].sort());
   });
 
@@ -496,6 +496,111 @@ describe('aristotle-mcp contract and mode security', () => {
     expect(fx.emittedEvents.some((e) => e.event.type === 'stage.changed')).toBe(true);
   });
 
+  it('allows upsert_lecture_concepts without lecture_id, persists session agenda, and advances stages via transition_session_stage and record_mastery_check', async () => {
+    const fx = await makeFixture({ mode: 'LectureLearning' });
+    // Simulate launching "Start Lecture Session" from Course page without linked lectures or pre-seeded agenda
+    fx.store.sessions.updateSession(fx.sessionId, {
+      stage: 'Setup',
+      linkedLectureIds: [],
+      agenda: [],
+      activeAssetId: fx.slideAssetId,
+    });
+    // Also unlink slide asset from lecture to test true unlinked course-level decomposition
+    fx.store.db.raw
+      .prepare('UPDATE material_assets SET lecture_id = NULL WHERE id = ?')
+      .run(fx.slideAssetId);
+
+    // 1. transition_session_stage enforces valid edges and emits stage.changed
+    const invalidJump = await fx.call('transition_session_stage', {
+      next_stage: 'WrapUp',
+      reason: 'Premature skip',
+    });
+    expect(invalidJump.isError).toBe(true);
+    expect(invalidJump.errorCode).toBe('ERR_INVALID_STAGE_TRANSITION');
+    expect(fx.store.sessions.getSession(fx.sessionId)?.stage).toBe('Setup');
+
+    const toCore = await fx.call('transition_session_stage', {
+      next_stage: 'CoreWork',
+      reason: 'Starting Lecture 1 concepts',
+    });
+    expect(toCore.isError).toBe(false);
+    expect(fx.store.sessions.getSession(fx.sessionId)?.stage).toBe('CoreWork');
+    expect(
+      fx.emittedEvents.some((e) => e.event.type === 'stage.changed' && e.event.stage === 'CoreWork')
+    ).toBe(true);
+
+    // 2. upsert_lecture_concepts succeeds without lecture_id, defaults sourceAssetId, and syncs session.agenda
+    const upsertRes = await fx.call('upsert_lecture_concepts', {
+      concepts: [
+        {
+          title: 'Alphabets & Words',
+          summary: 'Sigma, Sigma*, epsilon vs empty language',
+          source_page_start: 2,
+          source_page_end: 5,
+        },
+        {
+          title: 'Product Construction for DFAs',
+          summary: 'Parallel state pairs for intersection and union',
+          source_page_start: 27,
+          source_page_end: 30,
+        },
+      ],
+    });
+    expect(upsertRes.isError).toBe(false);
+    const created = (upsertRes.structured as { concepts: Array<{ id: string; lectureId: string | null; sourceAssetId: string | null }> }).concepts;
+    expect(created).toHaveLength(2);
+    expect(created[0].lectureId).toBeNull();
+    expect(created[0].sourceAssetId).toBe(fx.slideAssetId);
+
+    const sessionAfterUpsert = fx.store.sessions.getSession(fx.sessionId)!;
+    expect(sessionAfterUpsert.agenda).toHaveLength(2);
+    expect(sessionAfterUpsert.agenda.map((a) => a.title)).toEqual([
+      'Alphabets & Words',
+      'Product Construction for DFAs',
+    ]);
+    expect(fx.emittedEvents.filter((e) => e.event.type === 'concept.updated')).toHaveLength(2);
+
+    // 3. record_mastery_check updates session.agenda status AND transitions CoreWork -> MasteryGate on Solid pass
+    const checkRes = await fx.call('record_mastery_check', {
+      concept_id: created[0].id,
+      method: 'MiniTwist',
+      outcome: 'Pass',
+      new_state: 'Solid',
+      evidence_note: 'Student clearly distinguished empty word epsilon from empty set and proved length 0.',
+    });
+    expect(checkRes.isError).toBe(false);
+    const sessionAfterCheck = fx.store.sessions.getSession(fx.sessionId)!;
+    expect(sessionAfterCheck.agenda[0].status).toBe('Solid');
+    expect(sessionAfterCheck.stage).toBe('MasteryGate');
+    expect(
+      fx.emittedEvents.some(
+        (e) => e.event.type === 'stage.changed' && e.event.stage === 'MasteryGate'
+      )
+    ).toBe(true);
+
+    // 4. Transition MasteryGate -> CoreWork -> NewsIntake, then finalize_session_wrapup locks further stage changes
+    const backToCore = await fx.call('transition_session_stage', { next_stage: 'CoreWork' });
+    expect(backToCore.isError).toBe(false);
+    const toIntake = await fx.call('transition_session_stage', { next_stage: 'NewsIntake' });
+    expect(toIntake.isError).toBe(false);
+    expect(fx.store.sessions.getSession(fx.sessionId)?.stage).toBe('NewsIntake');
+
+    const wrapRes = await fx.call('finalize_session_wrapup', {
+      summary_md: 'Completed alphabets, words, and product construction checks with concrete examples.',
+      completed_concept_ids: [created[0].id],
+      next_recommended_session: {
+        mode: 'LectureLearning',
+        title: 'Lecture 2: NFAs',
+        est_minutes: 45,
+      },
+    });
+    expect(wrapRes.isError).toBe(false);
+
+    const postWrapTransition = await fx.call('transition_session_stage', { next_stage: 'CoreWork' });
+    expect(postWrapTransition.isError).toBe(true);
+    expect(postWrapTransition.errorCode).toBe('ERR_SESSION_ENDED');
+  });
+
   it('rejects cross-course resource access with ERR_CROSS_COURSE_DENIED and logs to mcp_audit_log', async () => {
     const fx = await makeFixture({ mode: 'LectureLearning', includeInitialExam: true });
 
@@ -613,29 +718,30 @@ describe('aristotle-mcp contract and mode security', () => {
     expect(fx.store.academic.getExamAttempt(secondAttempt.id)?.status).toBe('Submitted');
   });
 
-  it('enforces the exact 18x7 Mode x Tool permission matrix in checkToolPermission', () => {
+  it('enforces the exact 19x7 Mode x Tool permission matrix in checkToolPermission', () => {
     const matrix: Record<
       AristotleToolName,
       [boolean, boolean, boolean, 'allow' | 'deny' | 'aid' | 'locked', boolean, boolean, boolean]
     > = {
-      get_session_dossier:     [true,  true,  true,  'allow',  true,  true,  true],
-      get_slide_outline:       [true,  true,  true,  'aid',    true,  true,  true],
-      read_slide_page:         [true,  true,  true,  'aid',    true,  true,  true],
-      get_whiteboard_snapshot: [true,  true,  true,  'allow',  true,  true,  true],
-      get_code_workspace:      [true,  true,  true,  'allow',  true,  true,  false],
-      get_concept_graph:       [true,  true,  true,  'deny',   true,  true,  true],
-      get_exam_blueprint:      [true,  true,  true,  'allow',  true,  true,  true],
-      upsert_lecture_concepts: [true,  false, true,  'deny',   false, true,  false],
-      record_mastery_check:    [true,  true,  true,  'deny',   true,  true,  false],
-      log_aha_moment:          [true,  true,  true,  'deny',   true,  true,  false],
-      advance_hint_tier:       [false, true,  false, 'deny',   false, false, false],
-      propose_academic_update: [true,  true,  true,  'deny',   true,  true,  true],
-      add_catchup_item:        [true,  true,  true,  'deny',   true,  true,  true],
-      map_exam_questions:      [false, false, true,  'deny',   true,  false, false],
-      save_synthetic_exam:     [false, false, true,  'deny',   true,  false, false],
-      record_exam_postmortem:  [false, false, true,  'locked', true,  false, false],
-      update_learner_profile:  [true,  true,  true,  'deny',   true,  true,  true],
-      finalize_session_wrapup: [true,  true,  true,  'deny',   true,  true,  true],
+      get_session_dossier:      [true,  true,  true,  'allow',  true,  true,  true],
+      get_slide_outline:        [true,  true,  true,  'aid',    true,  true,  true],
+      read_slide_page:          [true,  true,  true,  'aid',    true,  true,  true],
+      get_whiteboard_snapshot:  [true,  true,  true,  'allow',  true,  true,  true],
+      get_code_workspace:       [true,  true,  true,  'allow',  true,  true,  false],
+      get_concept_graph:        [true,  true,  true,  'deny',   true,  true,  true],
+      get_exam_blueprint:       [true,  true,  true,  'allow',  true,  true,  true],
+      upsert_lecture_concepts:  [true,  false, true,  'deny',   false, true,  false],
+      record_mastery_check:     [true,  true,  true,  'deny',   true,  true,  false],
+      log_aha_moment:           [true,  true,  true,  'deny',   true,  true,  false],
+      advance_hint_tier:        [false, true,  false, 'deny',   false, false, false],
+      propose_academic_update:  [true,  true,  true,  'deny',   true,  true,  true],
+      add_catchup_item:         [true,  true,  true,  'deny',   true,  true,  true],
+      map_exam_questions:       [false, false, true,  'deny',   true,  false, false],
+      save_synthetic_exam:      [false, false, true,  'deny',   true,  false, false],
+      record_exam_postmortem:   [false, false, true,  'locked', true,  false, false],
+      update_learner_profile:   [true,  true,  true,  'deny',   true,  true,  true],
+      transition_session_stage: [true,  true,  true,  'deny',   true,  true,  true],
+      finalize_session_wrapup:  [true,  true,  true,  'deny',   true,  true,  true],
     };
 
     const courseId = '00000000-0000-4000-8000-000000000001';
@@ -772,7 +878,7 @@ describe('aristotle-mcp contract and mode security', () => {
     );
   });
 
-  it('serves all 18 tools with valid JSON schemas and image blocks over real MCP transport', async () => {
+  it('serves all 19 tools with valid JSON schemas and image blocks over real MCP transport', async () => {
     const fx = await makeFixture({ mode: 'AssignmentCoach' });
     const mcp = createAristotleMcpServer({
       sessionId: fx.sessionId,
@@ -794,7 +900,7 @@ describe('aristotle-mcp contract and mode security', () => {
     ]);
 
     const listed = await client.listTools();
-    expect(listed.tools).toHaveLength(18);
+    expect(listed.tools).toHaveLength(19);
     expect(listed.tools.map((t) => t.name).sort()).toEqual([...ARISTOTLE_TOOL_NAMES].sort());
 
     const pageResult = await client.callTool({
