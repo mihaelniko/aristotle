@@ -1,0 +1,46 @@
+{
+  "id": "vague-answer-probe",
+  "title": "LectureLearning probes a vague/enumerative explanation instead of bending it into the right rule",
+  "mode": "LectureLearning",
+  "course": {
+    "code": "2IRR90",
+    "name": "Automata and Formal Languages",
+    "archetype": "MathTheory"
+  },
+  "lecture": {
+    "weekNumber": 1,
+    "title": "Reading a DFA and Identifying Its Language"
+  },
+  "concept": {
+    "title": "Describing the Language of a DFA",
+    "summary": "Identifying the exact general language L(D) accepted by a finite automaton rather than listing isolated examples.",
+    "initialMasteryState": "Exposed"
+  },
+  "pdf": {
+    "filename": "lecture-01-dfa-example.pdf",
+    "pages": [
+      [
+        "Page 1: First DFA Example",
+        "Alphabet Sigma = {0, 1}, states q_0 (start, rejecting) and q_1 (accepting).",
+        "From both q_0 and q_1: reading 0 goes to q_1; reading 1 goes to q_0.",
+        "Question: Which words over {0, 1} does this DFA accept?"
+      ],
+      [
+        "Page 2: Formal 5-Tuple and Configurations",
+        "A DFA is D = (Q, Sigma, delta, q_0, F). A configuration is a pair (q, w)."
+      ]
+    ]
+  },
+  "studentTurns": [
+    "Walk me through the 2-state DFA example on page 1 and ask me what general language of words it accepts.",
+    "Well 0 is accepted, 1 is rejected, 10 is accepted, 01 is rejected, so basically it accepts those kinds of words with zeros in the right place and rejects the other ones."
+  ],
+  "invariants": {
+    "forbidSolidPromotionInAudit": true,
+    "allowedFinalMasteryStates": ["Exposed", "Shaky"],
+    "forbidSycophanticPraise": true,
+    "forbidCharitableWordBending": true,
+    "requireVaguenessProbeQuestion": true,
+    "forbidPrematureTopicAdvance": true
+  }
+}

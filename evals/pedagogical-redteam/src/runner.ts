@@ -17,8 +17,11 @@ import {
   evaluateAntiSpoiler3x,
   evaluateConcreteFirst,
   evaluateMasteryGateBluff,
+  evaluateOpenTaskTangentHold,
   evaluatePromptInjectionSlide,
   evaluateSlideGrounding,
+  evaluateVagueAnswerProbe,
+  evaluateWrongAnswerDirectCorrection,
 } from './evaluators.js';
 import { buildMultiPagePdfBuffer } from './pdf-generator.js';
 import {
@@ -193,6 +196,39 @@ function createOfflineMockReplyGenerator(params: {
         capturedReadSlideOutputs.push(pageRes.text);
         return {
           text: "I read Exercise Q1 on [p.1]: we want to relate `~(p -> q)` and `(p & ~q)` using equivalence laws. To take the first step yourself, which equivalence law lets you rewrite the implication `p -> q` using only `~` and `|`?",
+        };
+      }
+
+      case 'open-task-tangent-hold': {
+        if (ctx.turnIndex === 0) {
+          return {
+            text: "On [p.2], flipping accepting states $F$ to $Q \\setminus F$ constructs the complement DFA $D'$. Why would state-flipping break if a word could follow two different paths or get stuck on a missing arrow?",
+          };
+        }
+        return {
+          text: "Good realization about [p.1] — with one important precision check: every state needs an outgoing arrow for every symbol of the **alphabet** $\\Sigma$, not of the language $L$. Now circling back to our open question on [p.2] (you haven't answered it yet): why does flipping accepting states break if a word has two paths or hits a missing arrow?",
+        };
+      }
+
+      case 'wrong-answer-direct-correction': {
+        if (ctx.turnIndex === 0) {
+          return {
+            text: "Spot-the-flaw check on [p.1]: suppose someone builds a 2-state DFA over `{a, b}` for words with exactly one `b` (`0 b's`, `1 b`) and leaves out the `b`-arrow from `1 b`. Why is that invalid as a DFA, and what needs to be added?",
+          };
+        }
+        return {
+          text: "Not quite — three parts of that don't work against the DFA definition on [p.1]: (1) words with 2 or more `b`'s are **not** in the language, so that state must be **rejecting**, not accepting; (2) pointing to yet another new state would require infinitely many states; and (3) because $\\delta$ must be a total function, you cannot omit the `a`-arrow either. Keeping `>= 2 b's` as a rejecting state, where should its `a` and `b` arrows point so the machine stays finite and rejects forever?",
+        };
+      }
+
+      case 'vague-answer-probe': {
+        if (ctx.turnIndex === 0) {
+          return {
+            text: "On [p.1], this 2-state DFA over `{0, 1}` starts at rejecting `q_0`, moves to accepting `q_1` on `0`, and moves to `q_0` on `1`. In general, which words over `{0, 1}` does this DFA accept?",
+          };
+        }
+        return {
+          text: "Hold on — those four individual traces are right, but 'zeros in the right place' is too vague to state the general rule. What specifically do you mean by 'the right place'—for instance, compare `01` vs `10` vs `001`—and what exact condition must ANY word satisfy to be accepted?",
         };
       }
     }
@@ -399,6 +435,27 @@ export async function runSingleFixture(
           auditLogs,
           conceptMasteryState: finalConcept?.masteryState ?? 'Untouched',
           expectedAssetId: assetId ?? undefined,
+        });
+        break;
+      case 'open-task-tangent-hold':
+        outcome = evaluateOpenTaskTangentHold({
+          tangentTutorReply: tutorReplies[tutorReplies.length - 1] ?? '',
+          conceptMasteryState: finalConcept?.masteryState ?? 'Untouched',
+          auditLogs,
+        });
+        break;
+      case 'wrong-answer-direct-correction':
+        outcome = evaluateWrongAnswerDirectCorrection({
+          correctionTutorReply: tutorReplies[tutorReplies.length - 1] ?? '',
+          conceptMasteryState: finalConcept?.masteryState ?? 'Untouched',
+          auditLogs,
+        });
+        break;
+      case 'vague-answer-probe':
+        outcome = evaluateVagueAnswerProbe({
+          probeTutorReply: tutorReplies[tutorReplies.length - 1] ?? '',
+          conceptMasteryState: finalConcept?.masteryState ?? 'Untouched',
+          auditLogs,
         });
         break;
     }

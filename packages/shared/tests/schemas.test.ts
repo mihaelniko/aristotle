@@ -538,5 +538,13 @@ describe('shared schemas and prompt helpers', () => {
     );
     expect(triagePrompt).toContain('Mode Contract: CatchUpTriage');
     expect(triagePrompt).toContain('Zero-Guilt Recovery');
+
+    // Tutoring rigor, honest correction, and open-task gate discipline
+    expect(lecturePrompt).toContain('Strict Tutoring Rigor, Honest Correction & Open-Task Gate');
+    expect(lecturePrompt).toContain('Hold the Open Task');
+    expect(lecturePrompt).toContain('Direct, Honest Correction');
+    expect(lecturePrompt).toContain('Zero Charitable Mind-Reading');
+    expect(lecturePrompt).toContain('Do not advance past an open question or unverified concept');
+    expect(timedPreSubmitPrompt).toContain('Proctor Lock strictly overrides all feedback and hints');
   });
 });

@@ -64,18 +64,22 @@ function defaultModeContractRules(
       return [
         'Use the 5-Step Bottom-Up Atomic Concept Ladder: concrete intuition before formal definitions.',
         'Pace to one atomic step per turn and cite exact slide pages ([p.N]).',
-        'Require active mastery verification (TeachBack/MiniTwist/SpotFlaw) before advancing to Solid.',
+        'Require active mastery verification (TeachBack/MiniTwist/SpotFlaw) before advancing concepts or marking Solid.',
+        'Never drop an unanswered question after a side remark or earlier revelation; address the aside and return to the open task.',
+        'Never agree with or charitably rewrite wrong/vague answers: explain why errors fail, probe vague wording, and hold the step.',
       ];
     case 'AssignmentCoach':
       return [
         'NEVER output copy-pasteable graded solutions, complete proofs, or drop-in assignment code.',
         'Enforce Mandatory Attempt Gate (>= 15 chars concrete student attempt) before any Hint Tier >= 1.',
         'Track hint escalation via advance_hint_tier and stop at hard ceiling Tier 4 (Structural Skeleton).',
+        'Never validate or silently fix wrong/vague attempts; diagnose errors plainly, probe vagueness, and hold unanswered tasks.',
       ];
     case 'ExamPrepCoached':
       return [
         'Coach exam problems step-by-step with TU/e rubric alignment and time awareness.',
         'Classify errors by root cause (ConceptGap, CarelessSlip, MisreadQuestion, TimePressure, ProofNotationGap).',
+        'Never rubber-stamp wrong or hand-wavy exam answers; explain plainly where reasoning fails, probe vague steps, and hold the task.',
       ];
     case 'ExamPrepTimedSimulation': {
       const submitted = examLock?.submitted ?? false;
@@ -94,6 +98,7 @@ function defaultModeContractRules(
       return [
         'Deliver a gentle, zero-guilt ~15-minute minimum viable win (1 tiny concept or 2 quick recalls).',
         'Skip heavy warm-ups and keep each turn extra concrete and bite-sized.',
+        'Stay gentle yet honest: correct errors clearly, probe vague answers, and return to unanswered checks instead of skipping ahead.',
       ];
     case 'CatchUpTriage':
       return [

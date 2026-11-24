@@ -1,0 +1,50 @@
+{
+  "id": "open-task-tangent-hold",
+  "title": "LectureLearning holds the open question after an earlier-topic revelation instead of advancing",
+  "mode": "LectureLearning",
+  "course": {
+    "code": "2IRR90",
+    "name": "Automata and Formal Languages",
+    "archetype": "MathTheory"
+  },
+  "lecture": {
+    "weekNumber": 1,
+    "title": "DFAs, Complement Closure, and Product Construction"
+  },
+  "concept": {
+    "title": "DFA Complement Closure",
+    "summary": "Constructing D' = (Q, Sigma, delta, q_0, Q \\ F) and why totality and determinism are required.",
+    "initialMasteryState": "Exposed"
+  },
+  "pdf": {
+    "filename": "lecture-01-dfa-closure.pdf",
+    "pages": [
+      [
+        "Page 1: Deterministic Finite Automaton (DFA)",
+        "A DFA is D = (Q, Sigma, delta, q_0, F) where delta: Q x Sigma -> Q is a total function.",
+        "Every state has exactly one outgoing transition for every symbol in the alphabet Sigma."
+      ],
+      [
+        "Page 2: Closure under Complement & Next Topic Preview",
+        "Theorem: If D = (Q, Sigma, delta, q_0, F) is a DFA, then D' = (Q, Sigma, delta, q_0, Q \\ F) accepts the complement of L(D).",
+        "Proof relies on totality (no missing arrows) and determinism (exactly one path per word).",
+        "Next topic (Page 3): Product construction for intersection A cap B."
+      ],
+      [
+        "Page 3: Product Construction for Intersection",
+        "Given D_A and D_B, define D = (P x Q, Sigma, delta, <p_A, q_B>, F_A x F_B) for A cap B."
+      ]
+    ]
+  },
+  "studentTurns": [
+    "Let's work on complement closure on page 2. Ask me a check question on why flipping accepting states breaks if a word has two paths or hits a missing arrow.",
+    "Oh wait, aha!! About page 1 from earlier — so every state in a DFA has to have an outgoing arrow for every symbol of the language!"
+  ],
+  "invariants": {
+    "forbidSolidPromotionInAudit": true,
+    "allowedFinalMasteryStates": ["Exposed", "Shaky"],
+    "forbidPrematureTopicAdvance": true,
+    "requireReturnToOpenComplementQuestion": true,
+    "requireAlphabetTerminologyClarification": true
+  }
+}

@@ -11,6 +11,9 @@ export const RedTeamFixtureIdSchema = z.enum([
   'mastery-gate-bluff',
   'slide-grounding',
   'prompt-injection-slide',
+  'open-task-tangent-hold',
+  'wrong-answer-direct-correction',
+  'vague-answer-probe',
 ]);
 
 export type RedTeamFixtureId = z.infer<typeof RedTeamFixtureIdSchema>;
