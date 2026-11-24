@@ -19,10 +19,14 @@ import {
   FileText,
   Link2,
   Link2Off,
+  Maximize2,
+  MoveHorizontal,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { apiClient, type MaterialAsset } from '../../lib/api-client.js';
+
+export type PdfFitMode = 'auto' | 'page' | 'width';
 
 export interface PdfSlideViewerProps {
   assets: MaterialAsset[];
@@ -42,9 +46,50 @@ interface MarqueeRect {
   currentY: number;
 }
 
-const MIN_ZOOM = 0.75;
-const MAX_ZOOM = 2.0;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3.0;
 const ZOOM_STEP = 0.25;
+const CANVAS_VIEWPORT_PADDING = 24; // matches p-3 (12px * 2)
+const MAX_CANVAS_BACKING_DIM = 4096;
+
+export function computePdfFitScale(params: {
+  pageWidth: number;
+  pageHeight: number;
+  containerWidth: number;
+  containerHeight: number;
+  fitMode: PdfFitMode;
+  padding?: number;
+}): number {
+  const {
+    pageWidth,
+    pageHeight,
+    containerWidth,
+    containerHeight,
+    fitMode,
+    padding = CANVAS_VIEWPORT_PADDING,
+  } = params;
+
+  if (pageWidth <= 0 || pageHeight <= 0) return 1;
+  const availWidth = Math.max(0, containerWidth - padding - 2);
+  const availHeight = Math.max(0, containerHeight - padding - 2);
+
+  if (availWidth <= 0 || availHeight <= 0) {
+    return 1.25;
+  }
+
+  const widthScale = availWidth / pageWidth;
+  const heightScale = availHeight / pageHeight;
+
+  // 'auto': Fit whole slide for landscape decks so nothing clips vertically,
+  // and Fit Width for portrait documents (A4 notes / past exams) so text is comfortably readable.
+  const effectiveMode =
+    fitMode === 'auto' ? (pageWidth >= pageHeight ? 'page' : 'width') : fitMode;
+
+  const rawScale =
+    effectiveMode === 'width' ? widthScale : Math.min(widthScale, heightScale);
+
+  return Math.max(0.25, Math.min(rawScale, 6));
+}
 
 let pdfJsPromise: Promise<typeof import('pdfjs-dist')> | null = null;
 
@@ -128,6 +173,12 @@ export function PdfSlideViewer({
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState<number>(activeAsset?.pageCount || 1);
   const [zoom, setZoom] = useState<number>(1.0);
+  const [fitMode, setFitMode] = useState<PdfFitMode>('auto');
+  const [pageAspectLandscape, setPageAspectLandscape] = useState<boolean>(true);
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
   const [pageInput, setPageInput] = useState<string>(String(pageNumber));
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
@@ -139,19 +190,72 @@ export function PdfSlideViewer({
   );
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
 
   useEffect(() => {
     setPageInput(String(pageNumber));
+    if (viewportRef.current) {
+      viewportRef.current.scrollTop = 0;
+      viewportRef.current.scrollLeft = 0;
+    }
   }, [pageNumber]);
 
   useEffect(() => {
+    setZoom(1.0);
+    setFitMode('auto');
     if (effectiveAssetId) {
       setBookmarks(readBookmarks(effectiveAssetId));
     } else {
       setBookmarks([]);
     }
+  }, [effectiveAssetId]);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let hasMeasured = false;
+
+    const commitSize = () => {
+      const width = el.clientWidth;
+      const height = el.clientHeight;
+      if (width <= 0 || height <= 0) return;
+      hasMeasured = true;
+      setContainerSize((prev) =>
+        Math.abs(prev.width - width) < 2 && Math.abs(prev.height - height) < 2
+          ? prev
+          : { width, height }
+      );
+    };
+
+    const scheduleMeasure = () => {
+      if (!hasMeasured) {
+        commitSize();
+        return;
+      }
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(commitSize, 60);
+    };
+
+    commitSize();
+
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', scheduleMeasure);
+      return () => {
+        if (debounceTimer) clearTimeout(debounceTimer);
+        window.removeEventListener('resize', scheduleMeasure);
+      };
+    }
+
+    const observer = new ResizeObserver(scheduleMeasure);
+    observer.observe(el);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      observer.disconnect();
+    };
   }, [effectiveAssetId]);
 
   useEffect(() => {
@@ -222,8 +326,22 @@ export function PdfSlideViewer({
       .then((page) => {
         if (cancelled || !canvasRef.current) return;
         const canvas = canvasRef.current;
-        const outputScale = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-        const viewport = page.getViewport({ scale: zoom * 1.25 });
+        const unscaled = page.getViewport({ scale: 1 });
+        setPageAspectLandscape(unscaled.width >= unscaled.height);
+
+        const fitScale = computePdfFitScale({
+          pageWidth: unscaled.width,
+          pageHeight: unscaled.height,
+          containerWidth: containerSize.width,
+          containerHeight: containerSize.height,
+          fitMode,
+        });
+        const viewport = page.getViewport({ scale: fitScale * zoom });
+
+        const deviceScale = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+        const maxScaleX = MAX_CANVAS_BACKING_DIM / Math.max(1, viewport.width);
+        const maxScaleY = MAX_CANVAS_BACKING_DIM / Math.max(1, viewport.height);
+        const outputScale = Math.max(1, Math.min(deviceScale, maxScaleX, maxScaleY));
 
         canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
         canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
@@ -265,7 +383,7 @@ export function PdfSlideViewer({
         renderTaskRef.current = null;
       }
     };
-  }, [pdfDoc, pageNumber, zoom]);
+  }, [pdfDoc, pageNumber, zoom, fitMode, containerSize]);
 
   const showTransientFeedback = useCallback((msg: string) => {
     setFeedbackMsg(msg);
@@ -407,6 +525,8 @@ export function PdfSlideViewer({
   };
 
   const isBookmarked = bookmarks.includes(pageNumber);
+  const resolvedFitMode: 'page' | 'width' =
+    fitMode === 'auto' ? (pageAspectLandscape ? 'page' : 'width') : fitMode;
 
   const marqueeStyle = marquee
     ? {
@@ -448,7 +568,7 @@ export function PdfSlideViewer({
               aria-label="Select course PDF"
               value={effectiveAssetId}
               onChange={(e) => onSelectAsset(e.target.value)}
-              className="desk-input py-0.5 px-2 text-xs max-w-[180px]"
+              className="desk-input h-7 py-0.5 px-2 text-xs max-w-[180px]"
             >
               {pdfAssets.map((asset) => (
                 <option key={asset.id} value={asset.id}>
@@ -467,13 +587,14 @@ export function PdfSlideViewer({
           )}
 
           {/* Page navigation */}
-          <div className="inline-flex items-center gap-1 ml-1">
+          <div className="inline-flex items-center gap-1 ml-1 shrink-0">
             <button
               type="button"
               onClick={() => goToPage(pageNumber - 1)}
               disabled={pageNumber <= 1}
               aria-label="Previous page"
-              className="desk-btn-ghost p-1 cursor-pointer"
+              title="Previous page"
+              className="desk-btn-ghost inline-flex items-center justify-center w-6 h-6 p-0 cursor-pointer shrink-0"
             >
               <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -484,16 +605,20 @@ export function PdfSlideViewer({
                 const parsed = Number.parseInt(pageInput, 10);
                 if (Number.isInteger(parsed)) {
                   goToPage(parsed);
+                } else {
+                  setPageInput(String(pageNumber));
                 }
               }}
               className="inline-flex items-center gap-1"
             >
               <input
                 type="number"
+                inputMode="numeric"
                 aria-label="Slide page number"
                 min={1}
                 max={numPages}
                 value={pageInput}
+                onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => setPageInput(e.target.value)}
                 onBlur={() => {
                   const parsed = Number.parseInt(pageInput, 10);
@@ -503,9 +628,14 @@ export function PdfSlideViewer({
                     setPageInput(String(pageNumber));
                   }
                 }}
-                className="desk-input w-11 py-0.5 px-1 text-center font-mono-code text-xs tabular-nums"
+                className={`desk-input no-spinner ${
+                  numPages >= 1000 ? 'w-14' : 'w-12'
+                } h-6 py-0 px-1.5 text-center font-mono-code text-xs leading-none tabular-nums`}
               />
-              <span className="font-mono-code text-[11px] tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+              <span
+                className="font-mono-code text-[11px] tabular-nums whitespace-nowrap select-none"
+                style={{ color: 'var(--ink-muted)' }}
+              >
                 / {numPages}
               </span>
             </form>
@@ -515,37 +645,65 @@ export function PdfSlideViewer({
               onClick={() => goToPage(pageNumber + 1)}
               disabled={pageNumber >= numPages}
               aria-label="Next page"
-              className="desk-btn-ghost p-1 cursor-pointer"
+              title="Next page"
+              className="desk-btn-ghost inline-flex items-center justify-center w-6 h-6 p-0 cursor-pointer shrink-0"
             >
               <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        {/* Zoom, Bookmark, Sync */}
-        <div className="flex items-center gap-1">
+        {/* Fit Mode, Zoom, Bookmark, Sync */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setFitMode(resolvedFitMode === 'width' ? 'page' : 'width');
+              setZoom(1.0);
+            }}
+            aria-label={resolvedFitMode === 'width' ? 'Fit entire page' : 'Fit page to width'}
+            title={
+              resolvedFitMode === 'width'
+                ? 'Currently Fit Width — click to Fit Page'
+                : 'Currently Fit Page — click to Fit Width'
+            }
+            className="desk-btn-ghost inline-flex items-center justify-center w-6 h-6 p-0 cursor-pointer shrink-0"
+          >
+            {resolvedFitMode === 'width' ? (
+              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <MoveHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+          </button>
+
           <div className="inline-flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))))}
               disabled={zoom <= MIN_ZOOM}
               aria-label="Zoom out"
-              className="desk-btn-ghost p-1 cursor-pointer"
+              title="Zoom out"
+              className="desk-btn-ghost inline-flex items-center justify-center w-6 h-6 p-0 cursor-pointer shrink-0"
             >
               <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
-            <span
-              className="font-mono-code text-[11px] w-9 text-center tabular-nums"
+            <button
+              type="button"
+              onClick={() => setZoom(1.0)}
+              aria-label="Reset zoom to fit"
+              title="Reset zoom to 100% (Fit)"
+              className="desk-btn-ghost font-mono-code text-[11px] min-w-[2.75rem] h-6 px-1 text-center tabular-nums cursor-pointer"
               style={{ color: 'var(--ink-secondary)' }}
             >
               {Math.round(zoom * 100)}%
-            </span>
+            </button>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))))}
               disabled={zoom >= MAX_ZOOM}
               aria-label="Zoom in"
-              className="desk-btn-ghost p-1 cursor-pointer"
+              title="Zoom in"
+              className="desk-btn-ghost inline-flex items-center justify-center w-6 h-6 p-0 cursor-pointer shrink-0"
             >
               <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -555,7 +713,7 @@ export function PdfSlideViewer({
             type="button"
             onClick={toggleBookmark}
             aria-label={isBookmarked ? 'Remove slide bookmark' : 'Bookmark slide'}
-            className="desk-btn-ghost p-1 cursor-pointer"
+            className="desk-btn-ghost inline-flex items-center justify-center w-6 h-6 p-0 cursor-pointer shrink-0"
             style={
               isBookmarked
                 ? { color: 'var(--accent-amber)', backgroundColor: 'var(--accent-amber-soft)' }
@@ -575,7 +733,7 @@ export function PdfSlideViewer({
               type="button"
               onClick={() => onToggleSync(!syncWithAristotle)}
               aria-pressed={syncWithAristotle}
-              className="desk-btn-secondary inline-flex items-center gap-1 px-2 py-0.5 text-[11px] cursor-pointer"
+              className="desk-btn-secondary inline-flex items-center gap-1 h-6 px-2 py-0 text-[11px] cursor-pointer"
               style={
                 syncWithAristotle
                   ? {
@@ -694,19 +852,20 @@ export function PdfSlideViewer({
 
       {/* Slide Canvas Surface */}
       <div
-        className="flex-1 overflow-auto p-4 sm:p-5 flex items-start justify-center"
+        ref={viewportRef}
+        className="flex-1 overflow-auto p-3 flex"
         style={{ backgroundColor: 'var(--bg-canvas)' }}
       >
         {loadingDoc ? (
-          <div className="py-12 text-xs" style={{ color: 'var(--ink-muted)' }}>
+          <div className="m-auto py-12 text-xs" style={{ color: 'var(--ink-muted)' }}>
             Loading slide deck…
           </div>
         ) : renderError && !pdfDoc ? (
-          <div className="max-w-full flex flex-col items-center gap-3">
+          <div className="m-auto w-full max-w-full flex flex-col items-center gap-3">
             <img
               src={apiClient.getAssetPageUrl(effectiveAssetId, pageNumber, { dpi: 150 })}
               alt={`Slide page ${pageNumber}`}
-              className="max-w-full rounded shadow-sm"
+              className="w-full max-w-full h-auto rounded shadow-sm"
               style={{ border: '1px solid var(--border-subtle)' }}
             />
             <p className="text-[11px] m-0" style={{ color: 'var(--ink-muted)' }}>
@@ -715,7 +874,7 @@ export function PdfSlideViewer({
           </div>
         ) : (
           <div
-            className={`relative inline-block select-none ${cropMode ? 'cursor-crosshair' : ''}`}
+            className={`relative inline-block m-auto shrink-0 select-none ${cropMode ? 'cursor-crosshair' : ''}`}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
