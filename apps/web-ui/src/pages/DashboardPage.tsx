@@ -432,7 +432,7 @@ function DashboardView({
               {resumableCourse?.code ?? 'Session'}
             </span>
             <span className="truncate" style={{ color: 'var(--ink-secondary)' }}>
-              {resumableSession.mode} ({resumableSession.status}) —{' '}
+              {resumableSession.mode.replace(/([a-z])([A-Z])/g, '$1 $2')} ({resumableSession.status}) —{' '}
               {formatDurationMinutes(Math.floor((resumableSession.activeFocusSec ?? 0) / 60))} focused
             </span>
           </div>

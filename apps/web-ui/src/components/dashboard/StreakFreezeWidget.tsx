@@ -34,23 +34,23 @@ export function StreakFreezeWidget({
     >
       {/* Top Row: Streak + Freeze Shields */}
       <div className="flex items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 className="wb-section-heading m-0">Consistency</h2>
-          <div className="flex items-baseline gap-2 mt-1">
-            <span className="inline-flex items-center gap-1.5 text-xl font-semibold tracking-tight font-mono-code">
-              <Flame className="w-4 h-4" style={{ color: 'var(--accent-amber)' }} aria-hidden="true" />
+          <div className="mt-1 space-y-0.5">
+            <span className="inline-flex items-center gap-1.5 text-lg font-semibold tracking-tight font-mono-code whitespace-nowrap">
+              <Flame className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-amber)' }} aria-hidden="true" />
               {streak.streakCount}d streak
             </span>
             {streak.nextFreezeInDays > 0 && (
-              <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+              <p className="text-[11px] m-0" style={{ color: 'var(--ink-muted)' }}>
                 +1 shield in {streak.nextFreezeInDays}d
-              </span>
+              </p>
             )}
           </div>
         </div>
 
         {/* Freeze Token Balance (0-2) */}
-        <div className="text-right">
+        <div className="text-right shrink-0">
           <div className="inline-flex items-center gap-1">
             {Array.from({ length: MAX_FREEZE_TOKENS }).map((_, idx) => {
               const filled = idx < freezeBalance;
@@ -70,7 +70,7 @@ export function StreakFreezeWidget({
               );
             })}
           </div>
-          <p className="text-[11px] font-mono-code m-0 mt-1" style={{ color: 'var(--ink-muted)' }}>
+          <p className="text-[11px] font-mono-code m-0 mt-1 whitespace-nowrap" style={{ color: 'var(--ink-muted)' }}>
             {freezeBalance} / {MAX_FREEZE_TOKENS} shields
           </p>
         </div>
@@ -180,10 +180,10 @@ export function StreakFreezeWidget({
         </div>
 
         <span
-          className="desk-btn-primary px-2.5 py-1 text-xs shrink-0 inline-flex items-center gap-1"
+          className="desk-btn-primary px-2.5 py-1 text-xs shrink-0 inline-flex items-center gap-1 whitespace-nowrap"
           aria-hidden="true"
         >
-          <Sparkles className="w-3 h-3" />
+          <Sparkles className="w-3 h-3 shrink-0" />
           {launchingWin ? 'Starting…' : 'Start'}
         </span>
       </button>
