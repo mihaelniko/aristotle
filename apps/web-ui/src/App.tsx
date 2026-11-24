@@ -45,7 +45,10 @@ export function App() {
               element={
                 <Suspense
                   fallback={
-                    <div className="desk-pane p-8 text-sm" style={{ color: 'var(--ink-muted)' }}>
+                    <div
+                      className="flex-1 flex items-center justify-center p-8 text-xs"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
                       Opening Study Desk session…
                     </div>
                   }

@@ -115,7 +115,7 @@ export function BlindSpotsSection({
           </p>
         </div>
         <span
-          className="font-mono-code text-xs px-2 py-0.5 rounded-full"
+          className="font-mono-code text-xs px-1.5 py-0.5 rounded tabular-nums"
           style={{
             backgroundColor: 'var(--accent-violet-soft)',
             color: 'var(--accent-violet)',
@@ -126,15 +126,19 @@ export function BlindSpotsSection({
       </div>
 
       {spots.length === 0 ? (
-        <p className="text-xs py-2" style={{ color: 'var(--ink-muted)' }}>
+        <p className="text-xs py-2 m-0" style={{ color: 'var(--ink-muted)' }}>
           No recurring blind spots tracked yet. Add any habit you want Aristotle to watch out for.
         </p>
       ) : (
-        <ul className="space-y-2.5">
+        <ul
+          className="border rounded-md divide-y list-none p-0 m-0"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
           {spots.map((spot, idx) => (
             <li
               key={`${idx}-${spot.domain}-${spot.observedAt}`}
-              className="desk-pane-subtle p-3.5 space-y-2"
+              className="wb-row px-3.5 py-3 space-y-2"
+              style={{ borderColor: 'var(--border-subtle)' }}
             >
               {editingSpotIdx === idx ? (
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -249,45 +253,59 @@ export function BlindSpotsSection({
 
       <form
         onSubmit={(e) => void handleAddBlindSpot(e)}
-        className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-1"
+        className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-1 items-end"
       >
-        <input
-          aria-label="Blind spot domain"
-          type="text"
-          value={newSpotDomain}
-          onChange={(e) => setNewSpotDomain(e.target.value)}
-          placeholder="Domain (e.g. Induction, Memory Safety)"
-          className="desk-input sm:col-span-3 text-xs"
-        />
-        <select
-          aria-label="Blind spot course"
-          value={newSpotCourse}
-          onChange={(e) => setNewSpotCourse(e.target.value)}
-          className="desk-input sm:col-span-2 text-xs"
-        >
-          <option value="">General (all courses)</option>
-          {courses.map((c) => (
-            <option key={c.id} value={c.code}>
-              {c.code}
-            </option>
-          ))}
-        </select>
-        <input
-          aria-label="Blind spot description"
-          type="text"
-          value={newSpotDesc}
-          onChange={(e) => setNewSpotDesc(e.target.value)}
-          placeholder="Describe the recurring mistake to watch for..."
-          className="desk-input sm:col-span-5 text-xs"
-        />
-        <button
-          type="submit"
-          disabled={saving || !newSpotDomain.trim() || !newSpotDesc.trim()}
-          className="desk-btn-primary sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-          Add Blind Spot
-        </button>
+        <div className="sm:col-span-3">
+          <label htmlFor="bs-domain" className="wb-field-label">Domain</label>
+          <input
+            id="bs-domain"
+            aria-label="Blind spot domain"
+            type="text"
+            value={newSpotDomain}
+            onChange={(e) => setNewSpotDomain(e.target.value)}
+            placeholder="e.g. Induction, Memory Safety"
+            className="desk-input w-full text-xs"
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label htmlFor="bs-course" className="wb-field-label">Course</label>
+          <select
+            id="bs-course"
+            aria-label="Blind spot course"
+            value={newSpotCourse}
+            onChange={(e) => setNewSpotCourse(e.target.value)}
+            className="desk-input w-full text-xs"
+          >
+            <option value="">General (all courses)</option>
+            {courses.map((c) => (
+              <option key={c.id} value={c.code}>
+                {c.code}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="sm:col-span-5">
+          <label htmlFor="bs-desc" className="wb-field-label">Description</label>
+          <input
+            id="bs-desc"
+            aria-label="Blind spot description"
+            type="text"
+            value={newSpotDesc}
+            onChange={(e) => setNewSpotDesc(e.target.value)}
+            placeholder="Describe the recurring mistake to watch for..."
+            className="desk-input w-full text-xs"
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <button
+            type="submit"
+            disabled={saving || !newSpotDomain.trim() || !newSpotDesc.trim()}
+            className="desk-btn-primary w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            Add Blind Spot
+          </button>
+        </div>
       </form>
     </section>
   );

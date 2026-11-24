@@ -228,7 +228,7 @@ export function IcsSyncPanel({
         </div>
 
         <span
-          className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full"
+          className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded"
           style={{
             backgroundColor: 'var(--accent-emerald-soft)',
             color: 'var(--accent-emerald)',
@@ -292,8 +292,8 @@ export function IcsSyncPanel({
         className="desk-pane-subtle p-4 space-y-3"
       >
         <h3
-          className="text-xs font-semibold uppercase tracking-wider"
-          style={{ color: 'var(--ink-secondary)' }}
+          className="text-xs font-semibold m-0"
+          style={{ color: 'var(--ink-primary)' }}
         >
           Add Read-Only .ics Subscription
         </h3>
@@ -426,8 +426,8 @@ export function IcsSyncPanel({
       {/* Subscription List */}
       <div className="space-y-2.5">
         <h3
-          className="text-xs font-semibold uppercase tracking-wider"
-          style={{ color: 'var(--ink-secondary)' }}
+          className="text-xs font-semibold m-0"
+          style={{ color: 'var(--ink-primary)' }}
         >
           Connected Feeds ({subscriptions.length})
         </h3>

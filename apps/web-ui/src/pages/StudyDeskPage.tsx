@@ -57,6 +57,7 @@ import {
 import { PostMortemPanel } from '../components/exam/PostMortemPanel.js';
 import { ProvenanceBadge } from '../components/exam/ProvenanceBadge.js';
 import { TimedExamBanner } from '../components/exam/TimedExamBanner.js';
+import { BrandMark } from '../components/BrandMark.js';
 import {
   AcademicProposalCard,
   type AcademicProposalResolutionBody,
@@ -159,6 +160,7 @@ export function StudyDeskPage() {
   const wsRef = useRef<SessionWsClient | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isDraggingDividerRef = useRef(false);
   const hydratedAttemptIdRef = useRef<string | null>(null);
   const defaultExamTabAppliedRef = useRef<string | null>(null);
@@ -591,6 +593,14 @@ export function StudyDeskPage() {
     }
   }, [turns.length, streaming?.text, proposals.length]);
 
+  // Auto-grow composer textarea smoothly up to 180px
+  useEffect(() => {
+    const ta = composerTextareaRef.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(180, Math.max(40, ta.scrollHeight))}px`;
+  }, [composerText]);
+
   const agendaConcepts: AgendaConceptItem[] = useMemo(() => {
     const byId = new Map(concepts.map((c) => [c.id, c]));
     const agenda = session?.agenda ?? [];
@@ -1009,7 +1019,7 @@ export function StudyDeskPage() {
 
   if (sessionQuery.isLoading && !session) {
     return (
-      <div className="desk-pane p-8 text-sm" style={{ color: 'var(--ink-muted)' }}>
+      <div className="flex-1 flex items-center justify-center p-8 text-sm" style={{ color: 'var(--ink-muted)' }}>
         Opening Study Desk session…
       </div>
     );
@@ -1017,15 +1027,17 @@ export function StudyDeskPage() {
 
   if (sessionQuery.isError && !session) {
     return (
-      <div className="desk-pane p-8 space-y-3">
-        <p className="text-sm font-medium">Session not found.</p>
-        <Link
-          to="/"
-          className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs no-underline"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          Back to Dashboard
-        </Link>
+      <div className="flex-1 flex items-center justify-center p-8">
+        <div className="desk-pane p-6 max-w-sm w-full space-y-3">
+          <p className="text-sm font-medium m-0">Session not found.</p>
+          <Link
+            to="/"
+            className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs no-underline"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            Back to Dashboard
+          </Link>
+        </div>
       </div>
     );
   }
@@ -1057,9 +1069,10 @@ export function StudyDeskPage() {
     (session.status === 'Paused' && !autoPausedIdle && !isCompleted);
 
   return (
-    <div className="flex flex-col gap-3">
-      {/* Top Bar */}
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      {/* Flush Session Top Bar */}
       <SessionTopBar
+        courseId={session.courseId}
         courseCode={courseQuery.data?.code ?? session.courseId}
         courseName={courseQuery.data?.name}
         mode={session.mode}
@@ -1096,13 +1109,13 @@ export function StudyDeskPage() {
         <section
           aria-label="Coached exam walkthrough banner"
           data-testid="coached-exam-banner"
-          className="desk-pane px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+          className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
           style={{
             backgroundColor: 'var(--bg-pane-elevated)',
-            borderColor: 'color-mix(in srgb, var(--accent-indigo) 35%, var(--border-subtle))',
+            borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span className="text-xs font-semibold" style={{ color: 'var(--ink-primary)' }}>
               {linkedExam.title}
             </span>
@@ -1114,32 +1127,32 @@ export function StudyDeskPage() {
               compact
             />
             <span
-              className="text-[11px] px-2 py-0.5 rounded-full font-semibold"
+              className="text-[11px] px-1.5 py-0.5 rounded font-medium"
               style={{
                 backgroundColor:
                   linkedAttempt.status === 'Graded'
                     ? 'var(--accent-emerald-soft)'
                     : linkedAttempt.status === 'Submitted'
                       ? 'var(--accent-sky-soft)'
-                      : 'var(--accent-indigo-soft)',
+                      : 'var(--accent-primary-soft)',
                 color:
                   linkedAttempt.status === 'Graded'
                     ? 'var(--accent-emerald)'
                     : linkedAttempt.status === 'Submitted'
                       ? 'var(--accent-sky)'
-                      : 'var(--accent-indigo)',
+                      : 'var(--accent-primary)',
               }}
             >
               Coached Walkthrough · {linkedAttempt.status}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               disabled={submittingExam}
               onClick={() => void handleFinishCoachedAttempt()}
-              className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
+              className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1 text-xs cursor-pointer"
             >
               <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
               {submittingExam
@@ -1154,7 +1167,7 @@ export function StudyDeskPage() {
             </button>
             <Link
               to={`/exams/${linkedExam.id}`}
-              className="desk-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs no-underline"
+              className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs no-underline"
             >
               Exam Hub
               <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -1165,37 +1178,50 @@ export function StudyDeskPage() {
 
       {/* Post-Submit / Coached Structured Error Post-Mortem Panel */}
       {showPostMortemPanel && linkedAttempt && (
-        <PostMortemPanel
-          attempt={linkedAttempt}
-          examTitle={linkedExam?.title}
-          courseId={session.courseId}
-          concepts={concepts}
-          syntheticPaper={syntheticPaper}
-          sourceFilename={attemptDetail?.sourceAsset?.originalFilename}
-          sourceLectures={syntheticPaper?.sourceLectures}
-          sourceSummary={syntheticPaper?.title}
-          onSaved={handlePostMortemSaved}
-        />
+        <div
+          className="border-b max-h-[45vh] overflow-y-auto px-4 py-4 shrink-0"
+          style={{
+            backgroundColor: 'var(--bg-canvas)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <PostMortemPanel
+            attempt={linkedAttempt}
+            examTitle={linkedExam?.title}
+            courseId={session.courseId}
+            concepts={concepts}
+            syntheticPaper={syntheticPaper}
+            sourceFilename={attemptDetail?.sourceAsset?.originalFilename}
+            sourceLectures={syntheticPaper?.sourceLectures}
+            sourceSummary={syntheticPaper?.title}
+            onSaved={handlePostMortemSaved}
+          />
+        </div>
       )}
 
-      {/* Resizable Split Desk */}
+      {/* Full-Bleed Edge-to-Edge Resizable Split Desk */}
       <div
         ref={splitContainerRef}
-        className="flex flex-col lg:flex-row min-h-[560px] lg:h-[calc(100vh-11.5rem)] gap-3 lg:gap-0"
+        className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
       >
-        {/* Left Pane: PDF Slides + Phase 2 Tabs */}
+        {/* Left Pane: PDF Slides / Exam Paper / Whiteboard / Code */}
         <section
           aria-label="Study material workspace"
-          className="desk-pane flex flex-col min-h-[420px] lg:min-h-0 overflow-hidden"
-          style={{ flexBasis: `${leftPanePct}%`, flexShrink: 0 }}
+          className="flex flex-col min-h-[380px] lg:min-h-0 overflow-hidden border-b lg:border-b-0"
+          style={{
+            flexBasis: `${leftPanePct}%`,
+            flexShrink: 0,
+            backgroundColor: 'var(--bg-pane)',
+            borderColor: 'var(--border-subtle)',
+          }}
         >
-          {/* Left Pane Tabs */}
+          {/* Slim Left Pane Tabs */}
           <div
             role="tablist"
             aria-label="Study workspace tabs"
-            className="px-3 pt-2 border-b flex items-center gap-1.5"
+            className="h-10 px-2 border-b flex items-center gap-0.5 shrink-0 overflow-x-auto"
             style={{
-              backgroundColor: 'var(--bg-pane-elevated)',
+              backgroundColor: 'var(--bg-rail)',
               borderColor: 'var(--border-subtle)',
             }}
           >
@@ -1204,20 +1230,11 @@ export function StudyDeskPage() {
               role="tab"
               aria-selected={activeLeftTab === 'slides'}
               onClick={() => setActiveLeftTab('slides')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg cursor-pointer transition-colors ${
-                activeLeftTab === 'slides' ? 'border-b-2' : 'hover:opacity-90'
-              }`}
-              style={
-                activeLeftTab === 'slides'
-                  ? {
-                      borderColor: 'var(--accent-indigo)',
-                      color: 'var(--accent-indigo)',
-                      backgroundColor: 'var(--bg-pane)',
-                    }
-                  : {
-                      color: 'var(--ink-muted)',
-                    }
-              }
+              className="relative h-full inline-flex items-center gap-1.5 px-3 text-xs font-medium cursor-pointer transition-colors shrink-0"
+              style={{
+                color:
+                  activeLeftTab === 'slides' ? 'var(--ink-primary)' : 'var(--ink-muted)',
+              }}
             >
               {isSlidesLocked ? (
                 <Lock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1225,6 +1242,13 @@ export function StudyDeskPage() {
                 <FileText className="w-3.5 h-3.5" aria-hidden="true" />
               )}
               PDF Slides
+              {activeLeftTab === 'slides' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                />
+              )}
             </button>
 
             {hasExamPaper && (
@@ -1233,23 +1257,21 @@ export function StudyDeskPage() {
                 role="tab"
                 aria-selected={activeLeftTab === 'exam_paper'}
                 onClick={() => setActiveLeftTab('exam_paper')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg cursor-pointer transition-colors ${
-                  activeLeftTab === 'exam_paper' ? 'border-b-2' : 'hover:opacity-90'
-                }`}
-                style={
-                  activeLeftTab === 'exam_paper'
-                    ? {
-                        borderColor: 'var(--accent-indigo)',
-                        color: 'var(--accent-indigo)',
-                        backgroundColor: 'var(--bg-pane)',
-                      }
-                    : {
-                        color: 'var(--ink-muted)',
-                      }
-                }
+                className="relative h-full inline-flex items-center gap-1.5 px-3 text-xs font-medium cursor-pointer transition-colors shrink-0"
+                style={{
+                  color:
+                    activeLeftTab === 'exam_paper' ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                }}
               >
                 <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
                 Exam Paper
+                {activeLeftTab === 'exam_paper' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+                    style={{ backgroundColor: 'var(--accent-primary)' }}
+                  />
+                )}
               </button>
             )}
 
@@ -1261,23 +1283,21 @@ export function StudyDeskPage() {
                 setWhiteboardMounted(true);
                 setActiveLeftTab('whiteboard');
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg cursor-pointer transition-colors ${
-                activeLeftTab === 'whiteboard' ? 'border-b-2' : 'hover:opacity-90'
-              }`}
-              style={
-                activeLeftTab === 'whiteboard'
-                  ? {
-                      borderColor: 'var(--accent-indigo)',
-                      color: 'var(--accent-indigo)',
-                      backgroundColor: 'var(--bg-pane)',
-                    }
-                  : {
-                      color: 'var(--ink-muted)',
-                    }
-              }
+              className="relative h-full inline-flex items-center gap-1.5 px-3 text-xs font-medium cursor-pointer transition-colors shrink-0"
+              style={{
+                color:
+                  activeLeftTab === 'whiteboard' ? 'var(--ink-primary)' : 'var(--ink-muted)',
+              }}
             >
               <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
               Whiteboard
+              {activeLeftTab === 'whiteboard' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                />
+              )}
             </button>
 
             <button
@@ -1288,23 +1308,21 @@ export function StudyDeskPage() {
                 setCodeMounted(true);
                 setActiveLeftTab('code');
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-t-lg cursor-pointer transition-colors ${
-                activeLeftTab === 'code' ? 'border-b-2' : 'hover:opacity-90'
-              }`}
-              style={
-                activeLeftTab === 'code'
-                  ? {
-                      borderColor: 'var(--accent-indigo)',
-                      color: 'var(--accent-indigo)',
-                      backgroundColor: 'var(--bg-pane)',
-                    }
-                  : {
-                      color: 'var(--ink-muted)',
-                    }
-              }
+              className="relative h-full inline-flex items-center gap-1.5 px-3 text-xs font-medium cursor-pointer transition-colors shrink-0"
+              style={{
+                color:
+                  activeLeftTab === 'code' ? 'var(--ink-primary)' : 'var(--ink-muted)',
+              }}
             >
               <Code2 className="w-3.5 h-3.5" aria-hidden="true" />
               Code
+              {activeLeftTab === 'code' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                />
+              )}
             </button>
           </div>
 
@@ -1315,13 +1333,13 @@ export function StudyDeskPage() {
                 className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3"
               >
                 <div
-                  className="w-12 h-12 rounded-2xl flex items-center justify-center"
+                  className="w-11 h-11 rounded-lg flex items-center justify-center"
                   style={{
                     backgroundColor: 'var(--accent-amber-soft)',
                     color: 'var(--accent-amber)',
                   }}
                 >
-                  <Lock className="w-6 h-6" aria-hidden="true" />
+                  <Lock className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <div className="space-y-1 max-w-sm">
                   <h2 className="text-sm font-semibold m-0">Slides Locked (Closed Book)</h2>
@@ -1333,7 +1351,7 @@ export function StudyDeskPage() {
                   <button
                     type="button"
                     onClick={() => setActiveLeftTab('exam_paper')}
-                    className="desk-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
+                    className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
                   >
                     <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
                     Open Exam Paper
@@ -1345,7 +1363,7 @@ export function StudyDeskPage() {
                 {isFormulaSheetOnly && (
                   <div
                     role="status"
-                    className="px-3 py-2 border-b flex items-center gap-2 text-xs"
+                    className="px-3 py-1.5 border-b flex items-center gap-2 text-xs shrink-0"
                     style={{
                       backgroundColor: 'var(--accent-amber-soft)',
                       borderColor: 'var(--border-subtle)',
@@ -1385,9 +1403,9 @@ export function StudyDeskPage() {
               {syntheticPaper ? (
                 <>
                   <div
-                    className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
+                    className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
                     style={{
-                      backgroundColor: 'var(--bg-pane-elevated)',
+                      backgroundColor: 'var(--bg-pane)',
                       borderColor: 'var(--border-subtle)',
                     }}
                   >
@@ -1424,11 +1442,11 @@ export function StudyDeskPage() {
                     {syntheticQuestions.map((q) => (
                       <div key={q.ref} className="desk-pane-subtle p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-mono-code font-semibold" style={{ color: 'var(--accent-indigo)' }}>
+                          <span className="font-mono-code font-semibold" style={{ color: 'var(--accent-primary)' }}>
                             {q.ref}
                             {q.format ? ` · ${q.format}` : ''}
                           </span>
-                          <span className="font-mono-code" style={{ color: 'var(--ink-muted)' }}>
+                          <span className="font-mono-code tabular-nums" style={{ color: 'var(--ink-muted)' }}>
                             {q.points} pts
                           </span>
                         </div>
@@ -1442,9 +1460,7 @@ export function StudyDeskPage() {
                         )}
 
                         <label className="block space-y-1 text-xs">
-                          <span className="font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                            Your Answer ({q.ref})
-                          </span>
+                          <span className="wb-field-label">Your Answer ({q.ref})</span>
                           <textarea
                             rows={3}
                             value={examDraftAnswers[q.ref] ?? ''}
@@ -1463,9 +1479,9 @@ export function StudyDeskPage() {
               ) : pastExamSourceAsset ? (
                 <>
                   <div
-                    className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
+                    className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
                     style={{
-                      backgroundColor: 'var(--bg-pane-elevated)',
+                      backgroundColor: 'var(--bg-pane)',
                       borderColor: 'var(--border-subtle)',
                     }}
                   >
@@ -1555,7 +1571,7 @@ export function StudyDeskPage() {
           )}
         </section>
 
-        {/* Drag Divider (desktop) */}
+        {/* Flush Hairline Drag Divider (desktop) */}
         <div
           role="separator"
           aria-orientation="vertical"
@@ -1571,18 +1587,20 @@ export function StudyDeskPage() {
             if (e.key === 'ArrowLeft') setLeftPanePct((p) => Math.max(35, p - 2));
             if (e.key === 'ArrowRight') setLeftPanePct((p) => Math.min(70, p + 2));
           }}
-          className="hidden lg:flex w-3 shrink-0 items-center justify-center cursor-col-resize group select-none"
+          className="hidden lg:flex w-[5px] shrink-0 items-stretch justify-center cursor-col-resize group select-none"
+          style={{ backgroundColor: 'var(--bg-pane)' }}
         >
           <span
-            className="w-1 h-12 rounded-full transition-colors group-hover:opacity-100 opacity-50"
-            style={{ backgroundColor: 'var(--border-strong)' }}
+            className="w-px h-full transition-colors group-hover:w-[2px]"
+            style={{ backgroundColor: 'var(--border-subtle)' }}
           />
         </div>
 
-        {/* Right Pane: Tutor Chat, Agenda, Proposals, Recovery, Composer */}
+        {/* Right Pane: Editorial Tutor Chat, Agenda, Proposals, Recovery, Composer */}
         <section
           aria-label="Aristotle tutor chat"
-          className="desk-pane flex-1 flex flex-col min-w-0 min-h-[460px] lg:min-h-0 overflow-hidden"
+          className="flex-1 flex flex-col min-w-0 min-h-[420px] lg:min-h-0 overflow-hidden"
+          style={{ backgroundColor: 'var(--bg-pane)' }}
         >
           {/* Concept Agenda Drawer */}
           <ConceptAgendaDrawer
@@ -1596,7 +1614,7 @@ export function StudyDeskPage() {
           {showRecoveryBanner && (
             <div
               role="alert"
-              className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-3"
+              className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
               style={{
                 backgroundColor: 'var(--accent-amber-soft)',
                 borderColor: 'color-mix(in srgb, var(--accent-amber) 35%, transparent)',
@@ -1609,10 +1627,10 @@ export function StudyDeskPage() {
                   aria-hidden="true"
                 />
                 <div>
-                  <p className="font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                  <p className="font-semibold m-0" style={{ color: 'var(--ink-primary)' }}>
                     Session paused — Reconnect tutor runtime
                   </p>
-                  <p style={{ color: 'var(--ink-secondary)' }}>
+                  <p className="m-0 mt-0.5" style={{ color: 'var(--ink-secondary)' }}>
                     {runtimeError?.message ??
                       'Your focus timer and transcript are safely preserved. Resume to continue.'}
                   </p>
@@ -1623,7 +1641,7 @@ export function StudyDeskPage() {
                 type="button"
                 disabled={resumingSession}
                 onClick={() => void handleResumeSession()}
-                className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
+                className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1 text-xs cursor-pointer"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${resumingSession ? 'animate-spin' : ''}`}
@@ -1638,9 +1656,9 @@ export function StudyDeskPage() {
           {recommendHandoff && !isCompleted && (
             <div
               role="status"
-              className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
+              className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
               style={{
-                backgroundColor: 'var(--accent-indigo-soft)',
+                backgroundColor: 'var(--accent-primary-soft)',
                 borderColor: 'var(--border-subtle)',
               }}
             >
@@ -1651,7 +1669,7 @@ export function StudyDeskPage() {
                 type="button"
                 disabled={handingOff}
                 onClick={() => void handleHandoffPart2()}
-                className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1 text-xs cursor-pointer"
+                className="desk-btn-primary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
               >
                 Continue in Fresh Session (Part 2)
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1663,7 +1681,7 @@ export function StudyDeskPage() {
           {ahaNotice && (
             <div
               role="status"
-              className="px-4 py-2 border-b flex items-center gap-2 text-xs"
+              className="px-4 py-2 border-b flex items-center gap-2 text-xs shrink-0"
               style={{
                 backgroundColor: 'var(--accent-emerald-soft)',
                 borderColor: 'var(--border-subtle)',
@@ -1675,17 +1693,17 @@ export function StudyDeskPage() {
             </div>
           )}
 
-          {/* Message Feed */}
-          <div ref={chatScrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+          {/* Editorial Card-Free Message Feed */}
+          <div ref={chatScrollRef} className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-6">
             {turns.length === 0 && !streaming && !isCompleted && (
-              <div
-                className="desk-pane-subtle p-4 text-xs space-y-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                <p className="font-medium text-sm" style={{ color: 'var(--ink-primary)' }}>
-                  Aristotle is ready
-                </p>
-                <p>
+              <div className="py-8 max-w-md space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <BrandMark size={20} />
+                  <p className="font-semibold text-sm m-0" style={{ color: 'var(--ink-primary)' }}>
+                    Aristotle is ready
+                  </p>
+                </div>
+                <p className="text-xs leading-relaxed m-0" style={{ color: 'var(--ink-secondary)' }}>
                   Ask about any theorem, proof step, or exercise—or crop a region from the slides
                   on the left to examine it together.
                 </p>
@@ -1696,91 +1714,122 @@ export function StudyDeskPage() {
               const isStudent = turn.role === 'student';
               const turnAttachments = Array.isArray(turn.attachments) ? turn.attachments : [];
 
-              return (
-                <div
-                  key={turn.id}
-                  className={`flex flex-col ${isStudent ? 'items-end' : 'items-start'}`}
-                >
-                  <div
-                    className={`max-w-[92%] rounded-xl px-3.5 py-2.5 ${
-                      isStudent ? '' : 'w-full'
-                    }`}
-                    style={
-                      isStudent
-                        ? {
-                            backgroundColor: 'var(--accent-indigo-soft)',
-                            border:
-                              '1px solid color-mix(in srgb, var(--accent-indigo) 35%, transparent)',
-                            color: 'var(--ink-primary)',
-                          }
-                        : {
-                            backgroundColor: 'var(--bg-pane-elevated)',
-                            border: '1px solid var(--border-subtle)',
-                            color: 'var(--ink-primary)',
-                          }
-                    }
-                  >
+              if (isStudent) {
+                return (
+                  <div key={turn.id} className="flex flex-col items-end">
                     <div
-                      className="text-[11px] font-semibold mb-1 uppercase tracking-wide"
-                      style={{ color: isStudent ? 'var(--accent-indigo)' : 'var(--ink-muted)' }}
+                      className="max-w-[85%] rounded-lg px-3.5 py-2.5"
+                      style={{
+                        backgroundColor: 'var(--bg-pane-elevated)',
+                        border: '1px solid var(--border-subtle)',
+                        color: 'var(--ink-primary)',
+                      }}
                     >
-                      {isStudent ? 'You' : turn.role === 'system' ? 'System' : 'Aristotle'}
-                    </div>
-
-                    {turnAttachments.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mb-2">
-                        {turnAttachments.map((att, idx) => (
-                          <span
-                            key={`${turn.id}-att-${idx}`}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px]"
-                            style={{
-                              backgroundColor: 'var(--bg-canvas)',
-                              border: '1px solid var(--border-subtle)',
-                              color: 'var(--ink-secondary)',
-                            }}
-                          >
-                            {att.kind === 'code' ? (
-                              <Code2 className="w-3 h-3" aria-hidden="true" />
-                            ) : (
-                              <ImageIcon className="w-3 h-3" aria-hidden="true" />
-                            )}
-                            {typeof att.caption === 'string' && att.caption
-                              ? att.caption
-                              : String(att.kind ?? 'attachment')}
-                          </span>
-                        ))}
+                      <div
+                        className="text-[11px] font-medium mb-1"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        You
                       </div>
-                    )}
 
-                    {isStudent ? (
+                      {turnAttachments.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mb-2">
+                          {turnAttachments.map((att, idx) => (
+                            <span
+                              key={`${turn.id}-att-${idx}`}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px]"
+                              style={{
+                                backgroundColor: 'var(--bg-canvas)',
+                                border: '1px solid var(--border-subtle)',
+                                color: 'var(--ink-secondary)',
+                              }}
+                            >
+                              {att.kind === 'code' ? (
+                                <Code2 className="w-3 h-3" aria-hidden="true" />
+                              ) : (
+                                <ImageIcon className="w-3 h-3" aria-hidden="true" />
+                              )}
+                              {typeof att.caption === 'string' && att.caption
+                                ? att.caption
+                                : String(att.kind ?? 'attachment')}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
                       <p className="text-sm whitespace-pre-wrap m-0 leading-relaxed">
                         {turn.contentMd}
                       </p>
-                    ) : (
-                      <RichTutorMessage
-                        markdown={turn.contentMd}
-                        onJumpToSlide={(page) => handleJumpToSlide(page)}
-                      />
-                    )}
+                    </div>
                   </div>
+                );
+              }
+
+              return (
+                <div key={turn.id} className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{
+                        backgroundColor:
+                          turn.role === 'system' ? 'var(--ink-muted)' : 'var(--accent-primary)',
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: 'var(--ink-secondary)' }}
+                    >
+                      {turn.role === 'system' ? 'System' : 'Aristotle'}
+                    </span>
+                  </div>
+
+                  {turnAttachments.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mb-1.5">
+                      {turnAttachments.map((att, idx) => (
+                        <span
+                          key={`${turn.id}-att-${idx}`}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px]"
+                          style={{
+                            backgroundColor: 'var(--bg-pane-elevated)',
+                            border: '1px solid var(--border-subtle)',
+                            color: 'var(--ink-secondary)',
+                          }}
+                        >
+                          {att.kind === 'code' ? (
+                            <Code2 className="w-3 h-3" aria-hidden="true" />
+                          ) : (
+                            <ImageIcon className="w-3 h-3" aria-hidden="true" />
+                          )}
+                          {typeof att.caption === 'string' && att.caption
+                            ? att.caption
+                            : String(att.kind ?? 'attachment')}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <RichTutorMessage
+                    markdown={turn.contentMd}
+                    onJumpToSlide={(page) => handleJumpToSlide(page)}
+                  />
                 </div>
               );
             })}
 
-            {/* In-Flight Streaming Tutor Turn */}
+            {/* In-Flight Streaming Tutor Turn (Editorial, card-free) */}
             {streaming && (
-              <div
-                className="rounded-xl px-3.5 py-3 space-y-2"
-                style={{
-                  backgroundColor: 'var(--bg-pane-elevated)',
-                  border: '1px solid color-mix(in srgb, var(--accent-indigo) 40%, var(--border-subtle))',
-                }}
-              >
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span
-                    className="text-[11px] font-semibold uppercase tracking-wide"
-                    style={{ color: 'var(--accent-indigo)' }}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium"
+                    style={{ color: 'var(--accent-primary)' }}
                   >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full animate-pulse"
+                      style={{ backgroundColor: 'var(--accent-primary)' }}
+                      aria-hidden="true"
+                    />
                     Aristotle · Thinking…
                   </span>
                   <button
@@ -1795,11 +1844,8 @@ export function StudyDeskPage() {
 
                 {streaming.thought && (
                   <div
-                    className="rounded-lg p-2 text-xs"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      border: '1px solid var(--border-subtle)',
-                    }}
+                    className="pl-3 border-l-2 py-1 text-xs"
+                    style={{ borderColor: 'var(--border-strong)' }}
                   >
                     <button
                       type="button"
@@ -1831,7 +1877,7 @@ export function StudyDeskPage() {
                     {streaming.toolCalls.map((tc) => (
                       <span
                         key={tc.callId}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono-code"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono-code"
                         style={{
                           backgroundColor:
                             tc.ok === null
@@ -1870,10 +1916,10 @@ export function StudyDeskPage() {
 
             {/* Staged Academic Proposals */}
             {proposals.length > 0 && (
-              <div className="space-y-2.5 pt-1" aria-label="Academic proposals">
+              <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }} aria-label="Academic proposals">
                 <p
-                  className="text-[11px] font-semibold uppercase tracking-wider m-0"
-                  style={{ color: 'var(--ink-muted)' }}
+                  className="text-xs font-medium m-0"
+                  style={{ color: 'var(--ink-secondary)' }}
                 >
                   Academic Proposals
                 </p>
@@ -1893,7 +1939,8 @@ export function StudyDeskPage() {
               <div
                 className="desk-pane-subtle p-4 space-y-3"
                 style={{
-                  borderColor: 'color-mix(in srgb, var(--accent-emerald) 45%, var(--border-subtle))',
+                  borderLeft: '2px solid var(--accent-emerald)',
+                  borderColor: 'color-mix(in srgb, var(--accent-emerald) 35%, var(--border-subtle))',
                 }}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -1923,7 +1970,7 @@ export function StudyDeskPage() {
 
                 {session.markdownExportPath && (
                   <div
-                    className="p-2.5 rounded-lg text-xs"
+                    className="p-2.5 rounded text-xs"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       border: '1px solid var(--border-subtle)',
@@ -1941,84 +1988,105 @@ export function StudyDeskPage() {
             )}
           </div>
 
-          {/* Pending Crop/Page Attachment Chips */}
-          {pendingAttachments.length > 0 && (
-            <div
-              className="px-4 py-2 border-t flex flex-wrap items-center gap-2"
-              style={{
-                backgroundColor: 'var(--bg-pane-elevated)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              {pendingAttachments.map((att, index) => (
-                <div
-                  key={`${att.refId ?? att.kind}-${index}`}
-                  className="inline-flex items-center gap-2 pl-1.5 pr-2 py-1 rounded-lg text-xs"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    border: '1px solid var(--border-strong)',
-                  }}
-                >
-                  {att.base64Data ? (
-                    <img
-                      src={`data:${att.mimeType};base64,${att.base64Data}`}
-                      alt={att.caption || 'Slide attachment'}
-                      className="w-7 h-7 object-cover rounded"
-                    />
-                  ) : att.kind === 'code' ? (
-                    <Code2 className="w-4 h-4" style={{ color: 'var(--accent-indigo)' }} />
-                  ) : (
-                    <ImageIcon className="w-4 h-4" style={{ color: 'var(--accent-sky)' }} />
-                  )}
-                  <span className="max-w-[180px] truncate" style={{ color: 'var(--ink-secondary)' }}>
-                    {att.caption || att.kind}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`Remove attachment ${att.caption || index + 1}`}
-                    onClick={() =>
-                      setPendingAttachments((prev) => prev.filter((_, i) => i !== index))
-                    }
-                    className="hover:opacity-80 cursor-pointer"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Chat Composer */}
+          {/* Unified Auto-Growing Workbench Composer */}
           <form
             onSubmit={handleSendTurn}
-            className="p-3 border-t flex items-end gap-2"
+            className="px-4 sm:px-5 py-3 border-t shrink-0"
             style={{
-              backgroundColor: 'var(--bg-pane-elevated)',
+              backgroundColor: 'var(--bg-pane)',
               borderColor: 'var(--border-subtle)',
             }}
           >
-            <textarea
-              rows={2}
-              value={composerText}
-              onChange={(e) => setComposerText(e.target.value)}
-              onKeyDown={handleComposerKeyDown}
-              placeholder="Message Aristotle..."
-              disabled={isCompleted}
-              className="desk-input flex-1 resize-none text-sm"
-            />
-            <button
-              type="submit"
-              disabled={
-                isCompleted ||
-                streaming !== null ||
-                (!composerText.trim() && pendingAttachments.length === 0)
-              }
-              className="desk-btn-primary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs cursor-pointer shrink-0"
+            <div
+              className="rounded-lg border transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-strong)',
+              }}
             >
-              <Send className="w-3.5 h-3.5" aria-hidden="true" />
-              Send
-            </button>
+              {/* Pending Crop/Page/Code Attachments inside Composer */}
+              {pendingAttachments.length > 0 && (
+                <div
+                  className="px-2.5 py-2 border-b flex flex-wrap items-center gap-1.5"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  {pendingAttachments.map((att, index) => (
+                    <div
+                      key={`${att.refId ?? att.kind}-${index}`}
+                      className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded text-xs"
+                      style={{
+                        backgroundColor: 'var(--bg-pane-elevated)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      {att.base64Data ? (
+                        <img
+                          src={`data:${att.mimeType};base64,${att.base64Data}`}
+                          alt={att.caption || 'Slide attachment'}
+                          className="w-6 h-6 object-cover rounded-sm"
+                        />
+                      ) : att.kind === 'code' ? (
+                        <Code2 className="w-3.5 h-3.5" style={{ color: 'var(--accent-primary)' }} />
+                      ) : (
+                        <ImageIcon className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} />
+                      )}
+                      <span className="max-w-[180px] truncate text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                        {att.caption || att.kind}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Remove attachment ${att.caption || index + 1}`}
+                        onClick={() =>
+                          setPendingAttachments((prev) => prev.filter((_, i) => i !== index))
+                        }
+                        className="hover:opacity-80 cursor-pointer"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        <X className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <textarea
+                ref={composerTextareaRef}
+                rows={1}
+                value={composerText}
+                onChange={(e) => setComposerText(e.target.value)}
+                onKeyDown={handleComposerKeyDown}
+                placeholder="Message Aristotle..."
+                disabled={isCompleted}
+                className="w-full bg-transparent border-0 outline-none resize-none px-3 pt-2.5 pb-1.5 text-sm leading-relaxed"
+                style={{
+                  color: 'var(--ink-primary)',
+                  minHeight: '40px',
+                  maxHeight: '180px',
+                }}
+              />
+
+              <div className="px-2.5 pb-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] hidden sm:inline-flex items-center gap-1.5" style={{ color: 'var(--ink-muted)' }}>
+                  <kbd className="wb-kbd">↵</kbd>
+                  <span>send</span>
+                  <span aria-hidden="true">·</span>
+                  <kbd className="wb-kbd">⇧↵</kbd>
+                  <span>newline</span>
+                </span>
+                <button
+                  type="submit"
+                  disabled={
+                    isCompleted ||
+                    streaming !== null ||
+                    (!composerText.trim() && pendingAttachments.length === 0)
+                  }
+                  className="desk-btn-primary ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  Send
+                </button>
+              </div>
+            </div>
           </form>
         </section>
       </div>

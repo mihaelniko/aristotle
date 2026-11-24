@@ -12,13 +12,14 @@ import {
   type GradingRules,
   type QuartileStatus,
 } from '@aristotle/shared';
-import { Plus, Trash2, X } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import type {
   Course,
   CreateCourseRequest,
   CreateQuartileRequest,
   Quartile,
 } from '../lib/api-client.js';
+import { ModalShell } from './ModalShell.js';
 
 // ── Smart Date Defaults for TU/e Quartiles ────────────────────────────────────
 
@@ -110,12 +111,12 @@ export function defaultGradingRulesForArchetype(archetype: CourseArchetype): Gra
 }
 
 export const COURSE_COLOR_SWATCHES = [
-  '#818CF8',
-  '#38BDF8',
-  '#10B981',
-  '#F59E0B',
-  '#A78BFA',
-  '#FB7185',
+  '#4C8BF5',
+  '#5BA8DF',
+  '#2FB380',
+  '#E09F3E',
+  '#9D86E8',
+  '#E06C75',
 ];
 
 export const ARCHETYPE_LABELS: Record<CourseArchetype, string> = {
@@ -162,8 +163,6 @@ export function QuartileFormModal({
     }
   }, [academicYearLabel, number, datesTouched]);
 
-  if (!open) return null;
-
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!academicYearLabel.trim()) return;
@@ -179,215 +178,170 @@ export function QuartileFormModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(9, 11, 16, 0.72)' }}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="quartile-modal-title"
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      title="New Quartile"
+      subtitle="TU/e 10-week quartile schedule with pre-filled exam block dates."
+      titleId="quartile-modal-title"
+      closeLabel="Close quartile dialog"
+      maxWidthClass="max-w-lg"
     >
-      <div className="desk-pane w-full max-w-lg p-6 shadow-2xl">
-        <div className="flex items-center justify-between gap-4 mb-5">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
-            <h2 id="quartile-modal-title" className="text-lg font-semibold">
-              New Quartile
-            </h2>
-            <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-              TU/e 10-week quartile schedule with pre-filled exam block dates.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close quartile dialog"
-            className="p-1.5 rounded-lg cursor-pointer"
-            style={{ color: 'var(--ink-muted)' }}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label
-                htmlFor="quartile-academic-year"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                Academic Year
-              </label>
-              <input
-                id="quartile-academic-year"
-                type="text"
-                required
-                value={academicYearLabel}
-                onChange={(e) => setAcademicYearLabel(e.target.value)}
-                placeholder="2026-2027"
-                className="desk-input w-full"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="quartile-number"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                Quartile Number
-              </label>
-              <select
-                id="quartile-number"
-                value={number}
-                onChange={(e) => setNumber(Number.parseInt(e.target.value, 10))}
-                className="desk-input w-full"
-              >
-                {[1, 2, 3, 4].map((q) => (
-                  <option key={q} value={q}>
-                    Q{q}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label
-                htmlFor="quartile-start-date"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                Start Date
-              </label>
-              <input
-                id="quartile-start-date"
-                type="date"
-                required
-                value={startDate}
-                onChange={(e) => {
-                  setDatesTouched(true);
-                  setStartDate(e.target.value);
-                }}
-                className="desk-input w-full"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="quartile-end-date"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                End Date
-              </label>
-              <input
-                id="quartile-end-date"
-                type="date"
-                required
-                value={endDate}
-                onChange={(e) => {
-                  setDatesTouched(true);
-                  setEndDate(e.target.value);
-                }}
-                className="desk-input w-full"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label
-                htmlFor="quartile-exam-start"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                Exam Weeks Start
-              </label>
-              <input
-                id="quartile-exam-start"
-                type="date"
-                required
-                value={examStartDate}
-                onChange={(e) => {
-                  setDatesTouched(true);
-                  setExamStartDate(e.target.value);
-                }}
-                className="desk-input w-full"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="quartile-exam-end"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                Exam Weeks End
-              </label>
-              <input
-                id="quartile-exam-end"
-                type="date"
-                required
-                value={examEndDate}
-                onChange={(e) => {
-                  setDatesTouched(true);
-                  setExamEndDate(e.target.value);
-                }}
-                className="desk-input w-full"
-              />
-            </div>
+            <label htmlFor="quartile-academic-year" className="wb-field-label">
+              Academic Year
+            </label>
+            <input
+              id="quartile-academic-year"
+              type="text"
+              required
+              value={academicYearLabel}
+              onChange={(e) => setAcademicYearLabel(e.target.value)}
+              placeholder="2026-2027"
+              className="desk-input w-full font-mono-code"
+            />
           </div>
 
           <div>
-            <label
-              htmlFor="quartile-status"
-              className="block text-xs font-medium mb-1.5"
-              style={{ color: 'var(--ink-secondary)' }}
-            >
-              Status
+            <label htmlFor="quartile-number" className="wb-field-label">
+              Quartile Number
             </label>
             <select
-              id="quartile-status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as QuartileStatus)}
+              id="quartile-number"
+              value={number}
+              onChange={(e) => setNumber(Number.parseInt(e.target.value, 10))}
               className="desk-input w-full"
             >
-              {QUARTILE_STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
+              {[1, 2, 3, 4].map((q) => (
+                <option key={q} value={q}>
+                  Q{q}
                 </option>
               ))}
             </select>
           </div>
+        </div>
 
-          {errorMessage && (
-            <p
-              role="alert"
-              className="text-xs px-3 py-2 rounded-lg"
-              style={{ backgroundColor: 'var(--accent-amber-soft)', color: 'var(--accent-amber)' }}
-            >
-              {errorMessage}
-            </p>
-          )}
-
-          <div className="flex items-center justify-end gap-2.5 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="desk-btn-secondary px-4 py-2 text-sm cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="desk-btn-primary px-4 py-2 text-sm cursor-pointer"
-            >
-              {submitting ? 'Saving...' : 'Save Quartile'}
-            </button>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label htmlFor="quartile-start-date" className="wb-field-label">
+              Start Date
+            </label>
+            <input
+              id="quartile-start-date"
+              type="date"
+              required
+              value={startDate}
+              onChange={(e) => {
+                setDatesTouched(true);
+                setStartDate(e.target.value);
+              }}
+              className="desk-input w-full font-mono-code"
+            />
           </div>
-        </form>
-      </div>
-    </div>
+          <div>
+            <label htmlFor="quartile-end-date" className="wb-field-label">
+              End Date
+            </label>
+            <input
+              id="quartile-end-date"
+              type="date"
+              required
+              value={endDate}
+              onChange={(e) => {
+                setDatesTouched(true);
+                setEndDate(e.target.value);
+              }}
+              className="desk-input w-full font-mono-code"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label htmlFor="quartile-exam-start" className="wb-field-label">
+              Exam Weeks Start
+            </label>
+            <input
+              id="quartile-exam-start"
+              type="date"
+              required
+              value={examStartDate}
+              onChange={(e) => {
+                setDatesTouched(true);
+                setExamStartDate(e.target.value);
+              }}
+              className="desk-input w-full font-mono-code"
+            />
+          </div>
+          <div>
+            <label htmlFor="quartile-exam-end" className="wb-field-label">
+              Exam Weeks End
+            </label>
+            <input
+              id="quartile-exam-end"
+              type="date"
+              required
+              value={examEndDate}
+              onChange={(e) => {
+                setDatesTouched(true);
+                setExamEndDate(e.target.value);
+              }}
+              className="desk-input w-full font-mono-code"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="quartile-status" className="wb-field-label">
+            Status
+          </label>
+          <select
+            id="quartile-status"
+            value={status}
+            onChange={(e) => setStatus(e.target.value as QuartileStatus)}
+            className="desk-input w-full"
+          >
+            {QUARTILE_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {errorMessage && (
+          <p
+            role="alert"
+            className="text-xs px-3 py-2 rounded-md m-0"
+            style={{ backgroundColor: 'var(--accent-amber-soft)', color: 'var(--accent-amber)' }}
+          >
+            {errorMessage}
+          </p>
+        )}
+
+        <div
+          className="flex items-center justify-end gap-2 pt-3 border-t"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            className="desk-btn-secondary px-3.5 py-1.5 text-xs cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="desk-btn-primary px-4 py-1.5 text-xs cursor-pointer"
+          >
+            {submitting ? 'Saving…' : 'Save Quartile'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
   );
 }
 
@@ -495,9 +449,10 @@ export function CourseFormModal({
     }
   }, [open, initialCourse, activeOrFirstQuartile]);
 
-  if (!open) return null;
-
-  const totalWeight = components.reduce((sum, c) => sum + (Number.isFinite(c.weightPct) ? c.weightPct : 0), 0);
+  const totalWeight = components.reduce(
+    (sum, c) => sum + (Number.isFinite(c.weightPct) ? c.weightPct : 0),
+    0
+  );
 
   const handleAddComponent = () => {
     setComponents((prev) => [
@@ -513,7 +468,9 @@ export function CourseFormModal({
   };
 
   const handleUpdateComponent = (index: number, patch: Partial<GradingComponent>) => {
-    setComponents((prev) => prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)));
+    setComponents((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
+    );
   };
 
   const handleRemoveComponent = (index: number) => {
@@ -609,424 +566,398 @@ export function CourseFormModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto"
-      style={{ backgroundColor: 'rgba(9, 11, 16, 0.72)' }}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="course-modal-title"
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      title={initialCourse ? `Edit ${initialCourse.code}` : 'Add Course'}
+      subtitle="Configure TU/e archetype, grading components, and hard pass floors (e.g. Final Exam ≥ 5.0)."
+      titleId="course-modal-title"
+      closeLabel="Close course dialog"
+      maxWidthClass="max-w-2xl"
     >
-      <div className="desk-pane w-full max-w-2xl p-6 shadow-2xl my-8 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between gap-4 mb-5">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <div>
-            <h2 id="course-modal-title" className="text-lg font-semibold">
-              {initialCourse ? `Edit ${initialCourse.code}` : 'Add Course'}
-            </h2>
-            <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-              Configure TU/e course archetype, grading components, and hard pass floors (e.g. Final Exam &ge; 5.0).
-            </p>
+            <label htmlFor="course-quartile" className="wb-field-label">
+              Quartile
+            </label>
+            <select
+              id="course-quartile"
+              value={quartileId}
+              onChange={(e) => setQuartileId(e.target.value)}
+              required
+              className="desk-input w-full"
+            >
+              {quartiles.map((q) => (
+                <option key={q.id} value={q.id}>
+                  Q{q.number} ({q.startDate.slice(0, 4)} · {q.status})
+                </option>
+              ))}
+            </select>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close course dialog"
-            className="p-1.5 rounded-lg cursor-pointer"
-            style={{ color: 'var(--ink-muted)' }}
-          >
-            <X className="w-4 h-4" />
-          </button>
+
+          <div>
+            <label htmlFor="course-code" className="wb-field-label">
+              Course Code
+            </label>
+            <input
+              id="course-code"
+              type="text"
+              required
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="2IT60"
+              className="desk-input w-full font-mono-code"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="course-ects" className="wb-field-label">
+              ECTS
+            </label>
+            <input
+              id="course-ects"
+              type="number"
+              min={1}
+              max={30}
+              step={0.5}
+              value={ects}
+              onChange={(e) => setEcts(Number.parseFloat(e.target.value))}
+              className="desk-input w-full font-mono-code"
+            />
+          </div>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-            <div>
-              <label
-                htmlFor="course-quartile"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                Quartile
-              </label>
-              <select
-                id="course-quartile"
-                value={quartileId}
-                onChange={(e) => setQuartileId(e.target.value)}
-                required
-                className="desk-input w-full"
-              >
-                {quartiles.map((q) => (
-                  <option key={q.id} value={q.id}>
-                    Q{q.number} ({q.startDate.slice(0, 4)} · {q.status})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="course-code"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                Course Code
-              </label>
-              <input
-                id="course-code"
-                type="text"
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="2IT60"
-                className="desk-input w-full font-mono-code"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="course-ects"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                ECTS
-              </label>
-              <input
-                id="course-ects"
-                type="number"
-                min={1}
-                max={30}
-                step={0.5}
-                value={ects}
-                onChange={(e) => setEcts(Number.parseFloat(e.target.value))}
-                className="desk-input w-full"
-              />
-            </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label htmlFor="course-name" className="wb-field-label">
+              Course Name
+            </label>
+            <input
+              id="course-name"
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Logic & Set Theory"
+              className="desk-input w-full"
+            />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label
-                htmlFor="course-name"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                Course Name
-              </label>
-              <input
-                id="course-name"
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Logic & Set Theory"
-                className="desk-input w-full"
-              />
-            </div>
+          <div>
+            <label htmlFor="course-archetype" className="wb-field-label">
+              TU/e Archetype
+            </label>
+            <select
+              id="course-archetype"
+              value={archetype}
+              onChange={(e) => {
+                const next = e.target.value as CourseArchetype;
+                setArchetype(next);
+                if (!initialCourse) {
+                  const preset = defaultGradingRulesForArchetype(next);
+                  setComponents(preset.components);
+                  setPassThresholds(preset.passThresholds);
+                }
+              }}
+              className="desk-input w-full"
+            >
+              {COURSE_ARCHETYPES.map((arch) => (
+                <option key={arch} value={arch}>
+                  {ARCHETYPE_LABELS[arch]}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
+          <div>
+            <label htmlFor="course-language" className="wb-field-label">
+              Default Code Language
+            </label>
+            <select
+              id="course-language"
+              value={defaultCodeLanguage}
+              onChange={(e) => setDefaultCodeLanguage(e.target.value as CodeLanguage)}
+              className="desk-input w-full"
+            >
+              {CODE_LANGUAGES.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="course-target-grade" className="wb-field-label">
+              Target Grade (1–10)
+            </label>
+            <input
+              id="course-target-grade"
+              type="number"
+              min={5.5}
+              max={10}
+              step={0.5}
+              value={targetGrade}
+              onChange={(e) => setTargetGrade(Number.parseFloat(e.target.value))}
+              className="desk-input w-full font-mono-code"
+            />
+          </div>
+
+          <div>
+            <span className="wb-field-label">Accent Color</span>
+            <div className="flex items-center gap-2 py-1.5">
+              {COURSE_COLOR_SWATCHES.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => setColorHex(hex)}
+                  aria-label={`Select color ${hex}`}
+                  className="w-5 h-5 rounded-full cursor-pointer transition-transform"
+                  style={{
+                    backgroundColor: hex,
+                    outline: colorHex === hex ? '2px solid var(--ink-primary)' : 'none',
+                    outlineOffset: '2px',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Grading Components */}
+        <div className="desk-pane-subtle p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <label
-                htmlFor="course-archetype"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
+              <h3 className="text-xs font-semibold m-0" style={{ color: 'var(--ink-primary)' }}>
+                Grading Components
+              </h3>
+              <p
+                className="text-xs m-0 mt-0.5 font-mono-code"
+                style={{ color: totalWeight === 100 ? 'var(--ink-muted)' : 'var(--accent-amber)' }}
               >
-                TU/e Archetype
-              </label>
-              <select
-                id="course-archetype"
-                value={archetype}
-                onChange={(e) => {
-                  const next = e.target.value as CourseArchetype;
-                  setArchetype(next);
-                  if (!initialCourse) {
-                    const preset = defaultGradingRulesForArchetype(next);
-                    setComponents(preset.components);
-                    setPassThresholds(preset.passThresholds);
+                Total weight: {totalWeight}% {totalWeight !== 100 ? '(aim for 100%)' : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleAddComponent}
+              className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Add Component
+            </button>
+          </div>
+
+          <div
+            className="hidden sm:grid grid-cols-12 gap-2 text-[11px] font-medium px-0.5"
+            style={{ color: 'var(--ink-muted)' }}
+          >
+            <span className="col-span-4">Name</span>
+            <span className="col-span-3">Category</span>
+            <span className="col-span-2">Weight %</span>
+            <span className="col-span-2">Drop low</span>
+            <span className="col-span-1" />
+          </div>
+
+          <div className="space-y-2">
+            {components.map((comp, idx) => (
+              <div key={comp.id + idx} className="grid grid-cols-12 gap-2 items-center">
+                <input
+                  aria-label={`Component ${idx + 1} name`}
+                  type="text"
+                  value={comp.name}
+                  onChange={(e) => handleUpdateComponent(idx, { name: e.target.value })}
+                  className="desk-input col-span-12 sm:col-span-4"
+                  placeholder="Component name"
+                />
+                <select
+                  aria-label={`Component ${idx + 1} category`}
+                  value={comp.category}
+                  onChange={(e) =>
+                    handleUpdateComponent(idx, { category: e.target.value as AssessmentCategory })
                   }
-                }}
-                className="desk-input w-full"
-              >
-                {COURSE_ARCHETYPES.map((arch) => (
-                  <option key={arch} value={arch}>
-                    {ARCHETYPE_LABELS[arch]}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end">
-            <div>
-              <label
-                htmlFor="course-language"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                Default Code Language
-              </label>
-              <select
-                id="course-language"
-                value={defaultCodeLanguage}
-                onChange={(e) => setDefaultCodeLanguage(e.target.value as CodeLanguage)}
-                className="desk-input w-full"
-              >
-                {CODE_LANGUAGES.map((lang) => (
-                  <option key={lang} value={lang}>
-                    {lang}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="course-target-grade"
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: 'var(--ink-secondary)' }}
-              >
-                Target Grade (1-10)
-              </label>
-              <input
-                id="course-target-grade"
-                type="number"
-                min={5.5}
-                max={10}
-                step={0.5}
-                value={targetGrade}
-                onChange={(e) => setTargetGrade(Number.parseFloat(e.target.value))}
-                className="desk-input w-full"
-              />
-            </div>
-
-            <div>
-              <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--ink-secondary)' }}>
-                Accent Color
-              </span>
-              <div className="flex items-center gap-2 py-1">
-                {COURSE_COLOR_SWATCHES.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => setColorHex(hex)}
-                    aria-label={`Select color ${hex}`}
-                    className="w-6 h-6 rounded-full cursor-pointer transition-transform"
-                    style={{
-                      backgroundColor: hex,
-                      outline: colorHex === hex ? '2px solid var(--ink-primary)' : 'none',
-                      outlineOffset: '2px',
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Grading Components */}
-          <div className="desk-pane-subtle p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
-                  Grading Components
-                </h3>
-                <p className="text-xs" style={{ color: totalWeight === 100 ? 'var(--ink-muted)' : 'var(--accent-amber)' }}>
-                  Total weight: {totalWeight}% {totalWeight !== 100 ? '(aim for 100%)' : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleAddComponent}
-                className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Component
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {components.map((comp, idx) => (
-                <div
-                  key={comp.id + idx}
-                  className="grid grid-cols-12 gap-2 items-center"
+                  className="desk-input col-span-6 sm:col-span-3"
                 >
-                  <input
-                    aria-label={`Component ${idx + 1} name`}
-                    type="text"
-                    value={comp.name}
-                    onChange={(e) => handleUpdateComponent(idx, { name: e.target.value })}
-                    className="desk-input col-span-4"
-                    placeholder="Component name"
-                  />
+                  {ASSESSMENT_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  aria-label={`Component ${idx + 1} weight percent`}
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={comp.weightPct}
+                  onChange={(e) =>
+                    handleUpdateComponent(idx, {
+                      weightPct: Number.parseFloat(e.target.value) || 0,
+                    })
+                  }
+                  className="desk-input col-span-2 font-mono-code"
+                  title="Weight %"
+                />
+                <input
+                  aria-label={`Component ${idx + 1} drop lowest`}
+                  type="number"
+                  min={0}
+                  max={10}
+                  value={comp.dropLowestK}
+                  onChange={(e) =>
+                    handleUpdateComponent(idx, {
+                      dropLowestK: Number.parseInt(e.target.value, 10) || 0,
+                    })
+                  }
+                  className="desk-input col-span-3 sm:col-span-2 font-mono-code"
+                  title="Drop lowest K"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleRemoveComponent(idx)}
+                  aria-label={`Remove component ${comp.name}`}
+                  className="col-span-1 desk-btn-ghost p-1.5 flex justify-center cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Hard Pass Thresholds */}
+        <div className="desk-pane-subtle p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold m-0" style={{ color: 'var(--ink-primary)' }}>
+                Hard Pass Thresholds
+              </h3>
+              <p className="text-xs m-0 mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                Tracks TU/e pass floors (e.g. Final Exam ≥ 5.0, Overall ≥ 5.5) to flag pass-risk early.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleAddThreshold}
+              className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Add Floor
+            </button>
+          </div>
+
+          <div
+            className="hidden sm:grid grid-cols-12 gap-2 text-[11px] font-medium px-0.5"
+            style={{ color: 'var(--ink-muted)' }}
+          >
+            <span className="col-span-4">Scope</span>
+            <span className="col-span-4">Component</span>
+            <span className="col-span-3">Min grade</span>
+            <span className="col-span-1" />
+          </div>
+
+          <div className="space-y-2">
+            {passThresholds.map((threshold, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                <select
+                  aria-label={`Threshold ${idx + 1} scope`}
+                  value={threshold.scope}
+                  onChange={(e) =>
+                    handleUpdateThreshold(idx, {
+                      scope: e.target.value as 'component' | 'overall',
+                    })
+                  }
+                  className="desk-input col-span-5 sm:col-span-4"
+                >
+                  <option value="component">Component floor</option>
+                  <option value="overall">Overall grade floor</option>
+                </select>
+
+                {threshold.scope === 'component' ? (
                   <select
-                    aria-label={`Component ${idx + 1} category`}
-                    value={comp.category}
+                    aria-label={`Threshold ${idx + 1} component`}
+                    value={threshold.componentId ?? ''}
                     onChange={(e) =>
-                      handleUpdateComponent(idx, { category: e.target.value as AssessmentCategory })
+                      handleUpdateThreshold(idx, { componentId: e.target.value })
                     }
-                    className="desk-input col-span-3"
+                    className="desk-input col-span-4"
                   >
-                    {ASSESSMENT_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
+                    {components.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
                       </option>
                     ))}
                   </select>
-                  <input
-                    aria-label={`Component ${idx + 1} weight percent`}
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={comp.weightPct}
-                    onChange={(e) =>
-                      handleUpdateComponent(idx, { weightPct: Number.parseFloat(e.target.value) || 0 })
-                    }
-                    className="desk-input col-span-2"
-                    title="Weight %"
-                  />
-                  <input
-                    aria-label={`Component ${idx + 1} drop lowest`}
-                    type="number"
-                    min={0}
-                    max={10}
-                    value={comp.dropLowestK}
-                    onChange={(e) =>
-                      handleUpdateComponent(idx, {
-                        dropLowestK: Number.parseInt(e.target.value, 10) || 0,
-                      })
-                    }
-                    className="desk-input col-span-2"
-                    title="Drop lowest K"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveComponent(idx)}
-                    aria-label={`Remove component ${comp.name}`}
-                    className="col-span-1 p-1.5 rounded-lg flex justify-center cursor-pointer"
-                    style={{ color: 'var(--ink-muted)' }}
+                ) : (
+                  <div
+                    className="col-span-4 text-xs px-2.5 py-2 rounded-md"
+                    style={{ color: 'var(--ink-muted)', backgroundColor: 'var(--bg-canvas)' }}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
+                    Weighted Overall
+                  </div>
+                )}
 
-          {/* Hard Pass Thresholds */}
-          <div className="desk-pane-subtle p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
-                  Hard Pass Thresholds
-                </h3>
-                <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                  Tracks TU/e pass floors (e.g. Final Exam &ge; 5.0, Overall &ge; 5.5) to flag pass-risk early.
-                </p>
+                <input
+                  aria-label={`Threshold ${idx + 1} min grade`}
+                  type="number"
+                  min={1}
+                  max={10}
+                  step={0.1}
+                  value={threshold.minGrade}
+                  onChange={(e) =>
+                    handleUpdateThreshold(idx, {
+                      minGrade: Number.parseFloat(e.target.value) || 5.0,
+                    })
+                  }
+                  className="desk-input col-span-2 sm:col-span-3 font-mono-code"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => handleRemoveThreshold(idx)}
+                  aria-label={`Remove threshold ${idx + 1}`}
+                  className="col-span-1 desk-btn-ghost p-1.5 flex justify-center cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleAddThreshold}
-                className="desk-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Floor
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {passThresholds.map((threshold, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                  <select
-                    aria-label={`Threshold ${idx + 1} scope`}
-                    value={threshold.scope}
-                    onChange={(e) =>
-                      handleUpdateThreshold(idx, {
-                        scope: e.target.value as 'component' | 'overall',
-                      })
-                    }
-                    className="desk-input col-span-4"
-                  >
-                    <option value="component">Component floor</option>
-                    <option value="overall">Overall grade floor</option>
-                  </select>
-
-                  {threshold.scope === 'component' ? (
-                    <select
-                      aria-label={`Threshold ${idx + 1} component`}
-                      value={threshold.componentId ?? ''}
-                      onChange={(e) =>
-                        handleUpdateThreshold(idx, { componentId: e.target.value })
-                      }
-                      className="desk-input col-span-4"
-                    >
-                      {components.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div
-                      className="col-span-4 text-xs px-2.5 py-2 rounded-lg"
-                      style={{ color: 'var(--ink-muted)', backgroundColor: 'var(--bg-canvas)' }}
-                    >
-                      Weighted Overall
-                    </div>
-                  )}
-
-                  <input
-                    aria-label={`Threshold ${idx + 1} min grade`}
-                    type="number"
-                    min={1}
-                    max={10}
-                    step={0.1}
-                    value={threshold.minGrade}
-                    onChange={(e) =>
-                      handleUpdateThreshold(idx, {
-                        minGrade: Number.parseFloat(e.target.value) || 5.0,
-                      })
-                    }
-                    className="desk-input col-span-3"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveThreshold(idx)}
-                    aria-label={`Remove threshold ${idx + 1}`}
-                    className="col-span-1 p-1.5 rounded-lg flex justify-center cursor-pointer"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
+            ))}
           </div>
+        </div>
 
-          {errorMessage && (
-            <p
-              role="alert"
-              className="text-xs px-3 py-2 rounded-lg"
-              style={{ backgroundColor: 'var(--accent-amber-soft)', color: 'var(--accent-amber)' }}
-            >
-              {errorMessage}
-            </p>
-          )}
+        {errorMessage && (
+          <p
+            role="alert"
+            className="text-xs px-3 py-2 rounded-md m-0"
+            style={{ backgroundColor: 'var(--accent-amber-soft)', color: 'var(--accent-amber)' }}
+          >
+            {errorMessage}
+          </p>
+        )}
 
-          <div className="flex items-center justify-end gap-2.5 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="desk-btn-secondary px-4 py-2 text-sm cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting || quartiles.length === 0}
-              className="desk-btn-primary px-4 py-2 text-sm cursor-pointer"
-            >
-              {submitting ? 'Saving...' : initialCourse ? 'Save Changes' : 'Create Course'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <div
+          className="flex items-center justify-end gap-2 pt-3 border-t"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            className="desk-btn-secondary px-3.5 py-1.5 text-xs cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting || quartiles.length === 0}
+            className="desk-btn-primary px-4 py-1.5 text-xs cursor-pointer"
+          >
+            {submitting ? 'Saving…' : initialCourse ? 'Save Changes' : 'Create Course'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
   );
 }

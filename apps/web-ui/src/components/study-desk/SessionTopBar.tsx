@@ -1,17 +1,18 @@
 import {
+  ArrowLeft,
   CheckCircle2,
   Clock,
   ListChecks,
   Pause,
   Play,
   Square,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import type { SessionMode, SessionStage, SessionStatus } from '@aristotle/shared';
 import type { WsConnectionState } from '../../lib/api-client.js';
 
 export interface SessionTopBarProps {
+  courseId?: string;
   courseCode: string;
   courseName?: string;
   mode: SessionMode | string;
@@ -63,6 +64,7 @@ export function formatFocusDuration(totalSeconds: number): string {
 }
 
 export function SessionTopBar({
+  courseId,
   courseCode,
   courseName,
   mode,
@@ -79,6 +81,7 @@ export function SessionTopBar({
   connectionState,
   endingSession = false,
 }: SessionTopBarProps) {
+  const inRouter = useInRouterContext();
   const isPaused = status === 'Paused';
   const isCompleted = status === 'Completed' || status === 'Abandoned';
   const isAssignmentCoach = mode === 'AssignmentCoach';
@@ -90,17 +93,32 @@ export function SessionTopBar({
 
   return (
     <div
-      className="desk-pane px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+      className="min-h-11 px-3 sm:px-4 py-1.5 border-b flex flex-wrap items-center justify-between gap-2.5 shrink-0"
+      style={{
+        backgroundColor: 'var(--bg-pane)',
+        borderColor: 'var(--border-subtle)',
+      }}
       aria-label="Study session top bar"
     >
-      {/* Left: Course, Mode/Hint Tier, Stage */}
+      {/* Left: Back, Course, Mode/Hint Tier, Stage, Connection */}
       <div className="flex flex-wrap items-center gap-2 min-w-0">
+        {courseId && inRouter && (
+          <Link
+            to={`/courses/${courseId}`}
+            aria-label="Back to course"
+            title={courseName ? `Back to ${courseName}` : 'Back to course'}
+            className="desk-btn-ghost p-1 no-underline inline-flex items-center justify-center"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+          </Link>
+        )}
+
         <span
-          className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-mono-code font-semibold tracking-wide"
+          className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono-code font-semibold"
           style={{
-            backgroundColor: 'var(--accent-indigo-soft)',
-            color: 'var(--accent-indigo)',
-            border: '1px solid color-mix(in srgb, var(--accent-indigo) 35%, transparent)',
+            backgroundColor: 'var(--accent-primary-soft)',
+            color: 'var(--accent-primary)',
+            border: '1px solid color-mix(in srgb, var(--accent-primary) 28%, transparent)',
           }}
           title={courseName}
         >
@@ -108,7 +126,7 @@ export function SessionTopBar({
         </span>
 
         <span
-          className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium"
+          className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium"
           style={{
             backgroundColor: isAssignmentCoach ? 'var(--accent-sky-soft)' : 'var(--bg-pane-elevated)',
             color: isAssignmentCoach ? 'var(--accent-sky)' : 'var(--ink-secondary)',
@@ -119,13 +137,13 @@ export function SessionTopBar({
         </span>
 
         {onStageChange && !isCompleted && availableNextStages.length > 0 ? (
-          <label className="inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--ink-muted)' }}>
+          <label className="inline-flex items-center text-xs" style={{ color: 'var(--ink-muted)' }}>
             <span className="sr-only">Session stage</span>
             <select
               aria-label="Session stage"
               value={stage}
               onChange={(e) => onStageChange(e.target.value as SessionStage)}
-              className="desk-input py-1 px-2 text-xs font-medium"
+              className="desk-input py-0.5 px-2 text-xs font-medium"
             >
               <option value={stage}>{stageDisplay}</option>
               {availableNextStages.map((next) => (
@@ -137,7 +155,7 @@ export function SessionTopBar({
           </label>
         ) : (
           <span
-            className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium"
+            className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium"
             style={{
               backgroundColor: 'var(--bg-pane-elevated)',
               color: 'var(--ink-muted)',
@@ -150,27 +168,30 @@ export function SessionTopBar({
 
         {connectionState && connectionState !== 'idle' && (
           <span
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium"
             style={{
               backgroundColor:
                 connectionState === 'open' ? 'var(--accent-emerald-soft)' : 'var(--accent-amber-soft)',
               color: connectionState === 'open' ? 'var(--accent-emerald)' : 'var(--accent-amber)',
             }}
           >
-            {connectionState === 'open' ? (
-              <Wifi className="w-3 h-3" aria-hidden="true" />
-            ) : (
-              <WifiOff className="w-3 h-3" aria-hidden="true" />
-            )}
+            <span
+              className="w-1.5 h-1.5 rounded-full"
+              style={{
+                backgroundColor:
+                  connectionState === 'open' ? 'var(--accent-emerald)' : 'var(--accent-amber)',
+              }}
+              aria-hidden="true"
+            />
             {connectionState === 'open' ? 'Live' : connectionState}
           </span>
         )}
       </div>
 
       {/* Right: Focus timer, idle status, pause/resume, agenda, end */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         <div
-          className="inline-flex items-center gap-2 px-3 py-1 rounded-lg font-mono-code text-xs font-semibold"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded font-mono-code text-xs font-medium tabular-nums"
           style={{
             backgroundColor: 'var(--bg-canvas)',
             border: '1px solid var(--border-subtle)',
@@ -190,7 +211,7 @@ export function SessionTopBar({
 
         {isPaused && autoPausedIdle && (
           <span
-            className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium"
+            className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium"
             style={{
               backgroundColor: 'var(--accent-amber-soft)',
               color: 'var(--accent-amber)',
@@ -202,7 +223,7 @@ export function SessionTopBar({
 
         {isPaused && !autoPausedIdle && (
           <span
-            className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium"
+            className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium"
             style={{
               backgroundColor: 'var(--bg-pane-elevated)',
               color: 'var(--ink-muted)',
@@ -215,13 +236,13 @@ export function SessionTopBar({
 
         {isCompleted && (
           <span
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium"
             style={{
               backgroundColor: 'var(--accent-emerald-soft)',
               color: 'var(--accent-emerald)',
             }}
           >
-            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
             Completed
           </span>
         )}
@@ -230,7 +251,7 @@ export function SessionTopBar({
           <button
             type="button"
             onClick={onTogglePause}
-            className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
+            className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
           >
             {isPaused ? (
               <>
@@ -251,12 +272,13 @@ export function SessionTopBar({
             type="button"
             onClick={onToggleAgenda}
             aria-expanded={agendaOpen}
-            className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs cursor-pointer"
+            className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
             style={
               agendaOpen
                 ? {
-                    borderColor: 'var(--accent-indigo)',
-                    color: 'var(--accent-indigo)',
+                    borderColor: 'var(--accent-primary)',
+                    backgroundColor: 'var(--accent-primary-soft)',
+                    color: 'var(--accent-primary)',
                   }
                 : undefined
             }
@@ -270,7 +292,7 @@ export function SessionTopBar({
           type="button"
           disabled={isCompleted || endingSession}
           onClick={onEndSession}
-          className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
+          className="desk-btn-primary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
         >
           <Square className="w-3 h-3" aria-hidden="true" />
           {endingSession ? 'Wrapping Up…' : 'End & Wrap Up'}

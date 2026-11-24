@@ -77,14 +77,14 @@ function ArchiveHitCard({ hit }: { hit: ArchiveSearchHit }) {
   const isArchived = hit.archived || hit.quartileStatus === 'Archived';
 
   return (
-    <article className="desk-pane-subtle p-4 space-y-2">
+    <article className="wb-row px-4 py-3.5 space-y-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <span
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium"
             style={{
-              backgroundColor: 'var(--accent-indigo-soft)',
-              color: 'var(--accent-indigo)',
+              backgroundColor: 'var(--accent-primary-soft)',
+              color: 'var(--accent-primary)',
             }}
           >
             <HitTypeIcon type={hit.type} />
@@ -92,9 +92,9 @@ function ArchiveHitCard({ hit }: { hit: ArchiveSearchHit }) {
           </span>
 
           <span
-            className="font-mono-code font-semibold px-2 py-0.5 rounded"
+            className="font-mono-code text-[11px] font-semibold px-1.5 py-0.5 rounded"
             style={{
-              backgroundColor: 'var(--bg-canvas)',
+              backgroundColor: 'var(--bg-pane-elevated)',
               color: 'var(--ink-primary)',
               border: '1px solid var(--border-subtle)',
             }}
@@ -102,13 +102,13 @@ function ArchiveHitCard({ hit }: { hit: ArchiveSearchHit }) {
             {hit.courseCode}
           </span>
 
-          <span style={{ color: 'var(--ink-muted)' }}>
+          <span className="text-[11px] tabular-nums" style={{ color: 'var(--ink-muted)' }}>
             Q{hit.quartileNumber} · {hit.academicYearLabel}
           </span>
 
           {isArchived && (
             <span
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium"
               style={{
                 backgroundColor: 'var(--bg-pane-elevated)',
                 color: 'var(--ink-muted)',
@@ -122,7 +122,7 @@ function ArchiveHitCard({ hit }: { hit: ArchiveSearchHit }) {
 
           {masteryState && (
             <span
-              className="px-2 py-0.5 rounded-full text-[11px] font-medium"
+              className="px-1.5 py-0.5 rounded text-[11px] font-medium"
               style={{
                 backgroundColor:
                   masteryState === 'ExamReady' || masteryState === 'Solid'
@@ -139,7 +139,7 @@ function ArchiveHitCard({ hit }: { hit: ArchiveSearchHit }) {
           )}
         </div>
 
-        <span className="font-mono-code text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+        <span className="font-mono-code text-[11px] tabular-nums" style={{ color: 'var(--ink-muted)' }}>
           {hit.createdAt.slice(0, 10)}
         </span>
       </div>
@@ -205,11 +205,11 @@ export function ArchiveSearchPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-tight m-0">
+            <h1 className="text-xl font-semibold tracking-tight m-0">
               Multi-Quartile Archive &amp; Search
             </h1>
             <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium"
               style={{
                 backgroundColor: 'var(--bg-pane-elevated)',
                 color: 'var(--ink-secondary)',
@@ -220,7 +220,7 @@ export function ArchiveSearchPage() {
               Read-Only Archive
             </span>
           </div>
-          <p className="text-sm m-0" style={{ color: 'var(--ink-muted)' }}>
+          <p className="text-xs m-0" style={{ color: 'var(--ink-muted)' }}>
             Browse completed Q1–Q4 quartiles and search across all courses, lectures, concepts,
             Aha! breakthroughs, exams, and study sessions without altering historical records.
           </p>
@@ -401,13 +401,13 @@ export function ArchiveSearchPage() {
                 type="button"
                 onClick={() => setSelectedType(filter.value)}
                 aria-pressed={active}
-                className="px-3 py-1 rounded-full text-xs font-medium cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors"
                 style={{
                   backgroundColor: active
-                    ? 'var(--accent-indigo-soft)'
+                    ? 'var(--accent-primary-soft)'
                     : 'var(--bg-pane-elevated)',
-                  color: active ? 'var(--accent-indigo)' : 'var(--ink-secondary)',
-                  border: `1px solid ${active ? 'var(--accent-indigo)' : 'var(--border-subtle)'}`,
+                  color: active ? 'var(--accent-primary)' : 'var(--ink-secondary)',
+                  border: `1px solid ${active ? 'var(--accent-primary)' : 'var(--border-subtle)'}`,
                 }}
               >
                 {filter.label}
@@ -419,7 +419,7 @@ export function ArchiveSearchPage() {
         {/* Search Results */}
         <div className="space-y-3 pt-1">
           <div
-            className="flex items-center justify-between text-xs"
+            className="flex items-center justify-between text-xs tabular-nums"
             style={{ color: 'var(--ink-muted)' }}
           >
             <span>
@@ -434,7 +434,7 @@ export function ArchiveSearchPage() {
           {searchQuery.isError ? (
             <div
               role="alert"
-              className="rounded-lg px-3.5 py-2.5 text-xs"
+              className="rounded-md px-3.5 py-2.5 text-xs"
               style={{ backgroundColor: 'var(--accent-amber-soft)', color: 'var(--accent-amber)' }}
             >
               Could not search the archive right now.
@@ -448,7 +448,10 @@ export function ArchiveSearchPage() {
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div
+              className="border rounded-md divide-y overflow-hidden"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
               {hits.map((hit) => (
                 <ArchiveHitCard key={`${hit.type}-${hit.id}`} hit={hit} />
               ))}

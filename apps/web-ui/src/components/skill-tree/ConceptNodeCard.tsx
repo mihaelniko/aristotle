@@ -102,7 +102,7 @@ export function ConceptNodeCard({ data, selected }: NodeProps<ConceptFlowNode>) 
       data-mastery-state={concept.masteryState}
       data-needs-refresh={needsRefresh ? 'true' : 'false'}
       className={[
-        'w-[236px] rounded-xl px-3.5 py-2.5 text-left transition-shadow cursor-pointer select-none',
+        'w-[236px] rounded-lg px-3 py-2.5 text-left transition-shadow cursor-pointer select-none',
         needsRefresh ? 'needs-refresh-ring' : '',
       ]
         .filter(Boolean)
@@ -111,7 +111,7 @@ export function ConceptNodeCard({ data, selected }: NodeProps<ConceptFlowNode>) 
         backgroundColor: 'var(--bg-pane)',
         borderWidth: meta.borderStyle === 'double' ? '3px' : '1.5px',
         borderStyle: meta.borderStyle,
-        borderColor: isSelected ? 'var(--accent-indigo)' : meta.colorVar,
+        borderColor: isSelected ? 'var(--accent-primary)' : meta.colorVar,
         color: 'var(--ink-primary)',
       }}
     >

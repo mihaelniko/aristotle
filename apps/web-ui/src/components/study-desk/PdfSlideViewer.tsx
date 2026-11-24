@@ -420,11 +420,11 @@ export function PdfSlideViewer({
   if (!effectiveAssetId) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2">
-        <FileText className="w-8 h-8" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
-        <p className="text-sm font-medium" style={{ color: 'var(--ink-primary)' }}>
+        <FileText className="w-7 h-7" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
+        <p className="text-sm font-medium m-0" style={{ color: 'var(--ink-primary)' }}>
           No PDF slides linked to this session yet
         </p>
-        <p className="text-xs max-w-xs" style={{ color: 'var(--ink-muted)' }}>
+        <p className="text-xs max-w-xs m-0" style={{ color: 'var(--ink-muted)' }}>
           Upload lecture slides on the course page to view pages side-by-side and crop equations
           directly into Aristotle.
         </p>
@@ -434,11 +434,11 @@ export function PdfSlideViewer({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* Toolbar */}
+      {/* Slim Primary Toolbar */}
       <div
-        className="px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
+        className="px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
         style={{
-          backgroundColor: 'var(--bg-pane-elevated)',
+          backgroundColor: 'var(--bg-pane)',
           borderColor: 'var(--border-subtle)',
         }}
       >
@@ -448,7 +448,7 @@ export function PdfSlideViewer({
               aria-label="Select course PDF"
               value={effectiveAssetId}
               onChange={(e) => onSelectAsset(e.target.value)}
-              className="desk-input py-1 px-2 text-xs max-w-[180px]"
+              className="desk-input py-0.5 px-2 text-xs max-w-[180px]"
             >
               {pdfAssets.map((asset) => (
                 <option key={asset.id} value={asset.id}>
@@ -473,7 +473,7 @@ export function PdfSlideViewer({
               onClick={() => goToPage(pageNumber - 1)}
               disabled={pageNumber <= 1}
               aria-label="Previous page"
-              className="desk-btn-secondary p-1 cursor-pointer"
+              className="desk-btn-ghost p-1 cursor-pointer"
             >
               <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -503,9 +503,9 @@ export function PdfSlideViewer({
                     setPageInput(String(pageNumber));
                   }
                 }}
-                className="desk-input w-12 py-0.5 px-1.5 text-center font-mono-code text-xs"
+                className="desk-input w-11 py-0.5 px-1 text-center font-mono-code text-xs tabular-nums"
               />
-              <span className="font-mono-code text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+              <span className="font-mono-code text-[11px] tabular-nums" style={{ color: 'var(--ink-muted)' }}>
                 / {numPages}
               </span>
             </form>
@@ -515,7 +515,7 @@ export function PdfSlideViewer({
               onClick={() => goToPage(pageNumber + 1)}
               disabled={pageNumber >= numPages}
               aria-label="Next page"
-              className="desk-btn-secondary p-1 cursor-pointer"
+              className="desk-btn-ghost p-1 cursor-pointer"
             >
               <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -523,19 +523,19 @@ export function PdfSlideViewer({
         </div>
 
         {/* Zoom, Bookmark, Sync */}
-        <div className="flex items-center gap-1.5">
-          <div className="inline-flex items-center gap-1">
+        <div className="flex items-center gap-1">
+          <div className="inline-flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))))}
               disabled={zoom <= MIN_ZOOM}
               aria-label="Zoom out"
-              className="desk-btn-secondary p-1 cursor-pointer"
+              className="desk-btn-ghost p-1 cursor-pointer"
             >
               <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <span
-              className="font-mono-code text-[11px] w-10 text-center"
+              className="font-mono-code text-[11px] w-9 text-center tabular-nums"
               style={{ color: 'var(--ink-secondary)' }}
             >
               {Math.round(zoom * 100)}%
@@ -545,7 +545,7 @@ export function PdfSlideViewer({
               onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))))}
               disabled={zoom >= MAX_ZOOM}
               aria-label="Zoom in"
-              className="desk-btn-secondary p-1 cursor-pointer"
+              className="desk-btn-ghost p-1 cursor-pointer"
             >
               <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -555,8 +555,12 @@ export function PdfSlideViewer({
             type="button"
             onClick={toggleBookmark}
             aria-label={isBookmarked ? 'Remove slide bookmark' : 'Bookmark slide'}
-            className="desk-btn-secondary p-1 cursor-pointer"
-            style={isBookmarked ? { color: 'var(--accent-amber)', borderColor: 'var(--accent-amber)' } : undefined}
+            className="desk-btn-ghost p-1 cursor-pointer"
+            style={
+              isBookmarked
+                ? { color: 'var(--accent-amber)', backgroundColor: 'var(--accent-amber-soft)' }
+                : undefined
+            }
             title={isBookmarked ? 'Remove bookmark' : 'Bookmark this slide'}
           >
             {isBookmarked ? (
@@ -571,10 +575,14 @@ export function PdfSlideViewer({
               type="button"
               onClick={() => onToggleSync(!syncWithAristotle)}
               aria-pressed={syncWithAristotle}
-              className="desk-btn-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px] cursor-pointer"
+              className="desk-btn-secondary inline-flex items-center gap-1 px-2 py-0.5 text-[11px] cursor-pointer"
               style={
                 syncWithAristotle
-                  ? { color: 'var(--accent-emerald)', borderColor: 'var(--accent-emerald)' }
+                  ? {
+                      color: 'var(--accent-emerald)',
+                      borderColor: 'color-mix(in srgb, var(--accent-emerald) 40%, transparent)',
+                      backgroundColor: 'var(--accent-emerald-soft)',
+                    }
                   : { color: 'var(--ink-muted)' }
               }
               title="Keep Aristotle synchronized with your current slide page"
@@ -590,24 +598,24 @@ export function PdfSlideViewer({
         </div>
       </div>
 
-      {/* Action Bar: Ask About This Page & Crop Region (hidden when read-only and no bookmarks) */}
+      {/* Action Bar: Ask About This Page, Crop Region & Bookmarks */}
       {(onAttachImage || bookmarks.length > 0) && (
         <div
-          className="px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
+          className="px-3 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
           style={{
-            backgroundColor: 'var(--bg-pane)',
+            backgroundColor: 'var(--bg-pane-elevated)',
             borderColor: 'var(--border-subtle)',
           }}
         >
           {onAttachImage && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 disabled={capturing}
                 onClick={() => void handleAskAboutThisPage()}
                 className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs cursor-pointer"
               >
-                <FileImage className="w-3.5 h-3.5" style={{ color: 'var(--accent-sky)' }} aria-hidden="true" />
+                <FileImage className="w-3.5 h-3.5" style={{ color: 'var(--accent-primary)' }} aria-hidden="true" />
                 Ask About This Page
               </button>
 
@@ -640,10 +648,10 @@ export function PdfSlideViewer({
                   key={bPage}
                   type="button"
                   onClick={() => goToPage(bPage)}
-                  className="px-1.5 py-0.5 rounded text-[11px] font-mono-code cursor-pointer"
+                  className="px-1.5 py-0.5 rounded text-[11px] font-mono-code cursor-pointer tabular-nums"
                   style={{
                     backgroundColor:
-                      bPage === pageNumber ? 'var(--accent-amber-soft)' : 'var(--bg-pane-elevated)',
+                      bPage === pageNumber ? 'var(--accent-amber-soft)' : 'var(--bg-pane)',
                     color: bPage === pageNumber ? 'var(--accent-amber)' : 'var(--ink-secondary)',
                     border: '1px solid var(--border-subtle)',
                   }}
@@ -658,11 +666,11 @@ export function PdfSlideViewer({
 
       {cropMode && (
         <div
-          className="px-3 py-1.5 text-xs border-b"
+          className="px-3 py-1.5 text-xs border-b shrink-0"
           style={{
-            backgroundColor: 'var(--accent-indigo-soft)',
+            backgroundColor: 'var(--accent-primary-soft)',
             borderColor: 'var(--border-subtle)',
-            color: 'var(--accent-indigo)',
+            color: 'var(--accent-primary)',
           }}
         >
           Drag across any equation, proof step, or diagram on the slide to crop and attach it to
@@ -673,7 +681,7 @@ export function PdfSlideViewer({
       {feedbackMsg && (
         <div
           role="status"
-          className="px-3 py-1.5 text-xs border-b"
+          className="px-3 py-1.5 text-xs border-b shrink-0"
           style={{
             backgroundColor: 'var(--accent-emerald-soft)',
             borderColor: 'var(--border-subtle)',
@@ -686,7 +694,7 @@ export function PdfSlideViewer({
 
       {/* Slide Canvas Surface */}
       <div
-        className="flex-1 overflow-auto p-4 flex items-start justify-center"
+        className="flex-1 overflow-auto p-4 sm:p-5 flex items-start justify-center"
         style={{ backgroundColor: 'var(--bg-canvas)' }}
       >
         {loadingDoc ? (
@@ -698,10 +706,10 @@ export function PdfSlideViewer({
             <img
               src={apiClient.getAssetPageUrl(effectiveAssetId, pageNumber, { dpi: 150 })}
               alt={`Slide page ${pageNumber}`}
-              className="max-w-full rounded-lg shadow-sm"
+              className="max-w-full rounded shadow-sm"
               style={{ border: '1px solid var(--border-subtle)' }}
             />
-            <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+            <p className="text-[11px] m-0" style={{ color: 'var(--ink-muted)' }}>
               Showing rendered slide preview ({renderError})
             </p>
           </div>
@@ -715,7 +723,7 @@ export function PdfSlideViewer({
             <canvas
               ref={canvasRef}
               aria-label={`Slide page ${pageNumber}`}
-              className="block rounded-md shadow-md"
+              className="block rounded shadow-sm"
               style={{
                 backgroundColor: '#ffffff',
                 border: '1px solid var(--border-subtle)',
@@ -728,8 +736,8 @@ export function PdfSlideViewer({
                 className="absolute pointer-events-none rounded-sm"
                 style={{
                   ...marqueeStyle,
-                  border: '2px solid var(--accent-indigo)',
-                  backgroundColor: 'color-mix(in srgb, var(--accent-indigo) 20%, transparent)',
+                  border: '2px solid var(--accent-primary)',
+                  backgroundColor: 'color-mix(in srgb, var(--accent-primary) 18%, transparent)',
                 }}
               />
             )}

@@ -301,29 +301,22 @@ function AhaJournalView({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p
-            className="text-xs font-medium uppercase tracking-wider"
-            style={{ color: 'var(--accent-indigo)' }}
-          >
-            Self-Discovery Trophy Shelf
-          </p>
-          <div className="flex flex-wrap items-center gap-2.5 mt-0.5">
-            <h1 className="text-2xl font-semibold tracking-tight">Aha! Journal</h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl font-semibold tracking-tight m-0">Aha! Journal</h1>
             <span
-              className="font-mono-code text-xs px-2.5 py-0.5 rounded-full"
+              className="font-mono-code text-xs px-2 py-0.5 rounded tabular-nums"
               style={{
-                backgroundColor: 'var(--accent-indigo-soft)',
-                color: 'var(--accent-indigo)',
+                backgroundColor: 'var(--accent-primary-soft)',
+                color: 'var(--accent-primary)',
               }}
             >
               {visibleEntries.length} {visibleEntries.length === 1 ? 'breakthrough' : 'breakthroughs'}
             </span>
           </div>
-          <p className="text-sm mt-1 max-w-2xl" style={{ color: 'var(--ink-muted)' }}>
-            Capture the exact moment a tough idea clicked in your own words. Every change is stored
-            in SQLite and mirrored immediately to Markdown.
+          <p className="text-xs mt-1 mb-0 max-w-2xl" style={{ color: 'var(--ink-muted)' }}>
+            Capture the exact moment a tough idea clicked in your own words. Stored in SQLite and mirrored to Markdown.
           </p>
         </div>
 
@@ -333,7 +326,7 @@ function AhaJournalView({
               type="button"
               disabled={syncingExport}
               onClick={() => void handleManualExport()}
-              className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs cursor-pointer"
+              className="desk-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${syncingExport ? 'animate-spin' : ''}`}
@@ -345,7 +338,7 @@ function AhaJournalView({
           <button
             type="button"
             onClick={openCreateForm}
-            className="desk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
+            className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             Log New Aha!
@@ -598,19 +591,19 @@ function AhaJournalView({
               >
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span
-                        className="font-mono-code text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
+                        className="font-mono-code text-[11px] font-semibold px-1.5 py-0.5 rounded"
                         style={{
-                          backgroundColor: 'var(--accent-indigo-soft)',
-                          color: 'var(--accent-indigo)',
+                          backgroundColor: 'var(--accent-primary-soft)',
+                          color: 'var(--accent-primary)',
                         }}
                       >
                         {entry.courseCode}
                       </span>
                       {entry.conceptTitle && (
                         <span
-                          className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded"
                           style={{
                             backgroundColor: 'var(--accent-sky-soft)',
                             color: 'var(--accent-sky)',
@@ -623,31 +616,31 @@ function AhaJournalView({
                     </div>
                     <time
                       dateTime={entry.createdAt}
-                      className="text-[11px]"
+                      className="text-[11px] tabular-nums"
                       style={{ color: 'var(--ink-muted)' }}
                     >
                       {formatDateShort(entry.createdAt)}
                     </time>
                   </div>
 
-                  <p className="text-base font-medium leading-relaxed" style={{ color: 'var(--ink-primary)' }}>
+                  <p className="text-[15px] font-medium leading-relaxed m-0" style={{ color: 'var(--ink-primary)' }}>
                     {entry.studentInsight}
                   </p>
 
                   <div
-                    className="desk-pane-subtle px-3.5 py-2.5 text-xs space-y-0.5"
+                    className="desk-pane-subtle px-3 py-2 text-xs space-y-0.5"
                     style={{
-                      borderLeft: '3px solid var(--accent-amber)',
+                      borderLeft: '2px solid var(--accent-amber)',
                     }}
                   >
                     <p
-                      className="text-[11px] font-semibold uppercase tracking-wide inline-flex items-center gap-1"
+                      className="text-[11px] font-medium inline-flex items-center gap-1 m-0"
                       style={{ color: 'var(--accent-amber)' }}
                     >
                       <Lightbulb className="w-3 h-3" aria-hidden="true" />
                       Trigger / Analogy
                     </p>
-                    <p style={{ color: 'var(--ink-secondary)' }}>{entry.triggerAnalogy}</p>
+                    <p className="m-0" style={{ color: 'var(--ink-secondary)' }}>{entry.triggerAnalogy}</p>
                   </div>
                 </div>
 

@@ -15,9 +15,9 @@ import {
   Plus,
   ShieldAlert,
   Sparkles,
-  X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { ModalShell } from '../components/ModalShell.js';
 import {
   apiClient,
   type Course,
@@ -181,33 +181,25 @@ export function ExamsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <section className="desk-pane p-5 flex flex-wrap items-start justify-between gap-4">
+      {/* Compact Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p
-            className="text-xs font-medium uppercase tracking-wider m-0"
-            style={{ color: 'var(--accent-indigo)' }}
-          >
-            Exam Hub
-          </p>
-          <h1 className="text-2xl font-semibold tracking-tight mt-1 mb-0">
-            Calm, Blueprint-Driven Exam Prep
-          </h1>
-          <p className="text-sm mt-1 mb-0" style={{ color: 'var(--ink-muted)' }}>
+          <h1 className="text-xl font-semibold tracking-tight m-0">Exam Hub</h1>
+          <p className="text-xs mt-1 mb-0" style={{ color: 'var(--ink-muted)' }}>
             Track upcoming exams, map past-exam point yield, launch timed proctored simulations, and
             turn mistakes into targeted drills.
             {rampUpCount > 0 ? ` (${rampUpCount} in active ramp-up window)` : ''}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="inline-flex items-center gap-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center text-xs">
             <span className="sr-only">Filter exams by course</span>
             <select
               aria-label="Filter exams by course"
               value={selectedCourseId}
               onChange={(e) => setSelectedCourseId(e.target.value)}
-              className="desk-input text-xs py-2"
+              className="desk-input text-xs py-1.5"
             >
               <option value="">All Courses</option>
               {courses.map((c) => (
@@ -222,32 +214,32 @@ export function ExamsPage() {
             type="button"
             disabled={courses.length === 0}
             onClick={openAddModal}
-            className="desk-btn-primary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
+            className="desk-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             Add Exam
           </button>
         </div>
-      </section>
+      </div>
 
       {/* Exam Cards */}
       {examsQuery.isLoading ? (
-        <div className="desk-pane p-8 text-sm" style={{ color: 'var(--ink-muted)' }}>
+        <div className="desk-pane p-8 text-xs" style={{ color: 'var(--ink-muted)' }}>
           Loading upcoming exams…
         </div>
       ) : examsQuery.isError ? (
         <div
           role="alert"
-          className="desk-pane p-5 text-sm"
+          className="desk-pane p-5 text-xs"
           style={{ backgroundColor: 'var(--accent-amber-soft)', color: 'var(--accent-amber)' }}
         >
           Unable to load exams from the Aristotle API server.
         </div>
       ) : exams.length === 0 ? (
-        <div className="desk-pane p-8 text-center space-y-2.5">
+        <div className="desk-pane p-8 text-center space-y-2">
           <GraduationCap
-            className="w-7 h-7 mx-auto"
-            style={{ color: 'var(--accent-indigo)' }}
+            className="w-6 h-6 mx-auto"
+            style={{ color: 'var(--accent-primary)' }}
             aria-hidden="true"
           />
           <h2 className="text-sm font-semibold m-0">No exams scheduled yet</h2>
@@ -269,20 +261,20 @@ export function ExamsPage() {
                 className="desk-pane p-5 flex flex-col justify-between gap-4"
               >
                 <div className="space-y-3">
-                  {/* Top Pill Row */}
+                  {/* Top Tag Row */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
-                        className="font-mono-code text-xs font-semibold px-2 py-0.5 rounded"
+                        className="font-mono-code text-xs font-semibold px-1.5 py-0.5 rounded"
                         style={{
-                          backgroundColor: 'var(--accent-indigo-soft)',
-                          color: 'var(--accent-indigo)',
+                          backgroundColor: 'var(--accent-primary-soft)',
+                          color: 'var(--accent-primary)',
                         }}
                       >
                         {exam.courseCode}
                       </span>
                       <span
-                        className="text-[11px] font-medium px-2 py-0.5 rounded-full"
+                        className="text-[11px] font-medium px-1.5 py-0.5 rounded"
                         style={{
                           backgroundColor: 'var(--bg-pane-elevated)',
                           color: 'var(--ink-secondary)',
@@ -293,7 +285,7 @@ export function ExamsPage() {
                       </span>
                       {exam.rampUpActive && (
                         <span
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded"
                           style={{
                             backgroundColor: 'var(--accent-amber-soft)',
                             color: 'var(--accent-amber)',
@@ -306,7 +298,7 @@ export function ExamsPage() {
                     </div>
 
                     <span
-                      className="inline-flex items-center gap-1 text-xs font-mono-code"
+                      className="inline-flex items-center gap-1 text-xs font-mono-code tabular-nums"
                       style={{ color: 'var(--ink-muted)' }}
                     >
                       <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
@@ -317,15 +309,15 @@ export function ExamsPage() {
                   {/* Title & Date */}
                   <div>
                     <h2 className="text-base font-semibold tracking-tight m-0">{exam.title}</h2>
-                    <p className="text-xs mt-0.5 mb-0" style={{ color: 'var(--ink-muted)' }}>
+                    <p className="text-xs mt-0.5 mb-0 tabular-nums" style={{ color: 'var(--ink-muted)' }}>
                       {exam.courseName} · {formatExamDate(exam.examAt)} · {exam.durationMinutes} min
                     </p>
                   </div>
 
                   {/* Allowed Aids & Pass Floor */}
-                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium"
                       style={{
                         backgroundColor: 'var(--bg-pane-elevated)',
                         color: 'var(--ink-secondary)',
@@ -338,7 +330,7 @@ export function ExamsPage() {
 
                     {exam.passThreshold !== null && (
                       <span
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono-code font-medium"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono-code font-medium tabular-nums"
                         style={{
                           backgroundColor: 'var(--bg-pane-elevated)',
                           color: 'var(--ink-secondary)',
@@ -350,7 +342,7 @@ export function ExamsPage() {
                     )}
 
                     <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium"
                       style={{ backgroundColor: riskStyle.bg, color: riskStyle.color }}
                     >
                       <ShieldAlert className="w-3 h-3" aria-hidden="true" />
@@ -358,19 +350,19 @@ export function ExamsPage() {
                     </span>
                   </div>
 
-                  {/* Transparent Readiness Bar */}
+                  {/* Transparent Readiness Track */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span style={{ color: 'var(--ink-secondary)' }}>Exam Readiness</span>
                       <span
-                        className="font-mono-code font-semibold"
-                        style={{ color: 'var(--accent-indigo)' }}
+                        className="font-mono-code font-semibold tabular-nums"
+                        style={{ color: 'var(--accent-primary)' }}
                       >
                         {pct}%
                       </span>
                     </div>
                     <div
-                      className="w-full h-2 rounded-full overflow-hidden"
+                      className="w-full h-1.5 rounded-full overflow-hidden"
                       style={{ backgroundColor: 'var(--bg-subtle)' }}
                       role="progressbar"
                       aria-valuenow={pct}
@@ -386,7 +378,7 @@ export function ExamsPage() {
                             pct >= 80
                               ? 'var(--accent-emerald)'
                               : pct >= 55
-                                ? 'var(--accent-indigo)'
+                                ? 'var(--accent-primary)'
                                 : 'var(--accent-amber)',
                         }}
                       />
@@ -402,7 +394,7 @@ export function ExamsPage() {
                   className="pt-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
-                  <div className="flex flex-wrap items-center gap-3 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] tabular-nums" style={{ color: 'var(--ink-muted)' }}>
                     <span>{exam.attemptCount} attempts</span>
                     <span className="inline-flex items-center gap-1">
                       <Sparkles className="w-3 h-3" style={{ color: 'var(--accent-violet)' }} aria-hidden="true" />
@@ -425,200 +417,172 @@ export function ExamsPage() {
         </div>
       )}
 
-      {/* Add Exam Modal */}
-      {modalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Add Exam"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ backgroundColor: 'rgba(0, 0, 0, 0.55)' }}
-        >
-          <div className="desk-pane w-full max-w-lg p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold m-0">Add Exam</h2>
-              <button
-                type="button"
-                aria-label="Close modal"
-                onClick={() => setModalOpen(false)}
-                className="desk-btn-secondary p-1.5 cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
+      {/* Add Exam Modal (via ModalShell) */}
+      <ModalShell
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title="Add Exam"
+        ariaLabel="Add Exam"
+        closeLabel="Close modal"
+        maxWidthClass="max-w-lg"
+      >
+        <form onSubmit={handleSubmitModal} className="space-y-3.5">
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-md px-3 py-2 text-xs"
+              style={{
+                backgroundColor: 'var(--accent-amber-soft)',
+                color: 'var(--accent-amber)',
+              }}
+            >
+              {formError}
             </div>
+          )}
 
-            {formError && (
-              <div
-                role="alert"
-                className="rounded-lg px-3 py-2 text-xs"
-                style={{
-                  backgroundColor: 'var(--accent-amber-soft)',
-                  color: 'var(--accent-amber)',
-                }}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="wb-field-label">Course</span>
+              <select
+                aria-label="Course"
+                value={formCourseId}
+                onChange={(e) => setFormCourseId(e.target.value)}
+                className="desk-input w-full"
               >
-                {formError}
-              </div>
-            )}
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} — {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-            <form onSubmit={handleSubmitModal} className="space-y-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium block" style={{ color: 'var(--ink-secondary)' }}>
-                    Course
-                  </span>
-                  <select
-                    aria-label="Course"
-                    value={formCourseId}
-                    onChange={(e) => setFormCourseId(e.target.value)}
-                    className="desk-input w-full"
-                  >
-                    {courses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code} — {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium block" style={{ color: 'var(--ink-secondary)' }}>
-                    Exam Kind
-                  </span>
-                  <select
-                    aria-label="Exam Kind"
-                    value={formKind}
-                    onChange={(e) => handleKindChange(e.target.value as ExamKind)}
-                    className="desk-input w-full"
-                  >
-                    {EXAM_KINDS.map((k) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <label className="space-y-1 text-xs block">
-                <span className="font-medium block" style={{ color: 'var(--ink-secondary)' }}>
-                  Exam Title
-                </span>
-                <input
-                  aria-label="Exam Title"
-                  type="text"
-                  value={formTitle}
-                  onChange={(e) => setFormTitle(e.target.value)}
-                  placeholder="e.g. 2IT60 Midterm Exam"
-                  className="desk-input w-full"
-                  required
-                />
-              </label>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium block" style={{ color: 'var(--ink-secondary)' }}>
-                    Exam Date
-                  </span>
-                  <input
-                    aria-label="Exam Date"
-                    type="date"
-                    value={formDate}
-                    onChange={(e) => setFormDate(e.target.value)}
-                    className="desk-input w-full"
-                    required
-                  />
-                </label>
-
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium block" style={{ color: 'var(--ink-secondary)' }}>
-                    Allowed Aids
-                  </span>
-                  <select
-                    aria-label="Allowed Aids"
-                    value={formAllowedAids}
-                    onChange={(e) => setFormAllowedAids(e.target.value as AllowedAids)}
-                    className="desk-input w-full"
-                  >
-                    {ALLOWED_AIDS.map((aid) => (
-                      <option key={aid} value={aid}>
-                        {aid}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium block" style={{ color: 'var(--ink-secondary)' }}>
-                    Duration (min)
-                  </span>
-                  <input
-                    aria-label="Duration minutes"
-                    type="number"
-                    min={15}
-                    max={300}
-                    value={formDuration}
-                    onChange={(e) => setFormDuration(Number.parseInt(e.target.value, 10) || 90)}
-                    className="desk-input w-full font-mono-code"
-                  />
-                </label>
-
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium block" style={{ color: 'var(--ink-secondary)' }}>
-                    Pass Floor
-                  </span>
-                  <input
-                    aria-label="Pass Floor"
-                    type="number"
-                    min={1}
-                    max={10}
-                    step="0.1"
-                    value={formPassThreshold}
-                    onChange={(e) => setFormPassThreshold(e.target.value)}
-                    className="desk-input w-full font-mono-code"
-                  />
-                </label>
-
-                <label className="space-y-1 text-xs">
-                  <span className="font-medium block" style={{ color: 'var(--ink-secondary)' }}>
-                    Ramp-Up Lead Days
-                  </span>
-                  <input
-                    aria-label="Ramp-Up Lead Days"
-                    type="number"
-                    min={1}
-                    max={60}
-                    value={formLeadDays}
-                    onChange={(e) => {
-                      setLeadDaysTouched(true);
-                      setFormLeadDays(Number.parseInt(e.target.value, 10) || 7);
-                    }}
-                    className="desk-input w-full font-mono-code"
-                  />
-                </label>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="desk-btn-secondary px-3.5 py-2 text-xs cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={createExamMutation.isPending || !formTitle.trim()}
-                  className="desk-btn-primary px-4 py-2 text-xs cursor-pointer"
-                >
-                  {createExamMutation.isPending ? 'Creating…' : 'Create Exam'}
-                </button>
-              </div>
-            </form>
+            <label className="block">
+              <span className="wb-field-label">Exam Kind</span>
+              <select
+                aria-label="Exam Kind"
+                value={formKind}
+                onChange={(e) => handleKindChange(e.target.value as ExamKind)}
+                className="desk-input w-full"
+              >
+                {EXAM_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
-        </div>
-      )}
+
+          <label className="block">
+            <span className="wb-field-label">Exam Title</span>
+            <input
+              aria-label="Exam Title"
+              type="text"
+              value={formTitle}
+              onChange={(e) => setFormTitle(e.target.value)}
+              placeholder="e.g. 2IT60 Midterm Exam"
+              className="desk-input w-full"
+              required
+            />
+          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="wb-field-label">Exam Date</span>
+              <input
+                aria-label="Exam Date"
+                type="date"
+                value={formDate}
+                onChange={(e) => setFormDate(e.target.value)}
+                className="desk-input w-full font-mono-code"
+                required
+              />
+            </label>
+
+            <label className="block">
+              <span className="wb-field-label">Allowed Aids</span>
+              <select
+                aria-label="Allowed Aids"
+                value={formAllowedAids}
+                onChange={(e) => setFormAllowedAids(e.target.value as AllowedAids)}
+                className="desk-input w-full"
+              >
+                {ALLOWED_AIDS.map((aid) => (
+                  <option key={aid} value={aid}>
+                    {aid}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="block">
+              <span className="wb-field-label">Duration (min)</span>
+              <input
+                aria-label="Duration minutes"
+                type="number"
+                min={15}
+                max={300}
+                value={formDuration}
+                onChange={(e) => setFormDuration(Number.parseInt(e.target.value, 10) || 90)}
+                className="desk-input w-full font-mono-code tabular-nums"
+              />
+            </label>
+
+            <label className="block">
+              <span className="wb-field-label">Pass Floor</span>
+              <input
+                aria-label="Pass Floor"
+                type="number"
+                min={1}
+                max={10}
+                step="0.1"
+                value={formPassThreshold}
+                onChange={(e) => setFormPassThreshold(e.target.value)}
+                className="desk-input w-full font-mono-code tabular-nums"
+              />
+            </label>
+
+            <label className="block">
+              <span className="wb-field-label">Ramp-Up Lead Days</span>
+              <input
+                aria-label="Ramp-Up Lead Days"
+                type="number"
+                min={1}
+                max={60}
+                value={formLeadDays}
+                onChange={(e) => {
+                  setLeadDaysTouched(true);
+                  setFormLeadDays(Number.parseInt(e.target.value, 10) || 7);
+                }}
+                className="desk-input w-full font-mono-code tabular-nums"
+              />
+            </label>
+          </div>
+
+          <div
+            className="flex justify-end gap-2 pt-3 border-t"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="desk-btn-secondary px-3 py-1.5 text-xs cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={createExamMutation.isPending || !formTitle.trim()}
+              className="desk-btn-primary px-3.5 py-1.5 text-xs cursor-pointer"
+            >
+              {createExamMutation.isPending ? 'Creating…' : 'Create Exam'}
+            </button>
+          </div>
+        </form>
+      </ModalShell>
     </div>
   );
 }

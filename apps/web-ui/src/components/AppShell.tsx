@@ -1,31 +1,40 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { HydratedSessionDto } from '@aristotle/shared';
 import {
   AlertTriangle,
   Archive,
   BookOpen,
-  Calendar,
   Check,
   Compass,
   Copy,
   GraduationCap,
   Layers,
   Lock,
+  Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Play,
+  Search,
   Sparkles,
   Sun,
   Terminal,
   UserCog,
+  X,
 } from 'lucide-react';
-import { NavLink, useInRouterContext } from 'react-router-dom';
+import { NavLink, useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import {
   ApiError,
   apiClient,
+  type Course,
   type LocalAccessAuthStatus,
   type Quartile,
   type RuntimeHealthStatus,
 } from '../lib/api-client.js';
 import { useThemeStore } from '../lib/theme-store.js';
+import { BrandMark } from './BrandMark.js';
+import { CommandPalette } from './CommandPalette.js';
 import { PinUnlockModal } from './PinUnlockModal.js';
 
 export interface AppShellProps {
@@ -34,6 +43,22 @@ export interface AppShellProps {
   activeQuartile?: Quartile | null;
   authStatus?: LocalAccessAuthStatus;
   onLockSession?: () => void;
+}
+
+interface AppShellInternalProps extends AppShellProps {
+  courses?: Course[];
+  activeSessions?: HydratedSessionDto[];
+}
+
+const RAIL_STORAGE_KEY = 'aristotle.railCollapsed';
+
+function readInitialRailCollapsed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(RAIL_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 function computeQuartileWeekLabel(quartile: Quartile | null | undefined): string | null {
@@ -45,10 +70,27 @@ function computeQuartileWeekLabel(quartile: Quartile | null | undefined): string
   const nowMs = Date.now();
   const diffDays = Math.floor((nowMs - startMs) / (24 * 60 * 60 * 1000));
   const weekNum = Math.max(1, Math.min(10, Math.floor(diffDays / 7) + 1));
-  return `Q${quartile.number} · Week ${weekNum}`;
+  return `Q${quartile.number} · W${weekNum}`;
 }
 
-// Keep hooks clean: split into LiveAppShell (when inside QueryClientProvider) and AppShellView.
+function formatShortMinutes(sec: number): string {
+  const mins = Math.max(0, Math.floor(sec / 60));
+  return `${mins}m`;
+}
+
+const WORKSPACE_NAV = [
+  { to: '/', label: 'Dashboard', icon: Compass, end: true },
+  { to: '/courses', label: 'Courses', icon: BookOpen, end: false },
+  { to: '/exams', label: 'Exams', icon: GraduationCap, end: false },
+  { to: '/catchup', label: 'Catch-Up', icon: Layers, end: false },
+] as const;
+
+const MEMORY_NAV = [
+  { to: '/aha', label: 'Aha!', icon: Sparkles, end: false },
+  { to: '/archive', label: 'Archive', icon: Archive, end: false },
+  { to: '/profile', label: 'Profile', icon: UserCog, end: false },
+] as const;
+
 function LiveAppShell({
   children,
   health,
@@ -106,6 +148,22 @@ function LiveAppShell({
     staleTime: 60_000,
   });
 
+  const coursesQuery = useQuery({
+    queryKey: ['courses'],
+    queryFn: () => apiClient.listCourses({ includeArchived: false }),
+    enabled: authResolved && !isLocked,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const sessionsQuery = useQuery({
+    queryKey: ['sessions-rail'],
+    queryFn: () => apiClient.listSessions(),
+    enabled: authResolved && !isLocked,
+    staleTime: 30_000,
+    retry: false,
+  });
+
   const isHealthAuthError =
     healthQuery.error instanceof ApiError && healthQuery.error.status === 401;
 
@@ -128,6 +186,13 @@ function LiveAppShell({
         quartilesQuery.data?.[0] ??
         null);
 
+  const activeSessions = useMemo(() => {
+    const all = sessionsQuery.data ?? [];
+    return all
+      .filter((s) => s.status === 'Active' || s.status === 'Paused')
+      .slice(0, 2);
+  }, [sessionsQuery.data]);
+
   const handleUnlocked = async () => {
     setForcedLock(false);
     await authStatusQuery.refetch();
@@ -145,9 +210,11 @@ function LiveAppShell({
 
   return (
     <>
-      <AppShellView
+      <AppShellRouterAdapter
         health={resolvedHealth}
         activeQuartile={resolvedQuartile}
+        courses={coursesQuery.data ?? []}
+        activeSessions={activeSessions}
         authStatus={{
           ...resolvedAuthStatus,
           authenticated: !isLocked,
@@ -159,7 +226,7 @@ function LiveAppShell({
         }
       >
         {children}
-      </AppShellView>
+      </AppShellRouterAdapter>
       <PinUnlockModal
         open={isLocked}
         bindHost={resolvedAuthStatus.bindHost}
@@ -170,29 +237,109 @@ function LiveAppShell({
   );
 }
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', icon: Compass, end: true },
-  { to: '/courses', label: 'Courses', icon: BookOpen, end: false },
-  { to: '/exams', label: 'Exams', icon: GraduationCap, end: false },
-  { to: '/catchup', label: 'Catch-Up', icon: Layers, end: false },
-  { to: '/aha', label: 'Aha!', icon: Sparkles, end: false },
-  { to: '/archive', label: 'Archive', icon: Archive, end: false },
-  { to: '/profile', label: 'Profile', icon: UserCog, end: false },
-] as const;
+function RouterAwareShellBridge(props: AppShellInternalProps) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <AppShellFrame
+      {...props}
+      inRouter={true}
+      pathname={location.pathname}
+      onNavigate={(path) => navigate(path)}
+    />
+  );
+}
 
-function AppShellView({
+function AppShellRouterAdapter(props: AppShellInternalProps) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <RouterAwareShellBridge {...props} />;
+  }
+  return (
+    <AppShellFrame
+      {...props}
+      inRouter={false}
+      pathname="/"
+      onNavigate={(path) => {
+        if (typeof window !== 'undefined') {
+          window.location.assign(path);
+        }
+      }}
+    />
+  );
+}
+
+interface AppShellFrameProps extends AppShellInternalProps {
+  inRouter: boolean;
+  pathname: string;
+  onNavigate: (path: string) => void;
+}
+
+function AppShellFrame({
   children,
   health,
   activeQuartile,
   authStatus,
   onLockSession,
-}: AppShellProps) {
-  const inRouter = useInRouterContext();
+  courses = [],
+  activeSessions = [],
+  inRouter,
+  pathname,
+  onNavigate,
+}: AppShellFrameProps) {
   const { theme, toggleTheme } = useThemeStore();
-  const [copied, setCopied] = useState(false);
+  const [userCollapsed, setUserCollapsed] = useState<boolean>(readInitialRailCollapsed);
+  const [studyDeskExpanded, setStudyDeskExpanded] = useState<boolean>(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
+  const [copied, setCopied] = useState<boolean>(false);
 
-  const weekPill = computeQuartileWeekLabel(activeQuartile);
+  const isStudyDesk = pathname.startsWith('/sessions/');
+  const isCollapsed = isStudyDesk ? !studyDeskExpanded : userCollapsed;
+
+  // Close mobile drawer when route changes
+  useEffect(() => {
+    setMobileMenuOpen(false);
+    setStudyDeskExpanded(false);
+  }, [pathname]);
+
+  // Global Ctrl+K / Cmd+K shortcut for Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleToggleCollapse = () => {
+    if (isStudyDesk) {
+      setStudyDeskExpanded((prev) => !prev);
+      return;
+    }
+    setUserCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(RAIL_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  };
+
+  const weekLabel = computeQuartileWeekLabel(activeQuartile);
   const showPreflightBanner = health !== undefined && !health.ready;
+
+  const courseById = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
+
+  const visibleActiveSessions = useMemo(
+    () => activeSessions.filter((s) => pathname !== `/sessions/${s.id}`),
+    [activeSessions, pathname]
+  );
 
   const handleCopyHint = async () => {
     if (!health?.remediationHint) return;
@@ -205,127 +352,344 @@ function AppShellView({
     }
   };
 
+  const renderNavLink = (item: {
+    to: string;
+    label: string;
+    icon: typeof Compass;
+    end: boolean;
+  }) => {
+    const Icon = item.icon;
+    const baseClasses = `group flex items-center ${
+      isCollapsed ? 'justify-center px-0 py-2' : 'gap-2.5 px-2.5 py-1.5'
+    } rounded-md text-[13px] font-medium transition-colors no-underline`;
+
+    if (inRouter) {
+      return (
+        <NavLink
+          key={item.to}
+          to={item.to}
+          end={item.end}
+          title={isCollapsed ? item.label : undefined}
+          className={baseClasses}
+          style={({ isActive }) => ({
+            backgroundColor: isActive ? 'var(--bg-active)' : 'transparent',
+            color: isActive ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+          })}
+        >
+          {({ isActive }) => (
+            <>
+              <Icon
+                className="w-4 h-4 shrink-0"
+                style={{ color: isActive ? 'var(--accent-primary)' : 'var(--ink-muted)' }}
+                aria-hidden="true"
+              />
+              <span className={isCollapsed ? 'sr-only' : 'truncate'}>{item.label}</span>
+            </>
+          )}
+        </NavLink>
+      );
+    }
+
+    return (
+      <a
+        key={item.to}
+        href={item.to}
+        title={isCollapsed ? item.label : undefined}
+        className={baseClasses}
+        style={{ color: 'var(--ink-secondary)' }}
+      >
+        <Icon className="w-4 h-4 shrink-0" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
+        <span className={isCollapsed ? 'sr-only' : 'truncate'}>{item.label}</span>
+      </a>
+    );
+  };
+
   return (
     <div
-      className="min-h-screen flex flex-col"
+      className={isStudyDesk ? 'h-screen flex overflow-hidden' : 'min-h-screen flex'}
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--ink-primary)' }}
     >
-      <header
-        className="sticky top-0 z-30 border-b backdrop-blur-md"
+      {/* Mobile Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 md:hidden backdrop-blur-[2px]"
+          style={{ backgroundColor: 'rgba(0, 0, 0, 0.55)' }}
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Collapsible Left Workbench Rail */}
+      <aside
+        aria-label="Workspace sidebar"
+        className={`fixed inset-y-0 left-0 z-50 md:sticky md:top-0 md:h-screen flex flex-col border-r shrink-0 transition-[width,transform] duration-150 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+        } ${isCollapsed ? 'w-14' : 'w-[232px]'}`}
         style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-pane) 92%, transparent)',
+          backgroundColor: 'var(--bg-rail)',
           borderColor: 'var(--border-subtle)',
         }}
       >
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-15 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6">
-            {inRouter ? (
-              <NavLink
-                to="/"
-                className="flex items-center gap-2.5 text-base font-semibold tracking-tight"
-                style={{ color: 'var(--ink-primary)' }}
-              >
-                <span
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold"
-                  style={{
-                    backgroundColor: 'var(--accent-indigo-soft)',
-                    color: 'var(--accent-indigo)',
-                    border: '1px solid var(--border-strong)',
-                  }}
-                >
-                  A
+        {/* Rail Brand Header */}
+        <div
+          className={`h-12 border-b flex items-center shrink-0 ${
+            isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+          }`}
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {inRouter ? (
+            <NavLink
+              to="/"
+              className="flex items-center gap-2.5 min-w-0 no-underline"
+              style={{ color: 'var(--ink-primary)' }}
+              title="Aristotle"
+            >
+              <BrandMark size={24} />
+              {!isCollapsed && (
+                <span className="text-[14px] font-semibold tracking-tight truncate">
+                  Aristotle
                 </span>
-                <span>Aristotle</span>
-              </NavLink>
-            ) : (
-              <a
-                href="/"
-                className="flex items-center gap-2.5 text-base font-semibold tracking-tight"
-                style={{ color: 'var(--ink-primary)' }}
-              >
-                <span
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold"
-                  style={{
-                    backgroundColor: 'var(--accent-indigo-soft)',
-                    color: 'var(--accent-indigo)',
-                    border: '1px solid var(--border-strong)',
-                  }}
-                >
-                  A
-                </span>
-                <span>Aristotle</span>
-              </a>
-            )}
-
-            <nav aria-label="Main navigation" className="flex items-center gap-1">
-              {NAV_ITEMS.map(({ to, label, icon: Icon, end }) =>
-                inRouter ? (
-                  <NavLink
-                    key={to}
-                    to={to}
-                    end={end}
-                    className={({ isActive }) =>
-                      `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                        isActive ? 'desk-nav-active' : ''
-                      }`
-                    }
-                    style={({ isActive }) => ({
-                      backgroundColor: isActive ? 'var(--accent-indigo-soft)' : 'transparent',
-                      color: isActive ? 'var(--accent-indigo)' : 'var(--ink-secondary)',
-                    })}
-                  >
-                    <Icon className="w-4 h-4" aria-hidden="true" />
-                    <span>{label}</span>
-                  </NavLink>
-                ) : (
-                  <a
-                    key={to}
-                    href={to}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium"
-                    style={{ color: 'var(--ink-secondary)' }}
-                  >
-                    <Icon className="w-4 h-4" aria-hidden="true" />
-                    <span>{label}</span>
-                  </a>
-                )
               )}
-            </nav>
-          </div>
+            </NavLink>
+          ) : (
+            <a
+              href="/"
+              className="flex items-center gap-2.5 min-w-0 no-underline"
+              style={{ color: 'var(--ink-primary)' }}
+              title="Aristotle"
+            >
+              <BrandMark size={24} />
+              {!isCollapsed && (
+                <span className="text-[14px] font-semibold tracking-tight truncate">
+                  Aristotle
+                </span>
+              )}
+            </a>
+          )}
 
-          <div className="flex items-center gap-2.5">
-            {weekPill && (
-              <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
-                style={{
-                  backgroundColor: 'var(--bg-pane-elevated)',
-                  color: 'var(--ink-secondary)',
-                  border: '1px solid var(--border-subtle)',
-                }}
+          {!isCollapsed && (
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={handleToggleCollapse}
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                className="hidden md:inline-flex desk-btn-ghost p-1.5 cursor-pointer"
               >
-                <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-                {weekPill}
-              </span>
-            )}
+                <PanelLeftClose className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation drawer"
+                className="md:hidden desk-btn-ghost p-1.5 cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
 
-            {health?.ready && (
-              <span
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
-                style={{
-                  backgroundColor: 'var(--accent-emerald-soft)',
-                  color: 'var(--accent-emerald)',
-                }}
-                title={
-                  health.version
-                    ? `Runtime ${health.runtimeKind ?? 'acp'} ${health.version}`
-                    : 'Tutor runtime ready'
-                }
+        {/* Quick Search / Command Palette Trigger */}
+        <div className={`${isCollapsed ? 'px-2 pt-2.5 pb-1' : 'px-3 pt-3 pb-1.5'} shrink-0`}>
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            aria-label="Open command palette"
+            title="Quick jump (Ctrl+K)"
+            className={`w-full flex items-center ${
+              isCollapsed ? 'justify-center py-2 px-0' : 'justify-between px-2.5 py-1.5'
+            } rounded-md text-xs cursor-pointer transition-colors`}
+            style={{
+              backgroundColor: 'var(--bg-pane)',
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--ink-muted)',
+            }}
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Search className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              {!isCollapsed && <span className="truncate">Quick jump…</span>}
+            </span>
+            {!isCollapsed && <span className="wb-kbd">⌘K</span>}
+          </button>
+        </div>
+
+        {/* Primary Navigation */}
+        <div className="flex-1 overflow-y-auto px-2 py-2 space-y-4">
+          <nav aria-label="Main navigation" className="space-y-4">
+            <div className="space-y-0.5">
+              {!isCollapsed && (
+                <div
+                  className="px-2.5 pb-1 text-[11px] font-medium"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  Workspace
+                </div>
+              )}
+              {WORKSPACE_NAV.map(renderNavLink)}
+            </div>
+
+            <div className="space-y-0.5">
+              {!isCollapsed && (
+                <div
+                  className="px-2.5 pb-1 text-[11px] font-medium"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  Memory
+                </div>
+              )}
+              {MEMORY_NAV.map(renderNavLink)}
+            </div>
+          </nav>
+
+          {/* Active / Paused Sessions Resume Strip */}
+          {!isCollapsed && visibleActiveSessions.length > 0 && (
+            <div
+              className="pt-3 border-t space-y-1"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div
+                className="px-2.5 pb-0.5 text-[11px] font-medium"
+                style={{ color: 'var(--ink-muted)' }}
               >
+                Active Session
+              </div>
+              {visibleActiveSessions.map((sess) => {
+                const course = courseById.get(sess.courseId);
+                const label = course?.code ?? 'Session';
+                const href = `/sessions/${sess.id}`;
+                return (
+                  <button
+                    key={sess.id}
+                    type="button"
+                    onClick={() => onNavigate(href)}
+                    className="wb-row w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-left cursor-pointer"
+                    style={{
+                      color: 'var(--ink-primary)',
+                      backgroundColor: 'var(--bg-pane)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{
+                        backgroundColor:
+                          sess.status === 'Active'
+                            ? 'var(--accent-emerald)'
+                            : 'var(--accent-amber)',
+                      }}
+                    />
+                    <span className="font-mono-code text-xs font-medium truncate flex-1">
+                      {label}
+                    </span>
+                    <span className="font-mono-code text-[11px] tabular-nums" style={{ color: 'var(--ink-muted)' }}>
+                      {formatShortMinutes(sess.activeFocusSec ?? 0)}
+                    </span>
+                    <Play
+                      className="w-3 h-3 shrink-0"
+                      style={{ color: 'var(--accent-primary)' }}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Active Courses Quick-Jump List */}
+          {!isCollapsed && courses.length > 0 && (
+            <div
+              className="pt-3 border-t space-y-0.5"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div
+                className="px-2.5 pb-1 text-[11px] font-medium"
+                style={{ color: 'var(--ink-muted)' }}
+              >
+                Courses
+              </div>
+              {courses.slice(0, 6).map((course) => {
+                const href = `/courses/${course.id}`;
+                const isActive = pathname === href;
+                return (
+                  <button
+                    key={course.id}
+                    type="button"
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => onNavigate(href)}
+                    className="wb-row w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-left cursor-pointer"
+                    style={{
+                      backgroundColor: isActive ? 'var(--bg-active)' : 'transparent',
+                      color: isActive ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+                    }}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: course.colorHex }}
+                      aria-hidden="true"
+                    />
+                    <span className="font-mono-code text-[11px] font-medium shrink-0">
+                      {course.code}
+                    </span>
+                    <span className="text-xs truncate" style={{ color: 'var(--ink-muted)' }}>
+                      {course.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Rail Footer: Quartile, Tutor Status, Lock, Theme, Expand */}
+        <div
+          className={`border-t shrink-0 ${isCollapsed ? 'p-2 space-y-1.5' : 'px-3 py-2.5 space-y-2'}`}
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {!isCollapsed && (weekLabel || health?.ready) && (
+            <div className="flex items-center justify-between gap-2 text-[11px] px-0.5">
+              {weekLabel ? (
+                <span className="font-mono-code font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                  {weekLabel}
+                </span>
+              ) : (
+                <span />
+              )}
+              {health?.ready && (
                 <span
-                  className="w-1.5 h-1.5 rounded-full"
-                  style={{ backgroundColor: 'var(--accent-emerald)' }}
-                />
-                Tutor Ready
-              </span>
+                  className="inline-flex items-center gap-1.5"
+                  style={{ color: 'var(--ink-muted)' }}
+                  title={
+                    health.version
+                      ? `Runtime ${health.runtimeKind ?? 'acp'} ${health.version}`
+                      : 'Tutor runtime ready'
+                  }
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: 'var(--accent-emerald)' }}
+                  />
+                  Tutor Ready
+                </span>
+              )}
+            </div>
+          )}
+
+          <div
+            className={`flex items-center ${
+              isCollapsed ? 'flex-col gap-1.5' : 'justify-between gap-1.5'
+            }`}
+          >
+            {isCollapsed && (
+              <button
+                type="button"
+                onClick={handleToggleCollapse}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="desk-btn-ghost p-1.5 cursor-pointer"
+              >
+                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+              </button>
             )}
 
             {authStatus?.authRequired && authStatus.authenticated && onLockSession && (
@@ -333,10 +697,13 @@ function AppShellView({
                 type="button"
                 onClick={onLockSession}
                 aria-label="Lock Session"
-                className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs cursor-pointer"
+                title="Lock Session"
+                className={`desk-btn-secondary inline-flex items-center justify-center gap-1.5 text-xs cursor-pointer ${
+                  isCollapsed ? 'p-1.5' : 'px-2.5 py-1.5 flex-1'
+                }`}
               >
-                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Lock Session</span>
+                <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className={isCollapsed ? 'sr-only' : ''}>Lock Session</span>
               </button>
             )}
 
@@ -346,90 +713,155 @@ function AppShellView({
               aria-label={
                 theme === 'dark' ? 'Switch to light paper theme' : 'Switch to dark slate theme'
               }
-              className="desk-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs cursor-pointer"
+              title={theme === 'dark' ? 'Switch to Paper (Light)' : 'Switch to Workbench (Dark)'}
+              className={`desk-btn-secondary inline-flex items-center justify-center gap-1.5 text-xs cursor-pointer ${
+                isCollapsed ? 'p-1.5' : 'px-2.5 py-1.5 flex-1'
+              }`}
             >
               {theme === 'dark' ? (
                 <>
-                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Paper</span>
+                  <Sun className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className={isCollapsed ? 'sr-only' : ''}>Paper</span>
                 </>
               ) : (
                 <>
-                  <Moon className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Slate</span>
+                  <Moon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className={isCollapsed ? 'sr-only' : ''}>Slate</span>
                 </>
               )}
             </button>
           </div>
         </div>
-      </header>
+      </aside>
 
-      {showPreflightBanner && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="border-b"
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Compact Mobile Top Bar (< md) */}
+        <header
+          className="md:hidden h-12 px-3 border-b flex items-center justify-between gap-2 shrink-0 sticky top-0 z-30"
           style={{
-            backgroundColor: 'var(--accent-amber-soft)',
-            borderColor: 'color-mix(in srgb, var(--accent-amber) 35%, transparent)',
+            backgroundColor: 'var(--bg-rail)',
+            borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle
-                className="w-4 h-4 mt-0.5 shrink-0"
-                style={{ color: 'var(--accent-amber)' }}
-                aria-hidden="true"
-              />
-              <div className="text-sm">
-                <p className="font-medium" style={{ color: 'var(--ink-primary)' }}>
-                  Antigravity tutor runtime needs setup ({health.authState.replaceAll('_', ' ')})
-                </p>
-                {health.remediationHint && (
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <span
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono-code"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        border: '1px solid var(--border-strong)',
-                        color: 'var(--ink-primary)',
-                      }}
-                    >
-                      <Terminal
-                        className="w-3.5 h-3.5 shrink-0"
-                        style={{ color: 'var(--accent-amber)' }}
-                        aria-hidden="true"
-                      />
-                      <code>{health.remediationHint}</code>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyHint()}
-                      className="desk-btn-secondary inline-flex items-center gap-1 px-2 py-1 text-xs cursor-pointer"
-                    >
-                      {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      {copied ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-                )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="desk-btn-ghost p-1.5 cursor-pointer"
+            >
+              <Menu className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <BrandMark size={22} />
+            <span className="text-sm font-semibold tracking-tight">Aristotle</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {weekLabel && (
+              <span className="font-mono-code text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                {weekLabel}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Quick search"
+              className="desk-btn-ghost p-1.5 cursor-pointer"
+            >
+              <Search className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        {/* Runtime Preflight Remediation Banner */}
+        {showPreflightBanner && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="border-b shrink-0"
+            style={{
+              backgroundColor: 'var(--accent-amber-soft)',
+              borderColor: 'color-mix(in srgb, var(--accent-amber) 32%, transparent)',
+            }}
+          >
+            <div
+              className={`${
+                isStudyDesk ? 'px-4' : 'max-w-[1280px] mx-auto px-5 sm:px-8'
+              } py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle
+                  className="w-4 h-4 mt-0.5 shrink-0"
+                  style={{ color: 'var(--accent-amber)' }}
+                  aria-hidden="true"
+                />
+                <div className="text-xs space-y-1 min-w-0">
+                  <p className="font-medium m-0" style={{ color: 'var(--ink-primary)' }}>
+                    Antigravity tutor runtime needs setup ({health.authState.replaceAll('_', ' ')})
+                  </p>
+                  {health.remediationHint && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-mono-code max-w-full overflow-x-auto"
+                        style={{
+                          backgroundColor: 'var(--bg-canvas)',
+                          border: '1px solid var(--border-strong)',
+                          color: 'var(--ink-primary)',
+                        }}
+                      >
+                        <Terminal
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: 'var(--accent-amber)' }}
+                          aria-hidden="true"
+                        />
+                        <code>{health.remediationHint}</code>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyHint()}
+                        className="desk-btn-secondary inline-flex items-center gap-1 px-2 py-1 text-[11px] cursor-pointer"
+                      >
+                        {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copied ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
-        {authStatus?.authRequired && !authStatus.authenticated ? (
-          <div
-            className="desk-pane p-8 text-center text-xs"
-            style={{ color: 'var(--ink-muted)' }}
-          >
-            Study Desk is locked. Enter your local access PIN or token to continue.
-          </div>
-        ) : (
-          children
         )}
-      </main>
+
+        {/* Primary Workspace Outlet */}
+        <main
+          className={
+            isStudyDesk
+              ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+              : 'flex-1 w-full max-w-[1280px] mx-auto px-5 sm:px-8 py-6'
+          }
+        >
+          {authStatus?.authRequired && !authStatus.authenticated ? (
+            <div
+              className="desk-pane p-8 text-center text-xs m-6"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              Study Desk is locked. Enter your local access PIN or token to continue.
+            </div>
+          ) : (
+            children
+          )}
+        </main>
+      </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={onNavigate}
+        courses={courses}
+        activeSessions={activeSessions}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
     </div>
   );
 }
@@ -439,5 +871,5 @@ export function AppShell(props: AppShellProps) {
   if (queryClient && (props.health === undefined || props.activeQuartile === undefined)) {
     return <LiveAppShell {...props} />;
   }
-  return <AppShellView {...props} />;
+  return <AppShellRouterAdapter {...props} />;
 }

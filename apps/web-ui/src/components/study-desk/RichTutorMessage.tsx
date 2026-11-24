@@ -5,6 +5,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { Check, Copy, FileText } from 'lucide-react';
+import { useThemeStore } from '../../lib/theme-store.js';
 
 export interface RichTutorMessageProps {
   markdown: string;
@@ -57,11 +58,11 @@ function renderTextWithCitations(
           key={`cite-${keyCounter++}-${pageNumber}`}
           type="button"
           onClick={() => onJumpToSlide?.(pageNumber)}
-          className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded text-xs font-mono-code font-medium align-baseline cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded text-[11px] font-mono-code font-medium align-baseline cursor-pointer transition-colors hover:brightness-110"
           style={{
-            backgroundColor: 'var(--accent-indigo-soft)',
-            color: 'var(--accent-indigo)',
-            border: '1px solid color-mix(in srgb, var(--accent-indigo) 35%, transparent)',
+            backgroundColor: 'var(--accent-primary-soft)',
+            color: 'var(--accent-primary)',
+            border: '1px solid color-mix(in srgb, var(--accent-primary) 30%, transparent)',
           }}
           title={`Jump to slide page ${pageNumber}`}
         >
@@ -128,13 +129,15 @@ function MermaidDiagramBlock({ code }: { code: string }) {
   if (error) {
     return (
       <div
-        className="my-2 rounded-lg p-3 text-xs space-y-1.5"
+        className="my-3 rounded-md p-3 text-xs space-y-1.5"
         style={{
           backgroundColor: 'var(--bg-canvas)',
           border: '1px solid var(--border-strong)',
         }}
       >
-        <p style={{ color: 'var(--accent-amber)' }}>Diagram preview fallback: {error}</p>
+        <p className="m-0" style={{ color: 'var(--accent-amber)' }}>
+          Diagram preview fallback: {error}
+        </p>
         <pre className="font-mono-code overflow-x-auto m-0" style={{ color: 'var(--ink-secondary)' }}>
           <code>{code}</code>
         </pre>
@@ -145,7 +148,7 @@ function MermaidDiagramBlock({ code }: { code: string }) {
   if (!svg) {
     return (
       <div
-        className="my-2 rounded-lg p-3 text-xs font-mono-code"
+        className="my-3 rounded-md p-3 text-xs font-mono-code"
         style={{
           backgroundColor: 'var(--bg-canvas)',
           border: '1px solid var(--border-subtle)',
@@ -159,7 +162,7 @@ function MermaidDiagramBlock({ code }: { code: string }) {
 
   return (
     <div
-      className="my-2 rounded-lg p-3 overflow-x-auto"
+      className="my-3 rounded-md p-3 overflow-x-auto"
       style={{
         backgroundColor: 'var(--bg-canvas)',
         border: '1px solid var(--border-subtle)',
@@ -171,6 +174,7 @@ function MermaidDiagramBlock({ code }: { code: string }) {
 }
 
 function ShikiCodeBlock({ code, language }: { code: string; language: string }) {
+  const theme = useThemeStore((s) => s.theme);
   const [highlightedHtml, setHighlightedHtml] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -187,21 +191,17 @@ function ShikiCodeBlock({ code, language }: { code: string; language: string }) 
 
     void import('shiki')
       .then(async ({ codeToHtml }) => {
-        const theme =
-          typeof document !== 'undefined' &&
-          document.documentElement.getAttribute('data-theme') === 'light'
-            ? 'github-light'
-            : 'github-dark';
+        const shikiTheme = theme === 'light' ? 'github-light' : 'github-dark';
         try {
           const html = await codeToHtml(code, {
             lang: normalizedLang,
-            theme,
+            theme: shikiTheme,
           });
           if (!cancelled) setHighlightedHtml(html);
         } catch {
           const html = await codeToHtml(code, {
             lang: 'text',
-            theme,
+            theme: shikiTheme,
           });
           if (!cancelled) setHighlightedHtml(html);
         }
@@ -213,7 +213,7 @@ function ShikiCodeBlock({ code, language }: { code: string; language: string }) 
     return () => {
       cancelled = true;
     };
-  }, [code, language]);
+  }, [code, language, theme]);
 
   const handleCopy = async () => {
     try {
@@ -227,7 +227,7 @@ function ShikiCodeBlock({ code, language }: { code: string; language: string }) 
 
   return (
     <div
-      className="my-2.5 rounded-lg overflow-hidden"
+      className="my-3 rounded-md overflow-hidden"
       style={{
         backgroundColor: 'var(--bg-canvas)',
         border: '1px solid var(--border-subtle)',
@@ -255,12 +255,12 @@ function ShikiCodeBlock({ code, language }: { code: string; language: string }) 
 
       {highlightedHtml ? (
         <div
-          className="shiki-container p-3 overflow-x-auto text-xs font-mono-code"
+          className="shiki-container p-3 overflow-x-auto text-xs font-mono-code leading-relaxed"
           dangerouslySetInnerHTML={{ __html: highlightedHtml }}
         />
       ) : (
         <pre
-          className="p-3 overflow-x-auto text-xs font-mono-code m-0"
+          className="p-3 overflow-x-auto text-xs font-mono-code leading-relaxed m-0"
           style={{ color: 'var(--ink-primary)' }}
         >
           <code>{code}</code>
@@ -273,35 +273,41 @@ function ShikiCodeBlock({ code, language }: { code: string; language: string }) 
 export function RichTutorMessage({ markdown, onJumpToSlide }: RichTutorMessageProps) {
   const components: Components = {
     p: ({ children }) => (
-      <p className="my-2 leading-relaxed">{enhanceChildrenWithCitations(children, onJumpToSlide)}</p>
+      <p className="my-2.5 leading-relaxed">{enhanceChildrenWithCitations(children, onJumpToSlide)}</p>
     ),
     li: ({ children }) => (
       <li className="my-1 leading-relaxed">{enhanceChildrenWithCitations(children, onJumpToSlide)}</li>
     ),
     blockquote: ({ children }) => (
       <blockquote
-        className="my-2 pl-3 border-l-2 italic"
-        style={{ borderColor: 'var(--accent-indigo)', color: 'var(--ink-secondary)' }}
+        className="my-3 pl-3.5 pr-3 py-2 border-l-2 rounded-r-md"
+        style={{
+          borderColor: 'var(--accent-primary)',
+          backgroundColor: 'var(--bg-pane-elevated)',
+          color: 'var(--ink-secondary)',
+        }}
       >
         {enhanceChildrenWithCitations(children, onJumpToSlide)}
       </blockquote>
     ),
     strong: ({ children }) => (
-      <strong className="font-semibold">{enhanceChildrenWithCitations(children, onJumpToSlide)}</strong>
+      <strong className="font-semibold" style={{ color: 'var(--ink-primary)' }}>
+        {enhanceChildrenWithCitations(children, onJumpToSlide)}
+      </strong>
     ),
     em: ({ children }) => <em>{enhanceChildrenWithCitations(children, onJumpToSlide)}</em>,
     h1: ({ children }) => (
-      <h1 className="text-base font-semibold mt-3 mb-1.5">
+      <h1 className="text-base font-semibold tracking-tight mt-4 mb-1.5">
         {enhanceChildrenWithCitations(children, onJumpToSlide)}
       </h1>
     ),
     h2: ({ children }) => (
-      <h2 className="text-sm font-semibold mt-3 mb-1">
+      <h2 className="text-[15px] font-semibold tracking-tight mt-3.5 mb-1.5">
         {enhanceChildrenWithCitations(children, onJumpToSlide)}
       </h2>
     ),
     h3: ({ children }) => (
-      <h3 className="text-sm font-medium mt-2.5 mb-1">
+      <h3 className="text-sm font-semibold mt-3 mb-1">
         {enhanceChildrenWithCitations(children, onJumpToSlide)}
       </h3>
     ),
@@ -312,10 +318,11 @@ export function RichTutorMessage({ markdown, onJumpToSlide }: RichTutorMessagePr
     ),
     th: ({ children }) => (
       <th
-        className="px-2.5 py-1.5 border text-left font-semibold"
+        className="px-2.5 py-1.5 border text-left font-medium"
         style={{
           borderColor: 'var(--border-subtle)',
           backgroundColor: 'var(--bg-pane-elevated)',
+          color: 'var(--ink-secondary)',
         }}
       >
         {enhanceChildrenWithCitations(children, onJumpToSlide)}
@@ -330,11 +337,11 @@ export function RichTutorMessage({ markdown, onJumpToSlide }: RichTutorMessagePr
       if (!isBlock) {
         return (
           <code
-            className="px-1.5 py-0.5 rounded text-xs font-mono-code"
+            className="px-1.5 py-0.5 rounded text-[12px] font-mono-code"
             style={{
-              backgroundColor: 'var(--bg-canvas)',
+              backgroundColor: 'var(--bg-pane-elevated)',
               border: '1px solid var(--border-subtle)',
-              color: 'var(--accent-sky)',
+              color: 'var(--ink-primary)',
             }}
           >
             {children}
@@ -352,7 +359,7 @@ export function RichTutorMessage({ markdown, onJumpToSlide }: RichTutorMessagePr
   };
 
   return (
-    <div className="tutor-prose text-sm break-words">
+    <div className="tutor-prose break-words">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}

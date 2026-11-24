@@ -411,12 +411,12 @@ function CourseSkillTreeView({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setActiveFilter(opt.id)}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors"
+                className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors tabular-nums"
                 style={{
-                  backgroundColor: active ? 'var(--accent-indigo-soft)' : 'var(--bg-pane-elevated)',
-                  color: active ? 'var(--accent-indigo)' : 'var(--ink-secondary)',
+                  backgroundColor: active ? 'var(--accent-primary-soft)' : 'var(--bg-pane-elevated)',
+                  color: active ? 'var(--accent-primary)' : 'var(--ink-secondary)',
                   border: active
-                    ? '1px solid var(--accent-indigo)'
+                    ? '1px solid var(--accent-primary)'
                     : '1px solid var(--border-subtle)',
                 }}
               >
@@ -431,95 +431,125 @@ function CourseSkillTreeView({
       {showAddForm && onCreateConcept && (
         <form
           onSubmit={handleAddConcept}
-          className="desk-pane-subtle p-4 grid grid-cols-1 sm:grid-cols-12 gap-2.5"
+          className="desk-pane-subtle p-4 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
         >
-          <input
-            aria-label="Concept title"
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g. Structural Induction"
-            className="desk-input sm:col-span-5"
-            required
-          />
-          <select
-            aria-label="Concept lecture"
-            value={lectureId}
-            onChange={(e) => setLectureId(e.target.value)}
-            className="desk-input sm:col-span-4"
-          >
-            <option value="">No lecture linked</option>
-            {lectures.map((lec) => (
-              <option key={lec.id} value={lec.id}>
-                Week {lec.weekNumber}: {lec.title}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Initial prerequisite"
-            value={prerequisiteId}
-            onChange={(e) => setPrerequisiteId(e.target.value)}
-            className="desk-input sm:col-span-3"
-          >
-            <option value="">No prerequisite</option>
-            {nodes.map((node) => (
-              <option key={node.id} value={node.id}>
-                After: {node.title}
-              </option>
-            ))}
-          </select>
+          <div className="sm:col-span-5">
+            <label htmlFor="st-concept-title" className="wb-field-label">Concept title</label>
+            <input
+              id="st-concept-title"
+              aria-label="Concept title"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Structural Induction"
+              className="desk-input w-full"
+              required
+            />
+          </div>
+          <div className="sm:col-span-4">
+            <label htmlFor="st-concept-lecture" className="wb-field-label">Lecture</label>
+            <select
+              id="st-concept-lecture"
+              aria-label="Concept lecture"
+              value={lectureId}
+              onChange={(e) => setLectureId(e.target.value)}
+              className="desk-input w-full"
+            >
+              <option value="">No lecture linked</option>
+              {lectures.map((lec) => (
+                <option key={lec.id} value={lec.id}>
+                  Week {lec.weekNumber}: {lec.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sm:col-span-3">
+            <label htmlFor="st-concept-prereq" className="wb-field-label">Prerequisite</label>
+            <select
+              id="st-concept-prereq"
+              aria-label="Initial prerequisite"
+              value={prerequisiteId}
+              onChange={(e) => setPrerequisiteId(e.target.value)}
+              className="desk-input w-full"
+            >
+              <option value="">No prerequisite</option>
+              {nodes.map((node) => (
+                <option key={node.id} value={node.id}>
+                  After: {node.title}
+                </option>
+              ))}
+            </select>
+          </div>
 
-          <input
-            aria-label="Concept summary"
-            type="text"
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-            placeholder="Optional short intuition or definition summary"
-            className="desk-input sm:col-span-5"
-          />
-          <select
-            aria-label="Slide asset"
-            value={sourceAssetId}
-            onChange={(e) => setSourceAssetId(e.target.value)}
-            className="desk-input sm:col-span-3"
-          >
-            <option value="">Slide PDF (optional)</option>
-            {assets.map((asset) => (
-              <option key={asset.id} value={asset.id}>
-                {asset.originalFilename}
-              </option>
-            ))}
-          </select>
-          <input
-            aria-label="Slide start page"
-            type="number"
-            min={1}
-            value={sourcePageStart}
-            onChange={(e) => setSourcePageStart(e.target.value)}
-            placeholder="p. start"
-            className="desk-input sm:col-span-1"
-          />
-          <input
-            aria-label="Slide end page"
-            type="number"
-            min={1}
-            value={sourcePageEnd}
-            onChange={(e) => setSourcePageEnd(e.target.value)}
-            placeholder="p. end"
-            className="desk-input sm:col-span-1"
-          />
-          <button
-            type="submit"
-            disabled={createPending || !title.trim()}
-            className="desk-btn-primary sm:col-span-2 px-3 py-2 text-xs cursor-pointer"
-          >
-            {createPending ? 'Saving...' : 'Save Concept'}
-          </button>
+          <div className="sm:col-span-5">
+            <label htmlFor="st-concept-summary" className="wb-field-label">Summary (optional)</label>
+            <input
+              id="st-concept-summary"
+              aria-label="Concept summary"
+              type="text"
+              value={summary}
+              onChange={(e) => setSummary(e.target.value)}
+              placeholder="Short intuition or definition summary"
+              className="desk-input w-full"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <label htmlFor="st-concept-asset" className="wb-field-label">Slide PDF</label>
+            <select
+              id="st-concept-asset"
+              aria-label="Slide asset"
+              value={sourceAssetId}
+              onChange={(e) => setSourceAssetId(e.target.value)}
+              className="desk-input w-full"
+            >
+              <option value="">Slide PDF (optional)</option>
+              {assets.map((asset) => (
+                <option key={asset.id} value={asset.id}>
+                  {asset.originalFilename}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sm:col-span-1">
+            <label htmlFor="st-concept-pstart" className="wb-field-label">Start p.</label>
+            <input
+              id="st-concept-pstart"
+              aria-label="Slide start page"
+              type="number"
+              min={1}
+              value={sourcePageStart}
+              onChange={(e) => setSourcePageStart(e.target.value)}
+              placeholder="1"
+              className="desk-input w-full font-mono-code"
+            />
+          </div>
+          <div className="sm:col-span-1">
+            <label htmlFor="st-concept-pend" className="wb-field-label">End p.</label>
+            <input
+              id="st-concept-pend"
+              aria-label="Slide end page"
+              type="number"
+              min={1}
+              value={sourcePageEnd}
+              onChange={(e) => setSourcePageEnd(e.target.value)}
+              placeholder="2"
+              className="desk-input w-full font-mono-code"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <button
+              type="submit"
+              disabled={createPending || !title.trim()}
+              className="desk-btn-primary w-full px-3 py-2 text-xs cursor-pointer"
+            >
+              {createPending ? 'Saving...' : 'Save Concept'}
+            </button>
+          </div>
 
           {addConceptError && (
             <div
               role="alert"
-              className="sm:col-span-12 rounded-lg px-3 py-2 text-xs"
+              className="sm:col-span-12 rounded-md px-3 py-2 text-xs"
               style={{
                 backgroundColor: 'var(--accent-amber-soft)',
                 color: 'var(--accent-amber)',
@@ -620,7 +650,7 @@ function CourseSkillTreeView({
           }
         >
           <div
-            className="rounded-xl overflow-hidden min-h-[460px] h-[520px] w-full"
+            className="rounded-lg overflow-hidden min-h-[460px] h-[520px] w-full"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               border: '1px solid var(--border-subtle)',
