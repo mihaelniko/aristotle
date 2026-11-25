@@ -1,8 +1,21 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { HydratedSessionDto } from '@aristotle/shared';
 import mermaid from 'mermaid';
+import { apiClient } from '../src/lib/api-client.js';
+import {
+  DEFAULT_STUDY_TEXT_SCALE,
+  MAX_STUDY_TEXT_SCALE,
+  MIN_STUDY_TEXT_SCALE,
+  STUDY_TEXT_SCALE_STORAGE_KEY,
+  clampStudyTextScale,
+  useStudyTextSizeStore,
+} from '../src/lib/study-text-size-store.js';
+import { StudyDeskPage } from '../src/pages/StudyDeskPage.js';
 import {
   RichTutorMessage,
   preprocessTutorMarkdown,
@@ -30,7 +43,10 @@ vi.mock('mermaid', () => ({
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
+  window.localStorage.clear();
+  useStudyTextSizeStore.getState().reset();
 });
 
 describe('Study Desk v1 interactive components', () => {
@@ -429,5 +445,213 @@ describe('Study Desk v1 interactive components', () => {
       target: { value: 'MasteryGate' },
     });
     expect(onStageChange).toHaveBeenCalledWith('MasteryGate');
+  });
+
+  it('clamps and persists study text size in useStudyTextSizeStore', () => {
+    expect(clampStudyTextScale(Number.NaN)).toBe(DEFAULT_STUDY_TEXT_SCALE);
+    expect(clampStudyTextScale(0.2)).toBe(MIN_STUDY_TEXT_SCALE);
+    expect(clampStudyTextScale(2.5)).toBe(MAX_STUDY_TEXT_SCALE);
+
+    const store = useStudyTextSizeStore.getState();
+    store.reset();
+    expect(useStudyTextSizeStore.getState().scale).toBe(1.0);
+
+    store.increase();
+    expect(useStudyTextSizeStore.getState().scale).toBe(1.1);
+    expect(window.localStorage.getItem(STUDY_TEXT_SCALE_STORAGE_KEY)).toBe('1.1');
+
+    store.decrease();
+    store.decrease();
+    expect(useStudyTextSizeStore.getState().scale).toBe(0.9);
+    expect(window.localStorage.getItem(STUDY_TEXT_SCALE_STORAGE_KEY)).toBe('0.9');
+
+    store.setScale(5);
+    expect(useStudyTextSizeStore.getState().scale).toBe(MAX_STUDY_TEXT_SCALE);
+    store.increase();
+    expect(useStudyTextSizeStore.getState().scale).toBe(MAX_STUDY_TEXT_SCALE);
+
+    store.setScale(0.1);
+    expect(useStudyTextSizeStore.getState().scale).toBe(MIN_STUDY_TEXT_SCALE);
+    store.decrease();
+    expect(useStudyTextSizeStore.getState().scale).toBe(MIN_STUDY_TEXT_SCALE);
+  });
+
+  it('renders text size controls in SessionTopBar with boundary disabled states', () => {
+    const onDecrease = vi.fn();
+    const onIncrease = vi.fn();
+    const onReset = vi.fn();
+
+    const { rerender } = render(
+      <SessionTopBar
+        courseCode="2IT60"
+        mode="LectureLearning"
+        stage="CoreWork"
+        activeFocusSec={60}
+        status="Active"
+        onTogglePause={vi.fn()}
+        onEndSession={vi.fn()}
+        textScale={1.0}
+        minTextScale={0.8}
+        maxTextScale={1.6}
+        onDecreaseTextSize={onDecrease}
+        onIncreaseTextSize={onIncrease}
+        onResetTextSize={onReset}
+      />
+    );
+
+    const decreaseBtn = screen.getByRole('button', { name: 'Decrease text size' });
+    const resetBtn = screen.getByRole('button', { name: 'Reset text size' });
+    const increaseBtn = screen.getByRole('button', { name: 'Increase text size' });
+
+    expect(resetBtn).toHaveTextContent('100%');
+    expect(decreaseBtn).not.toBeDisabled();
+    expect(increaseBtn).not.toBeDisabled();
+
+    fireEvent.click(increaseBtn);
+    fireEvent.click(decreaseBtn);
+    fireEvent.click(resetBtn);
+    expect(onIncrease).toHaveBeenCalledTimes(1);
+    expect(onDecrease).toHaveBeenCalledTimes(1);
+    expect(onReset).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SessionTopBar
+        courseCode="2IT60"
+        mode="LectureLearning"
+        stage="CoreWork"
+        activeFocusSec={60}
+        status="Active"
+        onTogglePause={vi.fn()}
+        onEndSession={vi.fn()}
+        textScale={0.8}
+        minTextScale={0.8}
+        maxTextScale={1.6}
+        onDecreaseTextSize={onDecrease}
+        onIncreaseTextSize={onIncrease}
+        onResetTextSize={onReset}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Decrease text size' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reset text size' })).toHaveTextContent('80%');
+
+    rerender(
+      <SessionTopBar
+        courseCode="2IT60"
+        mode="LectureLearning"
+        stage="CoreWork"
+        activeFocusSec={60}
+        status="Active"
+        onTogglePause={vi.fn()}
+        onEndSession={vi.fn()}
+        textScale={1.6}
+        minTextScale={0.8}
+        maxTextScale={1.6}
+        onDecreaseTextSize={onDecrease}
+        onIncreaseTextSize={onIncrease}
+        onResetTextSize={onReset}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Increase text size' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reset text size' })).toHaveTextContent('160%');
+  });
+
+  it('updates StudyDeskPage text scale CSS variable and persists preference via SessionTopBar controls', async () => {
+    const fakeSession: HydratedSessionDto = {
+      id: 'sess-text-size',
+      courseId: 'course-1',
+      mode: 'LectureLearning',
+      stage: 'CoreWork',
+      energyLevel: 'Normal',
+      status: 'Active',
+      targetDurationMin: 45,
+      activeFocusSec: 120,
+      idleTimeoutSec: 180,
+      startedAt: '2026-11-25T10:00:00.000Z',
+      lastActivityAt: '2026-11-25T10:02:00.000Z',
+      pausedAt: null,
+      endedAt: null,
+      acpSessionId: 'acp-text-size',
+      linkedLectureIds: [],
+      linkedAssignmentId: null,
+      linkedExamId: null,
+      linkedAttemptId: null,
+      activeAssetId: null,
+      activePageNumber: null,
+      agenda: [],
+      turns: [],
+      proposals: [],
+      summaryMd: '',
+      markdownExportPath: null,
+    };
+
+    const spies = [
+      vi.spyOn(apiClient, 'getSession').mockResolvedValue(fakeSession),
+      vi.spyOn(apiClient, 'getCourse').mockResolvedValue({
+        id: 'course-1',
+        quartileId: 'q-1',
+        code: '2IT60',
+        name: 'Logic & Set Theory',
+        ects: 5,
+        archetype: 'MathTheory',
+        colorHex: '#4C8BF5',
+        targetGrade: 7.5,
+        gradingRules: { components: [], passThresholds: [] },
+        defaultCodeLanguage: 'python',
+        notificationsMuted: false,
+        archived: false,
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z',
+      }),
+      vi.spyOn(apiClient, 'listAssets').mockResolvedValue([]),
+      vi.spyOn(apiClient, 'getCourseConcepts').mockResolvedValue({ nodes: [], edges: [] }),
+    ];
+
+    class StubWebSocket {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      readyState = 1;
+      addEventListener = vi.fn();
+      send = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal('WebSocket', StubWebSocket);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/sessions/sess-text-size']}>
+            <Routes>
+              <Route path="/sessions/:sessionId" element={<StudyDeskPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      const workspace = await screen.findByTestId('study-desk-workspace');
+      expect(workspace).toHaveAttribute('data-text-scale', '1.0');
+      expect(workspace.style.getPropertyValue('--study-text-scale')).toBe('1');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Increase text size' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Increase text size' }));
+      expect(workspace).toHaveAttribute('data-text-scale', '1.2');
+      expect(workspace.style.getPropertyValue('--study-text-scale')).toBe('1.2');
+      expect(screen.getByRole('button', { name: 'Reset text size' })).toHaveTextContent('120%');
+      expect(window.localStorage.getItem(STUDY_TEXT_SCALE_STORAGE_KEY)).toBe('1.2');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Decrease text size' }));
+      expect(workspace).toHaveAttribute('data-text-scale', '1.1');
+      expect(screen.getByRole('button', { name: 'Reset text size' })).toHaveTextContent('110%');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reset text size' }));
+      expect(workspace).toHaveAttribute('data-text-scale', '1.0');
+      expect(screen.getByRole('button', { name: 'Reset text size' })).toHaveTextContent('100%');
+      expect(window.localStorage.getItem(STUDY_TEXT_SCALE_STORAGE_KEY)).toBe('1.0');
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 });

@@ -35,6 +35,7 @@ import {
   type ToolchainAvailabilityDto,
 } from '../../lib/api-client.js';
 import { useThemeStore, type ThemeMode } from '../../lib/theme-store.js';
+import { useStudyTextSizeStore } from '../../lib/study-text-size-store.js';
 
 export interface CodeWorkspacePaneProps {
   sessionId: string;
@@ -90,7 +91,7 @@ const FALLBACK_TEMPLATES: Record<CodeLanguage, CodeStarterTemplateDto> = {
 const baseEditorLayoutTheme = EditorView.theme({
   '&': {
     height: '100%',
-    fontSize: '13px',
+    fontSize: 'calc(13px * var(--study-text-scale, 1))',
     fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
   },
   '.cm-scroller': {
@@ -256,6 +257,7 @@ export function CodeWorkspacePane({
   visible = true,
 }: CodeWorkspacePaneProps) {
   const theme = useThemeStore((s) => s.theme);
+  const textScale = useStudyTextSizeStore((s) => s.scale);
 
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [language, setLanguage] = useState<CodeLanguage>(defaultLanguage);
@@ -512,7 +514,7 @@ export function CodeWorkspacePane({
     });
   }, [disabled, running]);
 
-  // Re-measure CodeMirror layout when tab becomes visible
+  // Re-measure CodeMirror layout when tab becomes visible or text size changes
   useEffect(() => {
     if (!visible) return;
     const raf =
@@ -526,7 +528,7 @@ export function CodeWorkspacePane({
         cancelAnimationFrame(raf);
       }
     };
-  }, [visible]);
+  }, [visible, textScale]);
 
   // Hydrate workspace from API on mount or sessionId switch
   useEffect(() => {
@@ -922,7 +924,7 @@ export function CodeWorkspacePane({
                 }
               }}
               placeholder="Optional stdin lines passed to your program…"
-              className="desk-input w-full text-xs font-mono-code resize-y"
+              className="desk-input study-code-output w-full font-mono-code resize-y"
             />
           </div>
         )}
@@ -1037,7 +1039,7 @@ export function CodeWorkspacePane({
                     stdout
                   </div>
                   <pre
-                    className="m-0 p-2 rounded-lg font-mono-code text-xs whitespace-pre-wrap break-words"
+                    className="study-code-output m-0 p-2 rounded-lg font-mono-code whitespace-pre-wrap break-words"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       border: '1px solid var(--border-subtle)',
@@ -1058,7 +1060,7 @@ export function CodeWorkspacePane({
                     stderr
                   </div>
                   <pre
-                    className="m-0 p-2 rounded-lg font-mono-code text-xs whitespace-pre-wrap break-words"
+                    className="study-code-output m-0 p-2 rounded-lg font-mono-code whitespace-pre-wrap break-words"
                     style={{
                       backgroundColor: 'var(--accent-amber-soft)',
                       border:

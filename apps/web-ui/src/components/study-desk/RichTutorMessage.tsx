@@ -233,7 +233,7 @@ function SlideCitationBadge({
     <button
       type="button"
       onClick={() => onJumpToSlide?.(pageNumber)}
-      className="inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded text-[11px] font-mono-code font-medium align-baseline whitespace-nowrap cursor-pointer transition-colors hover:brightness-110"
+      className="tutor-citation-badge inline-flex items-center gap-1 mx-0.5 px-1.5 py-0.5 rounded font-mono-code font-medium align-baseline whitespace-nowrap cursor-pointer transition-colors hover:brightness-110"
       style={{
         backgroundColor: 'var(--accent-primary-soft)',
         color: 'var(--accent-primary)',
@@ -479,12 +479,12 @@ function ShikiCodeBlock({ code, language }: { code: string; language: string }) 
 
       {highlightedHtml ? (
         <div
-          className="shiki-container p-3 overflow-x-auto text-xs font-mono-code leading-relaxed"
+          className="shiki-container p-3 overflow-x-auto font-mono-code leading-relaxed"
           dangerouslySetInnerHTML={{ __html: highlightedHtml }}
         />
       ) : (
         <pre
-          className="p-3 overflow-x-auto text-xs font-mono-code leading-relaxed m-0"
+          className="tutor-code-pre p-3 overflow-x-auto font-mono-code leading-relaxed m-0"
           style={{ color: 'var(--ink-primary)' }}
         >
           <code>{code}</code>
@@ -524,17 +524,17 @@ export function RichTutorMessage({ markdown, onJumpToSlide }: RichTutorMessagePr
     em: ({ children }) => <em>{enhanceChildrenWithCitations(children, onJumpToSlide)}</em>,
     del: ({ children }) => <del>{enhanceChildrenWithCitations(children, onJumpToSlide)}</del>,
     h1: ({ children }) => (
-      <h1 className="text-base font-semibold tracking-tight mt-4 mb-1.5">
+      <h1 className="font-semibold tracking-tight mt-4 mb-1.5">
         {enhanceChildrenWithCitations(children, onJumpToSlide)}
       </h1>
     ),
     h2: ({ children }) => (
-      <h2 className="text-[15px] font-semibold tracking-tight mt-3.5 mb-1.5">
+      <h2 className="font-semibold tracking-tight mt-3.5 mb-1.5">
         {enhanceChildrenWithCitations(children, onJumpToSlide)}
       </h2>
     ),
     h3: ({ children }) => (
-      <h3 className="text-sm font-semibold mt-3 mb-1">
+      <h3 className="font-semibold mt-3 mb-1">
         {enhanceChildrenWithCitations(children, onJumpToSlide)}
       </h3>
     ),
@@ -579,7 +579,7 @@ export function RichTutorMessage({ markdown, onJumpToSlide }: RichTutorMessagePr
 
         return (
           <code
-            className="px-1.5 py-0.5 rounded text-[12px] font-mono-code"
+            className="tutor-inline-code px-1.5 py-0.5 rounded font-mono-code"
             style={{
               backgroundColor: 'var(--bg-pane-elevated)',
               border: '1px solid var(--border-subtle)',

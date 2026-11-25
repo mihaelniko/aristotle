@@ -33,6 +33,12 @@ export interface SessionTopBarProps {
   agendaOpen?: boolean;
   agendaCount?: number;
   agendaSolidCount?: number;
+  textScale?: number;
+  minTextScale?: number;
+  maxTextScale?: number;
+  onDecreaseTextSize?: () => void;
+  onIncreaseTextSize?: () => void;
+  onResetTextSize?: () => void;
   connectionState?: WsConnectionState;
   endingSession?: boolean;
 }
@@ -79,6 +85,12 @@ export function SessionTopBar({
   agendaOpen = false,
   agendaCount = 0,
   agendaSolidCount = 0,
+  textScale = 1,
+  minTextScale = 0.8,
+  maxTextScale = 1.6,
+  onDecreaseTextSize,
+  onIncreaseTextSize,
+  onResetTextSize,
   connectionState,
   endingSession = false,
 }: SessionTopBarProps) {
@@ -86,6 +98,7 @@ export function SessionTopBar({
   const isPaused = status === 'Paused';
   const isCompleted = status === 'Completed' || status === 'Abandoned';
   const isAssignmentCoach = mode === 'AssignmentCoach';
+  const isCustomTextScale = Math.abs(textScale - 1) >= 0.001;
   const modeDisplay = isAssignmentCoach
     ? `Assignment Coach • Hint Tier ${hintTier}/4`
     : (MODE_LABELS[mode] ?? mode);
@@ -266,6 +279,56 @@ export function SessionTopBar({
               </>
             )}
           </button>
+        )}
+
+        {onDecreaseTextSize && onIncreaseTextSize && (
+          <div
+            role="group"
+            aria-label="Study session text size"
+            className="inline-flex items-center rounded border px-0.5 py-0.5"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={onDecreaseTextSize}
+              disabled={textScale <= minTextScale + 0.001}
+              aria-label="Decrease text size"
+              title="Decrease text size"
+              className="desk-btn-ghost inline-flex items-center justify-center h-6 px-1.5 text-[11px] font-medium leading-none cursor-pointer"
+            >
+              A−
+            </button>
+            <button
+              type="button"
+              onClick={onResetTextSize}
+              disabled={!onResetTextSize}
+              aria-label="Reset text size"
+              title={
+                isCustomTextScale
+                  ? `Text size: ${Math.round(textScale * 100)}% — click to reset to 100%`
+                  : 'Text size: 100% (Default)'
+              }
+              className="desk-btn-ghost font-mono-code text-[11px] min-w-[2.65rem] h-6 px-1 text-center leading-none tabular-nums cursor-pointer"
+              style={{
+                color: isCustomTextScale ? 'var(--accent-primary)' : 'var(--ink-secondary)',
+              }}
+            >
+              {Math.round(textScale * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={onIncreaseTextSize}
+              disabled={textScale >= maxTextScale - 0.001}
+              aria-label="Increase text size"
+              title="Increase text size"
+              className="desk-btn-ghost inline-flex items-center justify-center h-6 px-1.5 text-[11px] font-medium leading-none cursor-pointer"
+            >
+              A+
+            </button>
+          </div>
         )}
 
         {onToggleAgenda && (

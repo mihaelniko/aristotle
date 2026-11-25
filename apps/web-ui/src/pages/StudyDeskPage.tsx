@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -73,6 +74,11 @@ import {
   IDLE_HEARTBEAT_INTERVAL_MS,
   createIdleHeartbeatController,
 } from '../components/study-desk/idle-heartbeat.js';
+import {
+  MAX_STUDY_TEXT_SCALE,
+  MIN_STUDY_TEXT_SCALE,
+  useStudyTextSizeStore,
+} from '../lib/study-text-size-store.js';
 
 const LazyWhiteboardPane = lazy(() =>
   import('../components/study-desk/WhiteboardPane.js').then((mod) => ({
@@ -121,6 +127,10 @@ export function StudyDeskPage() {
   const { sessionId = '' } = useParams<{ sessionId: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const textScale = useStudyTextSizeStore((s) => s.scale);
+  const increaseTextSize = useStudyTextSizeStore((s) => s.increase);
+  const decreaseTextSize = useStudyTextSizeStore((s) => s.decrease);
+  const resetTextSize = useStudyTextSizeStore((s) => s.reset);
 
   const [session, setSession] = useState<HydratedSessionDto | null>(null);
   const [attemptDetail, setAttemptDetail] = useState<ExamAttemptDetailResponse | null>(null);
@@ -616,7 +626,7 @@ export function StudyDeskPage() {
     if (!ta) return;
     ta.style.height = 'auto';
     ta.style.height = `${Math.min(180, Math.max(40, ta.scrollHeight))}px`;
-  }, [composerText]);
+  }, [composerText, textScale]);
 
   const agendaConcepts: AgendaConceptItem[] = useMemo(() => {
     const byId = new Map(concepts.map((c) => [c.id, c]));
@@ -1113,6 +1123,12 @@ export function StudyDeskPage() {
         agendaOpen={agendaOpen}
         agendaCount={agendaConcepts.length}
         agendaSolidCount={agendaSolidCount}
+        textScale={textScale}
+        minTextScale={MIN_STUDY_TEXT_SCALE}
+        maxTextScale={MAX_STUDY_TEXT_SCALE}
+        onDecreaseTextSize={decreaseTextSize}
+        onIncreaseTextSize={increaseTextSize}
+        onResetTextSize={resetTextSize}
         connectionState={connectionState}
         endingSession={endingSession}
       />
@@ -1229,6 +1245,9 @@ export function StudyDeskPage() {
       {/* Full-Bleed Edge-to-Edge Resizable Split Desk */}
       <div
         ref={splitContainerRef}
+        data-testid="study-desk-workspace"
+        data-text-scale={textScale.toFixed(1)}
+        style={{ '--study-text-scale': String(textScale) } as CSSProperties}
         className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
       >
         {/* Left Pane: PDF Slides / Exam Paper / Whiteboard / Code */}
@@ -1496,7 +1515,7 @@ export function StudyDeskPage() {
                               setExamDraftAnswers((prev) => ({ ...prev, [q.ref]: e.target.value }))
                             }
                             placeholder="Draft your proof, derivation, or final answer here…"
-                            className="desk-input w-full resize-y text-xs"
+                            className="desk-input study-exam-answer w-full resize-y"
                           />
                         </label>
                       </div>
@@ -1730,7 +1749,7 @@ export function StudyDeskPage() {
                     Aristotle is ready
                   </p>
                 </div>
-                <p className="text-xs leading-relaxed m-0" style={{ color: 'var(--ink-secondary)' }}>
+                <p className="study-secondary-text leading-relaxed m-0" style={{ color: 'var(--ink-secondary)' }}>
                   Ask about any theorem, proof step, or exercise—or crop a region from the slides
                   on the left to examine it together.
                 </p>
@@ -1784,7 +1803,7 @@ export function StudyDeskPage() {
                         </div>
                       )}
 
-                      <p className="text-sm whitespace-pre-wrap m-0 leading-relaxed">
+                      <p className="study-student-message whitespace-pre-wrap m-0 leading-relaxed">
                         {turn.contentMd}
                       </p>
                     </div>
@@ -1890,7 +1909,7 @@ export function StudyDeskPage() {
                     </button>
                     {thoughtExpanded && (
                       <p
-                        className="mt-1.5 whitespace-pre-wrap font-mono-code text-[11px] m-0"
+                        className="study-trace-text mt-1.5 whitespace-pre-wrap font-mono-code m-0"
                         style={{ color: 'var(--ink-muted)' }}
                       >
                         {streaming.thought}
@@ -2084,7 +2103,7 @@ export function StudyDeskPage() {
                 onKeyDown={handleComposerKeyDown}
                 placeholder="Message Aristotle..."
                 disabled={isCompleted}
-                className="w-full bg-transparent border-0 outline-none resize-none px-3 pt-2.5 pb-1.5 text-sm leading-relaxed"
+                className="study-composer-input w-full bg-transparent border-0 outline-none resize-none px-3 pt-2.5 pb-1.5 leading-relaxed"
                 style={{
                   color: 'var(--ink-primary)',
                   minHeight: '40px',
