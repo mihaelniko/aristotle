@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Archive,
   BookOpen,
+  Calendar,
   Check,
   Compass,
   Copy,
@@ -32,6 +33,7 @@ import {
   type Quartile,
   type RuntimeHealthStatus,
 } from '../lib/api-client.js';
+import { getQuartileWeekInfo } from '../lib/quartile-week.js';
 import { useThemeStore } from '../lib/theme-store.js';
 import { BrandMark } from './BrandMark.js';
 import { CommandPalette } from './CommandPalette.js';
@@ -59,18 +61,6 @@ function readInitialRailCollapsed(): boolean {
   } catch {
     return false;
   }
-}
-
-function computeQuartileWeekLabel(quartile: Quartile | null | undefined): string | null {
-  if (!quartile) return null;
-  const startMs = Date.parse(quartile.startDate);
-  if (Number.isNaN(startMs)) {
-    return `Q${quartile.number}`;
-  }
-  const nowMs = Date.now();
-  const diffDays = Math.floor((nowMs - startMs) / (24 * 60 * 60 * 1000));
-  const weekNum = Math.max(1, Math.min(10, Math.floor(diffDays / 7) + 1));
-  return `Q${quartile.number} · W${weekNum}`;
 }
 
 function formatShortMinutes(sec: number): string {
@@ -331,7 +321,8 @@ function AppShellFrame({
     });
   };
 
-  const weekLabel = computeQuartileWeekLabel(activeQuartile);
+  const quartileWeek = getQuartileWeekInfo(activeQuartile);
+  const weekLabel = quartileWeek?.shortLabel ?? null;
   const showPreflightBanner = health !== undefined && !health.ready;
 
   const courseById = useMemo(() => new Map(courses.map((c) => [c.id, c])), [courses]);
@@ -757,9 +748,22 @@ function AppShellFrame({
             <span className="text-sm font-semibold tracking-tight">Aristotle</span>
           </div>
           <div className="flex items-center gap-1.5">
-            {weekLabel && (
-              <span className="font-mono-code text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                {weekLabel}
+            {quartileWeek && (
+              <span
+                className="font-mono-code text-[11px] font-medium px-2 py-0.5 rounded tabular-nums"
+                style={{
+                  backgroundColor: quartileWeek.isExamPeriod
+                    ? 'var(--accent-amber-soft)'
+                    : 'var(--accent-primary-soft)',
+                  color: quartileWeek.isExamPeriod
+                    ? 'var(--accent-amber)'
+                    : 'var(--accent-primary)',
+                }}
+                title={quartileWeek.fullLabel}
+              >
+                {quartileWeek.weekNumber !== null && quartileWeek.phase !== 'ended'
+                  ? `Q${quartileWeek.quartileNumber} · Week ${quartileWeek.weekNumber}`
+                  : quartileWeek.shortLabel}
               </span>
             )}
             <button
@@ -772,6 +776,90 @@ function AppShellFrame({
             </button>
           </div>
         </header>
+
+        {/* Desktop Quartile Week Top Bar (md+, hidden on full-bleed Study Desk) */}
+        {!isStudyDesk && quartileWeek && (
+          <div
+            aria-label="Current quartile week"
+            className="hidden md:flex h-12 border-b shrink-0 sticky top-0 z-20 items-center"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="w-full max-w-[1280px] mx-auto px-5 sm:px-8 flex items-center justify-between gap-4 text-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Calendar
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{
+                    color: quartileWeek.isExamPeriod
+                      ? 'var(--accent-amber)'
+                      : 'var(--accent-primary)',
+                  }}
+                  aria-hidden="true"
+                />
+                <span
+                  className="font-mono-code text-[11px] font-semibold px-1.5 py-0.5 rounded"
+                  style={{
+                    backgroundColor: quartileWeek.isExamPeriod
+                      ? 'var(--accent-amber-soft)'
+                      : 'var(--accent-primary-soft)',
+                    color: quartileWeek.isExamPeriod
+                      ? 'var(--accent-amber)'
+                      : 'var(--accent-primary)',
+                  }}
+                >
+                  Q{quartileWeek.quartileNumber}
+                </span>
+                <span
+                  className="font-medium tabular-nums truncate"
+                  style={{ color: 'var(--ink-primary)' }}
+                >
+                  {quartileWeek.weekLabel}
+                </span>
+                {quartileWeek.isExamPeriod && (
+                  <span
+                    className="text-[11px] font-medium px-1.5 py-0.5 rounded shrink-0"
+                    style={{
+                      backgroundColor: 'var(--accent-amber-soft)',
+                      color: 'var(--accent-amber)',
+                    }}
+                  >
+                    Exam period
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                {quartileWeek.progressPct !== null && (
+                  <div
+                    className="w-24 h-1.5 rounded-full overflow-hidden"
+                    style={{ backgroundColor: 'var(--bg-subtle)' }}
+                    aria-hidden="true"
+                  >
+                    <div
+                      className="h-full rounded-full transition-[width] duration-300"
+                      style={{
+                        width: `${quartileWeek.progressPct}%`,
+                        backgroundColor: quartileWeek.isExamPeriod
+                          ? 'var(--accent-amber)'
+                          : 'var(--accent-primary)',
+                      }}
+                    />
+                  </div>
+                )}
+                {activeQuartile && (
+                  <span
+                    className="font-mono-code text-[11px] tabular-nums"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    {activeQuartile.startDate} – {activeQuartile.endDate}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Runtime Preflight Remediation Banner */}
         {showPreflightBanner && (

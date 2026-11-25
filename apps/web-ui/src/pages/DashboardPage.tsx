@@ -43,6 +43,7 @@ import {
   type StreakSummary,
   type UpdateCatchUpRequest,
 } from '../lib/api-client.js';
+import { getQuartileWeekInfo } from '../lib/quartile-week.js';
 
 export interface DashboardLaunchIntent {
   mode: SessionMode;
@@ -210,6 +211,7 @@ function DashboardView({
 
   const activeQuartile =
     quartiles.find((q) => q.status === 'Active') ?? quartiles[0] ?? null;
+  const activeQuartileWeek = getQuartileWeekInfo(activeQuartile);
 
   const courseById = new Map(courses.map((c) => [c.id, c]));
 
@@ -306,7 +308,9 @@ function DashboardView({
           <h1 className="text-[22px] font-semibold tracking-tight m-0">Today</h1>
           <p className="text-xs mt-1 mb-0" style={{ color: 'var(--ink-muted)' }}>
             {activeQuartile
-              ? `${todayLabel} — Quartile Q${activeQuartile.number} (${activeQuartile.startDate} to ${activeQuartile.endDate})`
+              ? `${todayLabel} — Quartile Q${activeQuartile.number}${
+                  activeQuartileWeek ? ` · ${activeQuartileWeek.weekLabel}` : ''
+                }${activeQuartileWeek?.isExamPeriod ? ' (Exam period)' : ''} (${activeQuartile.startDate} to ${activeQuartile.endDate})`
               : `${todayLabel} — Create your active TU/e quartile and courses to build your daily focus queue.`}
           </p>
         </div>

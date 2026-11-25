@@ -184,4 +184,43 @@ describe('AppShell preflight banner and Dashboard Today Queue', () => {
     expect(screen.getByText('Structural Induction')).toBeInTheDocument();
     expect(screen.getByText('78% retention')).toBeInTheDocument();
   });
+
+  it('shows the current week of the active quartile in the Dashboard header', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 10, 25, 12, 0, 0)); // 2026-11-25 -> Week 3 of 12
+      render(
+        <DashboardPage
+          quartiles={[
+            {
+              id: 'q2',
+              academicYearId: 'ay1',
+              number: 2,
+              startDate: '2026-11-09',
+              endDate: '2027-01-31',
+              examStartDate: '2027-01-18',
+              examEndDate: '2027-01-31',
+              resitStartDate: null,
+              resitEndDate: null,
+              status: 'Active',
+              createdAt: '2026-11-01T00:00:00.000Z',
+              updatedAt: '2026-11-01T00:00:00.000Z',
+            },
+          ]}
+          queue={{
+            todaysLectures: [],
+            urgentAssignments: [],
+            examPrepBlocks: [],
+            dueRecalls: [],
+            topCatchUpItem: null,
+            weeklyActiveMinutes: 0,
+          }}
+        />
+      );
+
+      expect(screen.getByText(/Quartile Q2 · Week 3 of 12/i)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

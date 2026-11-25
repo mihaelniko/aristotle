@@ -1,12 +1,30 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../src/components/AppShell.js';
 import { CommandPalette } from '../src/components/CommandPalette.js';
 import { ModalShell } from '../src/components/ModalShell.js';
+import type { Quartile } from '../src/lib/api-client.js';
+import { getQuartileWeekInfo } from '../src/lib/quartile-week.js';
+
+const SAMPLE_QUARTILE: Quartile = {
+  id: 'q-2',
+  academicYearId: 'ay-2026',
+  number: 2,
+  startDate: '2026-11-09',
+  endDate: '2027-01-31',
+  examStartDate: '2027-01-18',
+  examEndDate: '2027-01-31',
+  resitStartDate: null,
+  resitEndDate: null,
+  status: 'Active',
+  createdAt: '2026-11-01T00:00:00Z',
+  updatedAt: '2026-11-01T00:00:00Z',
+};
 
 afterEach(() => {
   window.localStorage.clear();
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
@@ -114,7 +132,7 @@ describe('Quiet Engineering Workbench shell & primitives', () => {
   it('AppShell auto-collapses left rail to icon mode on Study Desk routes', () => {
     render(
       <MemoryRouter initialEntries={['/sessions/sess-123']}>
-        <AppShell>
+        <AppShell activeQuartile={SAMPLE_QUARTILE}>
           <div>Study Desk Surface</div>
         </AppShell>
       </MemoryRouter>
@@ -123,5 +141,89 @@ describe('Quiet Engineering Workbench shell & primitives', () => {
     expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Exams' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Archive' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Current quartile week')).not.toBeInTheDocument();
+  });
+
+  it('AppShell displays the current quartile week at the top on workspace routes', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 25, 12, 0, 0)); // 2026-11-25 local -> Week 3 of 12
+
+    render(
+      <MemoryRouter initialEntries={['/courses']}>
+        <AppShell activeQuartile={SAMPLE_QUARTILE}>
+          <div>Courses Body</div>
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    const topBar = screen.getByLabelText('Current quartile week');
+    expect(within(topBar).getByText('Q2')).toBeInTheDocument();
+    expect(within(topBar).getByText('Week 3 of 12')).toBeInTheDocument();
+    expect(within(topBar).getByText('2026-11-09 – 2027-01-31')).toBeInTheDocument();
+  });
+
+  it('AppShell flags exam period in the top quartile week bar during exam weeks', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 0, 20, 10, 0, 0)); // 2027-01-20 local -> Week 11 of 12 (Exam period)
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AppShell activeQuartile={SAMPLE_QUARTILE}>
+          <div>Dashboard Body</div>
+        </AppShell>
+      </MemoryRouter>
+    );
+
+    const topBar = screen.getByLabelText('Current quartile week');
+    expect(within(topBar).getByText('Week 11 of 12')).toBeInTheDocument();
+    expect(within(topBar).getByText('Exam period')).toBeInTheDocument();
+  });
+
+  it('getQuartileWeekInfo computes upcoming, active, exam, and ended phases accurately', () => {
+    // Before start (2026-11-05 -> 4 days before 2026-11-09)
+    expect(getQuartileWeekInfo(SAMPLE_QUARTILE, new Date(2026, 10, 5, 9, 0))).toMatchObject({
+      phase: 'upcoming',
+      weekNumber: null,
+      totalWeeks: 12,
+      daysUntilStart: 4,
+      weekLabel: 'Starts in 4 days',
+      isExamPeriod: false,
+    });
+
+    // Day 1 at 00:15 local time (should still be Week 1, never shifted by UTC offset)
+    expect(getQuartileWeekInfo(SAMPLE_QUARTILE, new Date(2026, 10, 9, 0, 15))).toMatchObject({
+      phase: 'active',
+      weekNumber: 1,
+      totalWeeks: 12,
+      weekLabel: 'Week 1 of 12',
+      isExamPeriod: false,
+    });
+
+    // Week 3 (2026-11-25)
+    expect(getQuartileWeekInfo(SAMPLE_QUARTILE, new Date(2026, 10, 25, 16, 0))).toMatchObject({
+      phase: 'active',
+      weekNumber: 3,
+      totalWeeks: 12,
+      weekLabel: 'Week 3 of 12',
+      fullLabel: 'Q2 · Week 3 of 12',
+      shortLabel: 'Q2 · W3/12',
+    });
+
+    // Exam period (2027-01-18)
+    expect(getQuartileWeekInfo(SAMPLE_QUARTILE, new Date(2027, 0, 18, 9, 0))).toMatchObject({
+      phase: 'exam',
+      weekNumber: 11,
+      totalWeeks: 12,
+      isExamPeriod: true,
+      weekLabel: 'Week 11 of 12',
+      fullLabel: 'Q2 · Week 11 of 12 · Exam period',
+    });
+
+    // Ended (2027-02-02)
+    expect(getQuartileWeekInfo(SAMPLE_QUARTILE, new Date(2027, 1, 2, 9, 0))).toMatchObject({
+      phase: 'ended',
+      weekLabel: 'Ended',
+      progressPct: 100,
+    });
   });
 });
