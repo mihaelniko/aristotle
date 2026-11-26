@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HydratedSessionDto } from '@aristotle/shared';
@@ -650,6 +650,160 @@ describe('Study Desk v1 interactive components', () => {
       expect(workspace).toHaveAttribute('data-text-scale', '1.0');
       expect(screen.getByRole('button', { name: 'Reset text size' })).toHaveTextContent('100%');
       expect(window.localStorage.getItem(STUDY_TEXT_SCALE_STORAGE_KEY)).toBe('1.0');
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it('requires confirmation before manually ending a session and offers pausing instead', async () => {
+    const baseSession: HydratedSessionDto = {
+      id: 'sess-end-confirm',
+      courseId: 'course-1',
+      mode: 'LectureLearning',
+      stage: 'CoreWork',
+      energyLevel: 'Normal',
+      status: 'Active',
+      targetDurationMin: 45,
+      activeFocusSec: 240,
+      idleTimeoutSec: 180,
+      startedAt: '2026-11-25T10:00:00.000Z',
+      lastActivityAt: '2026-11-25T10:04:00.000Z',
+      pausedAt: null,
+      endedAt: null,
+      acpSessionId: 'acp-end-confirm',
+      linkedLectureIds: [],
+      linkedAssignmentId: null,
+      linkedExamId: null,
+      linkedAttemptId: null,
+      activeAssetId: null,
+      activePageNumber: null,
+      agenda: [],
+      turns: [],
+      proposals: [],
+      summaryMd: '',
+      markdownExportPath: null,
+    };
+
+    const pausedSession: HydratedSessionDto = {
+      ...baseSession,
+      status: 'Paused',
+      pausedAt: '2026-11-25T10:04:05.000Z',
+    };
+
+    const completedSession: HydratedSessionDto = {
+      ...baseSession,
+      status: 'Completed',
+      stage: 'WrapUp',
+      endedAt: '2026-11-25T10:05:00.000Z',
+      summaryMd: '## Session Wrap-Up (2IT60 — Logic & Set Theory)',
+    };
+
+    const pauseSpy = vi.spyOn(apiClient, 'pauseSession').mockResolvedValue(pausedSession);
+    const resumeSpy = vi.spyOn(apiClient, 'resumeSession').mockResolvedValue(baseSession);
+    const endSpy = vi.spyOn(apiClient, 'endSession').mockResolvedValue(completedSession);
+    const spies = [
+      vi.spyOn(apiClient, 'getSession').mockResolvedValue(baseSession),
+      vi.spyOn(apiClient, 'getCourse').mockResolvedValue({
+        id: 'course-1',
+        quartileId: 'q-1',
+        code: '2IT60',
+        name: 'Logic & Set Theory',
+        ects: 5,
+        archetype: 'MathTheory',
+        colorHex: '#4C8BF5',
+        targetGrade: 7.5,
+        gradingRules: { components: [], passThresholds: [] },
+        defaultCodeLanguage: 'python',
+        notificationsMuted: false,
+        archived: false,
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-11-01T00:00:00.000Z',
+      }),
+      vi.spyOn(apiClient, 'listAssets').mockResolvedValue([]),
+      vi.spyOn(apiClient, 'getCourseConcepts').mockResolvedValue({ nodes: [], edges: [] }),
+      pauseSpy,
+      resumeSpy,
+      endSpy,
+    ];
+
+    class StubWebSocket {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      readyState = 1;
+      addEventListener = vi.fn();
+      send = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal('WebSocket', StubWebSocket);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/sessions/sess-end-confirm']}>
+            <Routes>
+              <Route path="/sessions/:sessionId" element={<StudyDeskPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      await screen.findByTestId('study-desk-workspace');
+
+      // 1. Clicking End & Wrap Up opens warning dialog without immediately ending the session
+      fireEvent.click(screen.getByRole('button', { name: 'End & Wrap Up' }));
+      const dialog = screen.getByRole('dialog', { name: /End & Wrap Up Session\?/i });
+      expect(dialog).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(/This session cannot be continued once wrapped up\./i)
+      ).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: /Pause Instead/i })).toBeInTheDocument();
+      expect(endSpy).not.toHaveBeenCalled();
+
+      // 2. Canceling dismisses the dialog without pausing or ending
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog', { name: /End & Wrap Up Session\?/i })).not.toBeInTheDocument();
+      expect(pauseSpy).not.toHaveBeenCalled();
+      expect(endSpy).not.toHaveBeenCalled();
+
+      // 3. Choosing Pause Instead pauses the active session and closes the dialog
+      fireEvent.click(screen.getByRole('button', { name: 'End & Wrap Up' }));
+      const pauseDialog = screen.getByRole('dialog', { name: /End & Wrap Up Session\?/i });
+      fireEvent.click(within(pauseDialog).getByRole('button', { name: /Pause Instead/i }));
+
+      await waitFor(() => {
+        expect(pauseSpy).toHaveBeenCalledWith('sess-end-confirm');
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: /End & Wrap Up Session\?/i })).not.toBeInTheDocument();
+      });
+      expect(endSpy).not.toHaveBeenCalled();
+
+      // 4. When already paused, dialog offers Keep Paused without resuming or calling pause again
+      fireEvent.click(screen.getByRole('button', { name: 'End & Wrap Up' }));
+      const pausedDialog = screen.getByRole('dialog', { name: /End & Wrap Up Session\?/i });
+      fireEvent.click(within(pausedDialog).getByRole('button', { name: /Keep Paused/i }));
+      expect(screen.queryByRole('dialog', { name: /End & Wrap Up Session\?/i })).not.toBeInTheDocument();
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+      expect(resumeSpy).not.toHaveBeenCalled();
+      expect(endSpy).not.toHaveBeenCalled();
+
+      // 5. Confirming End & Wrap Up finalizes the session
+      fireEvent.click(screen.getByRole('button', { name: 'End & Wrap Up' }));
+      const confirmDialog = screen.getByRole('dialog', { name: /End & Wrap Up Session\?/i });
+      fireEvent.click(within(confirmDialog).getByRole('button', { name: /Confirm End & Wrap Up/i }));
+
+      await waitFor(() => {
+        expect(endSpy).toHaveBeenCalledWith(
+          'sess-end-confirm',
+          expect.objectContaining({ completedConceptIds: [] })
+        );
+      });
+      expect(await screen.findByText('Session Wrap-Up Completed')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: /End & Wrap Up Session\?/i })).not.toBeInTheDocument();
     } finally {
       for (const spy of spies) spy.mockRestore();
     }

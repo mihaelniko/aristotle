@@ -59,6 +59,13 @@ test('Phase 1 end-to-end 6-stage flow, reload hydration, ACP crash recovery, and
   await expect(page.getByText('Confirmed', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: /End & Wrap Up/i }).click();
+  const endConfirmDialog = page.getByRole('dialog', { name: /End & Wrap Up Session/i });
+  await expect(endConfirmDialog).toBeVisible();
+  await expect(
+    endConfirmDialog.getByText(/cannot be continued once wrapped up/i)
+  ).toBeVisible();
+  await expect(endConfirmDialog.getByRole('button', { name: /Pause Instead/i })).toBeVisible();
+  await endConfirmDialog.getByRole('button', { name: /Confirm End & Wrap Up/i }).click();
   await expect(page.getByText(/Session Wrap-Up Completed/i)).toBeVisible();
 
   const sessionRes = await request.get(`/api/v1/sessions/${sessionId}`);

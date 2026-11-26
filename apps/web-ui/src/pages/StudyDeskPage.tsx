@@ -70,6 +70,7 @@ import {
 import { PdfSlideViewer } from '../components/study-desk/PdfSlideViewer.js';
 import { RichTutorMessage } from '../components/study-desk/RichTutorMessage.js';
 import { SessionTopBar } from '../components/study-desk/SessionTopBar.js';
+import { EndSessionConfirmModal } from '../components/study-desk/EndSessionConfirmModal.js';
 import {
   IDLE_HEARTBEAT_INTERVAL_MS,
   createIdleHeartbeatController,
@@ -164,7 +165,9 @@ export function StudyDeskPage() {
   const [pendingAttachments, setPendingAttachments] = useState<TurnAttachmentInput[]>([]);
   const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(null);
   const [resumingSession, setResumingSession] = useState(false);
+  const [pausingSession, setPausingSession] = useState(false);
   const [endingSession, setEndingSession] = useState(false);
+  const [endSessionConfirmOpen, setEndSessionConfirmOpen] = useState(false);
   const [handingOff, setHandingOff] = useState(false);
 
   const wsRef = useRef<SessionWsClient | null>(null);
@@ -282,6 +285,9 @@ export function StudyDeskPage() {
       setAutoPausedIdle(false);
       setRuntimeError(null);
     }
+    if (hydrated.status === 'Completed' || hydrated.status === 'Abandoned') {
+      setEndSessionConfirmOpen(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -371,6 +377,8 @@ export function StudyDeskPage() {
     setPendingAttachments([]);
     setComposerText('');
     setAutoPausedIdle(false);
+    setPausingSession(false);
+    setEndSessionConfirmOpen(false);
     setAhaNotice(null);
     setActiveLeftTab('slides');
     setWhiteboardMounted(false);
@@ -828,20 +836,28 @@ export function StudyDeskPage() {
     }
   }, [sessionId, resumingSession, hydrateFromSession]);
 
-  const handleTogglePause = useCallback(async () => {
-    if (!session) return;
-    if (session.status === 'Paused') {
-      await handleResumeSession();
-      return;
-    }
+  const handlePauseSession = useCallback(async () => {
+    if (!session || session.status === 'Paused' || pausingSession) return;
+    setPausingSession(true);
     try {
       const paused = await apiClient.pauseSession(session.id);
       hydrateFromSession(paused);
       setAutoPausedIdle(false);
     } catch {
       wsRef.current?.send({ type: 'timer.pause' });
+    } finally {
+      setPausingSession(false);
     }
-  }, [session, handleResumeSession, hydrateFromSession]);
+  }, [session, pausingSession, hydrateFromSession]);
+
+  const handleTogglePause = useCallback(async () => {
+    if (!session) return;
+    if (session.status === 'Paused') {
+      await handleResumeSession();
+      return;
+    }
+    await handlePauseSession();
+  }, [session, handleResumeSession, handlePauseSession]);
 
   const handleStageChange = useCallback((nextStage: SessionStage) => {
     wsRef.current?.send({
@@ -913,6 +929,7 @@ export function StudyDeskPage() {
       });
     } finally {
       setEndingSession(false);
+      setEndSessionConfirmOpen(false);
     }
   }, [
     sessionId,
@@ -925,6 +942,14 @@ export function StudyDeskPage() {
     hydrateFromSession,
     queryClient,
   ]);
+
+  const handlePauseInstead = useCallback(async () => {
+    if (!session) return;
+    if (session.status !== 'Paused') {
+      await handlePauseSession();
+    }
+    setEndSessionConfirmOpen(false);
+  }, [session, handlePauseSession]);
 
   const handleHandoffPart2 = useCallback(async () => {
     if (!sessionId || handingOff) return;
@@ -1117,7 +1142,7 @@ export function StudyDeskPage() {
         status={session.status}
         autoPausedIdle={autoPausedIdle}
         onTogglePause={() => void handleTogglePause()}
-        onEndSession={() => void handleEndSession()}
+        onEndSession={() => setEndSessionConfirmOpen(true)}
         onStageChange={handleStageChange}
         onToggleAgenda={() => setAgendaOpen((o) => !o)}
         agendaOpen={agendaOpen}
@@ -2136,6 +2161,16 @@ export function StudyDeskPage() {
           </form>
         </section>
       </div>
+
+      <EndSessionConfirmModal
+        open={endSessionConfirmOpen && !isCompleted}
+        isPaused={session.status === 'Paused'}
+        endingSession={endingSession}
+        pausingSession={pausingSession}
+        onCancel={() => setEndSessionConfirmOpen(false)}
+        onPauseInstead={() => void handlePauseInstead()}
+        onConfirmEnd={() => void handleEndSession()}
+      />
     </div>
   );
 }
