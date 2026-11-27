@@ -17,6 +17,10 @@
   --ink-secondary: #b4bcc8;
   --ink-muted: #7a8394;
 
+  --brand-compass-grey: #8c96a8;
+  --brand-ruler-fill: #bdc5d3;
+  --brand-ruler-tick: #15171c;
+
   --accent-primary: #4c8bf5;
   --accent-primary-hover: #3b7be8;
   --accent-primary-soft: rgba(76, 139, 245, 0.13);
@@ -68,6 +72,10 @@
   --ink-primary: #121418;
   --ink-secondary: #424854;
   --ink-muted: #6b7280;
+
+  --brand-compass-grey: #667082;
+  --brand-ruler-fill: #a8b1c2;
+  --brand-ruler-tick: #15171c;
 
   --accent-primary: #2563eb;
   --accent-primary-hover: #1d4ed8;

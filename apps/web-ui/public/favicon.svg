@@ -1,7 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <rect width="64" height="64" rx="14" fill="#15171C"/>
   <rect x="1" y="1" width="62" height="62" rx="13" stroke="#2D323E" stroke-width="2"/>
-  <path d="M32 14L17 49H23.2L26.5 40.8H37.5L40.8 49H47L32 14Z" fill="#F2F4F7"/>
-  <path d="M28.6 35.4L32 26.7L35.4 35.4H28.6Z" fill="#15171C"/>
-  <rect x="26" y="45" width="12" height="3.2" rx="1.6" fill="#4C8BF5"/>
+  <rect x="18.8" y="51.2" width="23.6" height="2.8" rx="0.75" fill="#BDC5D3"/>
+  <line x1="21.2" y1="51.1" x2="21.2" y2="52.8" stroke="#15171C" stroke-width="0.58" stroke-linecap="butt"/>
+  <line x1="24.33" y1="51.1" x2="24.33" y2="52.15" stroke="#15171C" stroke-width="0.58" stroke-linecap="butt"/>
+  <line x1="27.47" y1="51.1" x2="27.47" y2="52.55" stroke="#15171C" stroke-width="0.58" stroke-linecap="butt"/>
+  <line x1="30.6" y1="51.1" x2="30.6" y2="53.05" stroke="#15171C" stroke-width="0.58" stroke-linecap="butt"/>
+  <line x1="33.73" y1="51.1" x2="33.73" y2="52.55" stroke="#15171C" stroke-width="0.58" stroke-linecap="butt"/>
+  <line x1="36.87" y1="51.1" x2="36.87" y2="52.15" stroke="#15171C" stroke-width="0.58" stroke-linecap="butt"/>
+  <line x1="40" y1="51.1" x2="40" y2="52.8" stroke="#15171C" stroke-width="0.58" stroke-linecap="butt"/>
+  <g transform="translate(-2.2 -2.6) rotate(-11.5 32 33)">
+    <rect x="30.3" y="11.2" width="3.4" height="4" rx="1.7" fill="#E6EAF0"/>
+    <path d="M30.8 18.2L17 49.8L24.7 45.2L32.8 23Z" fill="#8C96A8"/>
+    <path d="M33.2 18.2L45.3 45.2H41L31.2 23Z" fill="#E6EAF0"/>
+    <circle cx="32" cy="18.2" r="4.2" fill="#E6EAF0"/>
+    <circle cx="32" cy="18.2" r="1.7" fill="#15171C"/>
+    <line x1="22.4" y1="38.8" x2="40.8" y2="36" stroke="#4C8BF5" stroke-width="3.2" stroke-linecap="round"/>
+  </g>
 </svg>
